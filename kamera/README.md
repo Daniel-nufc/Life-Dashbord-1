@@ -16,8 +16,11 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Schutz vor Überbelichtung | `composer/…/LightGuard.kt` |
 | Geradestellen aus der Handylage | `composer/…/Level.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
-| Oberfläche | `app/…/CameraScreen.kt`, `ResultScreen.kt` |
-| Export, weißer Rahmen, Story | `app/…/PhotoStore.kt` |
+| Eigene Regler, Farbmischer, Kurve, Effekte | `composer/…/Retouch.kt` (`Tune`, `Retoucher`), gemeinsame Bausteine in `Pixels.kt` |
+| Oberfläche Kamera, Posen, Profi-Regler | `app/…/CameraScreen.kt`, `Poses.kt` |
+| Editor, Einstellungen eines Fotos, Berechnung mit Zwischenständen | `app/…/ResultScreen.kt`, `Edit.kt`, `Darkroom.kt` |
+| Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
+| Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
 
 `composer` ist reines Kotlin und wird auf echten Fotos geprüft:
 `./gradlew :composer:test --tests '*PhotoLab*' -Pphotos.dir=/fotos -Pphotos.out=/ergebnis` (Filter-Übersicht: `-Plooks.dir=/fotos`).
@@ -58,7 +61,16 @@ export BLICKWINKEL_KEYSTORE_PATH=/pfad/blickwinkel-release.jks BLICKWINKEL_KEYST
 ```
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
+## Umfang (seit 0.3, Vorbild: Funktionsliste der iPhone-App „Framed“ 2.0.1)
+Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder Grafiken**. Kein Abo, alles frei.
+- Kamera: Formate 3:4, 4:5, 1:1, 9:16 (aufgenommen wird immer 3:4, der Rest ist ein änderbarer Zuschnitt; die Suche bewertet schon das Format), Rahmen verschieben und mit zwei Fingern vergrößern, 30 eigene Posen-Vorlagen, Selfie-Kamera, Profi-Regler (Helligkeit, ISO, Zeit), RAW als zweite Datei, falls das Handy es anbietet.
+- Editor: 20 Filter, 24 Regler, Farbmischer für 8 Farben, Kurve, Effekte, Zuschnitt, Drehen, Spiegeln, 6 Rahmen, Datumsstempel. Das Original bleibt immer unverändert, gespeichert wird nur die Einstellungsliste (`Edit.encode`).
+- Bibliothek: eigene Aufnahmen und importierte Fotos (Foto-Auswahl von Android, keine Speicher-Berechtigung nötig). Direkt zu Instagram.
+- Bewusst nicht drin: Pose automatisch vergleichen (bräuchte ein weiteres KI-Modell), Bearbeiten der RAW-Datei selbst, ProRAW (gibt es nur bei Apple).
+- Selfie-Kamera: Blickachse der Lage wird umgedreht (`CameraEngine.poseAt`), Analysebild und gespeichertes Foto sind gespiegelt wie die Vorschau.
+
 ## Stand
+Version 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Selfie-Kamera, ISO/Zeit und RAW.
 Version 0.2.1: Schutz vor Überbelichtung (Daniel hatte mit 0.2 einmal ein massiv überbelichtetes Foto). Auf dem Gerät noch nicht bestätigt.
 Version 0.2: neue Motivsuche, 17 Filter mit Stärke-Regler, Geradestellen, sofortiger Auslöser. Version 0.1 lief bei Daniel auf dem S25 gut.
 Noch nicht auf dem Gerät geprüft: Dauer der Suche mit den größeren Modellen, Auslöser, Geradestellen mit echter Handylage, Querformat, Bildqualität gegenüber der Samsung-Kamera.

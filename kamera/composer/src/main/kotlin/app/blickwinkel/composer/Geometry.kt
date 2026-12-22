@@ -27,6 +27,22 @@ data class Frame(val left: Float, val top: Float, val width: Float, val height: 
     }
 }
 
+/** Fotoformat, hochkant gedacht. Die Kamera nimmt immer 3:4 auf, der Rest ist ein Ausschnitt daraus. */
+enum class Format(val title: String, val ratio: Float) {
+    CLASSIC("3:4", 3f / 4), POST("4:5", 4f / 5), SQUARE("1:1", 1f), STORY("9:16", 9f / 16);
+
+    /** Anteil von Breite und Höhe eines 3:4-Bilds, der übrig bleibt. */
+    val keepWidth get() = minOf(1f, ratio / CLASSIC.ratio)
+    val keepHeight get() = minOf(1f, CLASSIC.ratio / ratio)
+
+    /** Der Teil eines Kameraausschnitts, der am Ende auf dem Foto ist. */
+    fun crop(f: Frame): Frame {
+        val w = f.width * keepWidth
+        val h = f.height * keepHeight
+        return Frame(f.centerX - w / 2, f.centerY - h / 2, w, h)
+    }
+}
+
 /** Einfaches Farbbild (0xAARRGGBB), unabhängig von Android. */
 class RgbImage(val width: Int, val height: Int, val pixels: IntArray) {
     init {

@@ -1,0 +1,52 @@
+package app.blickwinkel
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Tilt
+
+/**
+ * Entwickelt ein Foto Schritt für Schritt: gerade und zugeschnitten, Filter, eigene Regler, Stempel und Rahmen.
+ * Merkt sich die Zwischenstände, damit beim Ziehen an einem Regler nur das Nötige neu gerechnet wird.
+ */
+class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info) {
+    private var baseKey: Any? = null
+    private var base = raw
+    private var devKey: Any? = null
+    private var dev: Developer? = null
+    private var lookKey: Any? = null
+    private var looked = raw
+
+    suspend fun base(e: Edit): Bitmap {
+        val key = listOf(e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        if (key != baseKey) {
+            base = PhotoStore.cut(if (e.straight) PhotoStore.straighten(raw, tilt) else raw, e)
+            baseKey = key
+        }
+        return base
+    }
+
+    suspend fun render(e: Edit, border: Boolean = true): Bitmap {
+        val b = base(e)
+        if (devKey != baseKey to e.look) {
+            dev = if (e.look == Look.ORIGINAL) null else PhotoStore.prepare(b, e.look)
+            devKey = baseKey to e.look
+            lookKey = null
+        }
+        val key = devKey to e.amount
+        if (key != lookKey) {
+            looked = dev?.let { PhotoStore.develop(b, it, e.amount) } ?: b
+            lookKey = key
+        }
+        var out = PhotoStore.retouch(looked, e.tune)
+        if (e.stamp) out = PhotoStore.addStamp(out, info.date)
+        return if (border) PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details) else out
+    }
+
+    companion object {
+        suspend fun open(context: Context, uri: Uri, maxSide: Int) =
+            Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri))
+    }
+}

@@ -1,0 +1,54 @@
+package app.blickwinkel
+
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class Shot(val uri: Uri, val time: Long, val imported: Boolean)
+
+/** Alle Fotos dieser App samt Bearbeitung. Die Bilder selbst liegen in der Galerie, hier stehen nur Adresse und Einstellungen. */
+object Library {
+    /** Aufnahmen heißen nach Datum und Uhrzeit; gespeicherte Bearbeitungen haben einen anderen Namen. */
+    private val ORIGINAL = Regex("""Blickwinkel_\d{8}_\d{6}.*\.jpe?g""", RegexOption.IGNORE_CASE)
+
+    private fun prefs(context: Context) = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+
+    fun isOriginal(name: String) = ORIGINAL.matches(name)
+
+    suspend fun all(context: Context): List<Shot> = withContext(Dispatchers.IO) {
+        val taken = buildList {
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED)
+            val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            context.contentResolver.query(images, columns, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(PhotoStore.FOLDER + "%"), null)?.use { c ->
+                while (c.moveToNext()) if (isOriginal(c.getString(1).orEmpty())) add(Shot(ContentUris.withAppendedId(images, c.getLong(0)), c.getLong(2) * 1000, false))
+            }
+        }
+        val imported = prefs(context).all.mapNotNull { (k, v) -> if (k.startsWith(IMPORT) && v is Long) Shot(Uri.parse(k.removePrefix(IMPORT)), v, true) else null }
+        (taken + imported).sortedByDescending { it.time }
+    }
+
+    fun edit(context: Context, uri: Uri): Edit = Edit.decode(prefs(context).getString(EDIT + uri, null)) ?: Edit()
+
+    fun saveEdit(context: Context, uri: Uri, edit: Edit) = prefs(context).edit().putString(EDIT + uri, edit.encode()).apply()
+
+    /** Foto aus der Galerie dazunehmen; die Leseerlaubnis bleibt auch nach einem Neustart. */
+    fun import(context: Context, uri: Uri) {
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        prefs(context).edit().putLong(IMPORT + uri, System.currentTimeMillis()).apply()
+    }
+
+    /** Eigene Aufnahmen werden wirklich gelöscht, importierte Fotos nur aus der Bibliothek genommen. */
+    suspend fun remove(context: Context, shot: Shot) = withContext(Dispatchers.IO) {
+        if (shot.imported) runCatching { context.contentResolver.releasePersistableUriPermission(shot.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        else context.contentResolver.delete(shot.uri, null, null)
+        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).apply()
+        PhotoStore.forgetTilt(context, shot.uri)
+    }
+
+    private const val EDIT = "edit:"
+    private const val IMPORT = "import:"
+}

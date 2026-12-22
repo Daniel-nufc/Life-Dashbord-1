@@ -33,12 +33,12 @@ data class Suggestion(
  */
 class Composer(private val models: Models) {
 
-    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3): List<Suggestion> {
+    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> {
         val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img))
-        return suggest(img, scene, maxZoom, count)
+        return suggest(img, scene, maxZoom, count, format)
     }
 
-    internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int): List<Suggestion> {
+    internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC): List<Suggestion> {
         val finalists = mutableListOf<Candidate>()
         fun pick(all: List<Candidate>, n: Int, maxOverlap: Float) {
             var taken = 0
@@ -50,12 +50,12 @@ class Composer(private val models: Models) {
         }
         val grid = grid(maxZoom).toList()
         scene.subjects.take(MAX_SUBJECTS).forEachIndexed { i, s ->
-            pick((around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(it, scene, s)) }, if (i == 0) 6 else 4, 0.72f)
+            pick((around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) }, if (i == 0) 6 else 4, 0.72f)
         }
-        pick(grid.map { Candidate(it, null, rate(it, scene, null)) }, FINALISTS - finalists.size, 0.62f)
+        pick(grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }, FINALISTS - finalists.size, 0.62f)
 
         val best = finalists.map { c ->
-            val beauty = models.beauty(img, c.frame)
+            val beauty = models.beauty(img, format.crop(c.frame))
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * beauty + RULE_WEIGHT * c.rule,
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,

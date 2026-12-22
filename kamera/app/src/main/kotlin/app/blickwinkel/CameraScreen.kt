@@ -19,6 +19,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,8 +43,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,12 +85,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 
 val Yellow = Color(0xFFFFD60A)
@@ -99,7 +110,19 @@ data class CameraUi(
     val hasMore: Boolean = false,
     val thumbnail: ImageBitmap? = null,
     val frozen: ImageBitmap? = null,
+    val format: Format = Format.CLASSIC,
+    val front: Boolean = false,
+    val pro: Pro = Pro(),
+    val limits: ProLimits = ProLimits(),
 )
+
+/** Selbst eingestellte Aufnahmewerte; null = die App entscheidet. */
+data class Pro(val ev: Float? = null, val iso: Int? = null, val time: Long? = null, val raw: Boolean = false) {
+    val manual get() = iso != null || time != null
+}
+
+/** Was die Kamera kann; null = lässt sich nicht einstellen. Zeiten in Nanosekunden. */
+data class ProLimits(val iso: ClosedFloatingPointRange<Float>? = null, val time: ClosedFloatingPointRange<Float>? = null, val raw: Boolean = false)
 
 class CameraActions(
     val shoot: () -> Unit = {},
@@ -109,8 +132,15 @@ class CameraActions(
     val flash: () -> Unit = {},
     val focus: (Float, Float) -> Unit = { _, _ -> },
     val ownFrame: (Frame) -> Unit = {},
-    val openLast: () -> Unit = {},
+    val openLibrary: () -> Unit = {},
+    /** Rahmen von Hand verschieben (halbe Bildbreiten/-höhen) und vergrößern. */
+    val adjust: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    val format: (Format) -> Unit = {},
+    val flipCamera: () -> Unit = {},
+    val pro: (Pro) -> Unit = {},
 )
+
+private enum class Sheet { NONE, POSES, PRO }
 
 fun hintText(hint: Hint) = when (hint) {
     Hint.POINT -> "Tippe auf den Stern oder zieh selbst einen Rahmen"
@@ -151,9 +181,16 @@ fun motifText(m: Motif?) = when (m) {
 @Composable
 fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -> Unit) {
     var grid by remember { mutableStateOf(true) }
+    var sheet by remember { mutableStateOf(Sheet.NONE) }
+    var pose by remember { mutableStateOf<Pose?>(null) }
+    var mirrored by remember { mutableStateOf(false) }
+    fun toggle(s: Sheet) {
+        sheet = if (sheet == s) Sheet.NONE else s
+    }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, "Blitz", ui.flash, actions.flash)
+            if (ui.front) Spacer(Modifier.size(48.dp))
+            else RoundButton(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, "Blitz", ui.flash, actions.flash)
             Text("Blickwinkel", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             RoundButton(Icons.Rounded.Grid3x3, "Raster", grid, { grid = !grid })
         }
@@ -166,24 +203,36 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
                     ui.frozen?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     ShutterFlash()
                 } else {
-                    Overlay(ui, grid, actions)
-                    ZoomBar(ui, actions.zoom, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+                    Overlay(ui, grid, pose, mirrored, actions)
+                    val bottom = Modifier.align(Alignment.BottomCenter)
+                    when (sheet) {
+                        Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 14.dp))
+                        Sheet.POSES -> PoseSheet(pose, mirrored, { pose = it }, { mirrored = !mirrored }, bottom)
+                        Sheet.PRO -> ProSheet(ui, actions.pro, bottom)
+                    }
                 }
             }
+        }
+        Row(Modifier.padding(top = 10.dp).background(Color(0xFF17171A), CircleShape).padding(horizontal = 4.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+            Tool(ui.format.title, "Format", ui.format != Format.CLASSIC) { actions.format(Format.entries[(ui.format.ordinal + 1) % Format.entries.size]) }
+            Tool("Posen", "Posen", sheet == Sheet.POSES || pose != null) { toggle(Sheet.POSES) }
+            Tool("Profi", "Profi", sheet == Sheet.PRO || ui.pro != Pro()) { toggle(Sheet.PRO) }
+            Tool("Selfie", "Selfie-Kamera", ui.front, actions.flipCamera)
         }
         val done = ui.view.hint == Hint.READY
         AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
             Text(
-                hint?.let(::hintText) ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                hint?.let(::hintText) ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT) Color.White.copy(alpha = 0.7f) else Yellow,
                 fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp).padding(bottom = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1E22)).clickable(enabled = ui.thumbnail != null, onClickLabel = "Letztes Foto öffnen", onClick = actions.openLast)) {
-                ui.thumbnail?.let { Image(it, "Letztes Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1E22)).clickable(onClickLabel = "Deine Fotos öffnen", onClick = actions.openLibrary).semantics { contentDescription = "Deine Fotos" }, Alignment.Center) {
+                ui.thumbnail?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    ?: Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(24.dp))
             }
             Shutter(done, ui.capturing, actions.shoot)
             val guiding = ui.view.phase != Phase.IDLE
@@ -198,11 +247,104 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit, size: Int = 48) {
+internal fun RoundButton(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit, size: Int = 48) {
     Box(
         Modifier.size(size.dp).clip(CircleShape).background(if (size > 48) Color(0xFF1E1E22) else Color.Transparent).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (active) Yellow else Color.White, modifier = Modifier.size(24.dp)) }
+}
+
+@Composable
+private fun Tool(text: String, label: String, on: Boolean, onClick: () -> Unit) = Box(
+    Modifier.height(40.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 14.dp).semantics { contentDescription = label },
+    Alignment.Center,
+) { Text(text, color = if (on) Yellow else Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+
+@Composable
+private fun SheetBox(modifier: Modifier, content: @Composable () -> Unit) =
+    Column(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.62f)).pointerInput(Unit) { detectTapGestures { } }.padding(vertical = 8.dp)) { content() }
+
+@Composable
+private fun SheetChip(text: String, on: Boolean, onClick: () -> Unit) = Box(
+    Modifier.height(36.dp).clip(CircleShape).background(if (on) Yellow else Color.White.copy(alpha = 0.12f)).clickable(onClick = onClick).padding(horizontal = 12.dp),
+    Alignment.Center,
+) { Text(text, color = if (on) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+
+@Composable
+private fun PoseSheet(pose: Pose?, mirrored: Boolean, onPose: (Pose?) -> Unit, onMirror: () -> Unit, modifier: Modifier) {
+    var group by remember { mutableStateOf(pose?.group ?: PoseGroup.STAND) }
+    SheetBox(modifier) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp)) {
+            if (pose != null) {
+                SheetChip("Ohne", false) { onPose(null) }
+                SheetChip("Spiegeln", mirrored, onMirror)
+            }
+            PoseGroup.entries.forEach { g -> SheetChip(g.title, g == group) { group = g } }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
+            POSES.filter { it.group == group }.forEach { p ->
+                val on = p === pose
+                Column(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = if (on) 0.18f else 0.06f)).clickable(onClickLabel = "Pose wählen") { onPose(if (on) null else p) }.padding(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PoseIcon(p, mirrored, if (on) Yellow else Color.White, Modifier.size(58.dp, 66.dp))
+                    Text(p.title, color = if (on) Yellow else Color.White, fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private enum class ProKnob(val title: String) { EV("Helligkeit"), ISO("ISO"), TIME("Zeit") }
+
+internal fun timeText(nanos: Long): String {
+    val s = nanos / 1e9
+    return if (s >= 0.4) "%.1f s".format(java.util.Locale.GERMANY, s) else "1/${Math.round(1 / s)}"
+}
+
+@Composable
+private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, modifier: Modifier) {
+    var knob by remember { mutableStateOf(ProKnob.EV) }
+    val p = ui.pro
+    SheetBox(modifier) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp)) {
+            SheetChip("Helligkeit " + (p.ev?.let { "%+.1f".format(java.util.Locale.GERMANY, it) } ?: "Auto"), knob == ProKnob.EV) { knob = ProKnob.EV }
+            if (ui.limits.iso != null) SheetChip("ISO " + (p.iso ?: "Auto"), knob == ProKnob.ISO) { knob = ProKnob.ISO }
+            if (ui.limits.time != null) SheetChip("Zeit " + (p.time?.let(::timeText) ?: "Auto"), knob == ProKnob.TIME) { knob = ProKnob.TIME }
+            if (ui.limits.raw) SheetChip("RAW", p.raw) { onPro(p.copy(raw = !p.raw)) }
+        }
+        // ISO und Zeit verdoppeln sich von Stufe zu Stufe, darum läuft der Regler logarithmisch
+        fun log(r: ClosedFloatingPointRange<Float>) = ln(r.start)..ln(r.endInclusive)
+        val range = when (knob) {
+            ProKnob.EV -> -2f..2f
+            ProKnob.ISO -> log(ui.limits.iso ?: 50f..3200f)
+            ProKnob.TIME -> log(ui.limits.time ?: 1e5f..1e8f)
+        }
+        val value = when (knob) {
+            ProKnob.EV -> p.ev
+            ProKnob.ISO -> p.iso?.let { ln(it.toFloat()) }
+            ProKnob.TIME -> p.time?.let { ln(it.toFloat()) }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Slider(
+                value ?: ((range.start + range.endInclusive) / 2),
+                {
+                    onPro(
+                        when (knob) {
+                            // Helligkeit gibt es nur, solange die Kamera selbst belichtet
+                            ProKnob.EV -> p.copy(ev = Math.round(it * 10) / 10f, iso = null, time = null)
+                            ProKnob.ISO -> p.copy(iso = Math.round(exp(it)), ev = null)
+                            ProKnob.TIME -> p.copy(time = exp(it).toLong(), ev = null)
+                        },
+                    )
+                },
+                Modifier.weight(1f).semantics { contentDescription = knob.title }, valueRange = range,
+                colors = SliderDefaults.colors(thumbColor = Yellow, activeTrackColor = Color(0xFF77777C), inactiveTrackColor = Color(0xFF77777C)),
+            )
+            SheetChip("Auto", value == null) { onPro(when (knob) { ProKnob.EV -> p.copy(ev = null); ProKnob.ISO -> p.copy(iso = null); ProKnob.TIME -> p.copy(time = null) }) }
+        }
+    }
 }
 
 /** Kurzes Aufblitzen im Moment des Auslösens. */
@@ -245,13 +387,14 @@ private fun ZoomBar(ui: CameraUi, onZoom: (Float) -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun Overlay(ui: CameraUi, grid: Boolean, actions: CameraActions) {
+private fun Overlay(ui: CameraUi, grid: Boolean, pose: Pose?, mirrored: Boolean, actions: CameraActions) {
     val measurer = rememberTextMeasurer()
     val loop = rememberInfiniteTransition(label = "loop")
     val dash by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(700, easing = LinearEasing)), label = "dash")
     val sweep by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "sweep")
     var own by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
     val act by rememberUpdatedState(actions)
+    val view by rememberUpdatedState(ui)
 
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -259,25 +402,50 @@ private fun Overlay(ui: CameraUi, grid: Boolean, actions: CameraActions) {
                 val down = awaitFirstDown()
                 val start = down.position
                 var end = start
+                val v = view.view
+                // Auf den Rahmen gefasst: verschieben. Sonst zieht der Finger einen neuen auf.
+                val grabbed = v.phase == Phase.GUIDING && v.size < 0.95f &&
+                    abs(start.x / size.width * 2 - 1 - v.x) < v.size && abs(start.y / size.height * 2 - 1 - v.y) < v.size
+                var moving = false
+                var pinched = false
                 while (true) {
-                    val e = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (e.positionChange() != Offset.Zero) end = e.position
-                    val moved = (end - start).getDistance() > viewConfiguration.touchSlop
-                    if (moved) {
-                        own = start to end
+                    val event = awaitPointerEvent()
+                    if (event.changes.count { it.pressed } >= 2) {
+                        pinched = true
+                        own = null
+                        val z = event.calculateZoom()
+                        // Mit Rahmen: seine Größe ändern. Ohne: ganz normal zoomen.
+                        if (z != 1f) if (view.view.phase == Phase.GUIDING) act.adjust(0f, 0f, z) else act.zoom((view.view.zoom * z).coerceIn(view.zoomRange))
+                        event.changes.forEach { it.consume() }
+                        continue
+                    }
+                    val e = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val step = e.positionChange()
+                    if (step != Offset.Zero) end = e.position
+                    if ((end - start).getDistance() > viewConfiguration.touchSlop) moving = true
+                    if (moving && !pinched) {
+                        if (grabbed) act.adjust(step.x * 2 / size.width, step.y * 2 / size.height, 1f) else own = start to end
                         e.consume()
                     }
                     if (!e.pressed) break
                 }
                 val drawn = own?.let { (a, b) -> drawnFrame(a, b, size.width.toFloat(), size.height.toFloat()) }
-                val dragged = own != null
                 own = null
-                if (drawn != null) act.ownFrame(drawn) else if (!dragged) act.focus(start.x / size.width, start.y / size.height)
+                if (drawn != null) act.ownFrame(drawn) else if (!moving && !pinched) act.focus(start.x / size.width, start.y / size.height)
             }
         },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            if (grid) grid()
+            val w = size.width * ui.format.keepWidth
+            val h = size.height * ui.format.keepHeight
+            val inside = Rect(Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h))
+            outside(inside)
+            if (grid) grid(inside)
+            pose?.let { p ->
+                val box = if (p.group == PoseGroup.CLOSE) Rect(inside.left, inside.top + h * 0.12f, inside.right, inside.bottom)
+                else Rect(inside.left + w * 0.05f, inside.top + h * 0.14f, inside.right - w * 0.05f, inside.bottom - h * 0.06f)
+                pose(p, mirrored, box, Color.White.copy(alpha = 0.9f))
+            }
             level(ui.view.rollDegrees)
             val drag = own
             if (drag != null) {
@@ -289,6 +457,10 @@ private fun Overlay(ui: CameraUi, grid: Boolean, actions: CameraActions) {
                 guide(ui, measurer, dash, sweep)
             }
         }
+        if (pose != null && ui.view.phase != Phase.GUIDING) Text(
+            pose.tip, Modifier.align(Alignment.TopCenter).padding(10.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
+            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+        )
         if (ui.hasMore && ui.view.phase == Phase.GUIDING) {
             Row(
                 Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
@@ -312,11 +484,26 @@ internal fun drawnFrame(a: Offset, b: Offset, w: Float, h: Float): Frame? {
     return Frame(left.coerceIn(0f, 1f - s), top.coerceIn(0f, 1f - s), s, s)
 }
 
-private fun DrawScope.grid() {
+/** Was beim gewählten Format nicht aufs Foto kommt, ist abgedunkelt. */
+private fun DrawScope.outside(r: Rect) {
+    val c = Color.Black.copy(alpha = 0.6f)
+    if (r.top > 0.5f) {
+        drawRect(c, Offset.Zero, Size(size.width, r.top))
+        drawRect(c, Offset(0f, r.bottom), Size(size.width, size.height - r.bottom))
+    }
+    if (r.left > 0.5f) {
+        drawRect(c, Offset.Zero, Size(r.left, size.height))
+        drawRect(c, Offset(r.right, 0f), Size(size.width - r.right, size.height))
+    }
+}
+
+private fun DrawScope.grid(r: Rect) {
     val c = Color.White.copy(alpha = 0.28f)
     for (i in 1..2) {
-        drawLine(c, Offset(size.width * i / 3, 0f), Offset(size.width * i / 3, size.height), 1.dp.toPx())
-        drawLine(c, Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), 1.dp.toPx())
+        val x = r.left + r.width * i / 3
+        val y = r.top + r.height * i / 3
+        drawLine(c, Offset(x, r.top), Offset(x, r.bottom), 1.dp.toPx())
+        drawLine(c, Offset(r.left, y), Offset(r.right, y), 1.dp.toPx())
     }
 }
 

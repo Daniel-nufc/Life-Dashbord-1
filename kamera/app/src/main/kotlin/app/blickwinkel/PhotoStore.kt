@@ -18,18 +18,26 @@ import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Retoucher
 import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.Tune
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
-enum class Border(val title: String) { NONE("Ohne"), SHOT_ON("Weißer Rahmen"), STORY("Story 9:16") }
+enum class Border(val title: String) {
+    NONE("Ohne"), WHITE("Weiß"), PAPER("Papier"), BLACK("Schwarz"), NEGATIVE("Negativ"), SHOT_ON("Kameradaten"), STORY("Story 9:16")
+}
 
 object PhotoStore {
     const val FOLDER = "Pictures/Blickwinkel"
@@ -45,16 +53,16 @@ object PhotoStore {
         }
     }
 
-    /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
-    suspend fun prepare(src: Bitmap, look: Look): Developer = withContext(Dispatchers.Default) {
+    private fun small(src: Bitmap): RgbImage {
         val s = 256f / max(src.width, src.height)
         val w = max(8, (src.width * s).roundToInt())
         val h = max(8, (src.height * s).roundToInt())
-        val small = Bitmap.createScaledBitmap(src, w, h, true)
-        Developer(look, RgbImage(w, h, IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }), src.width, src.height)
+        val b = Bitmap.createScaledBitmap(src, w, h, true)
+        return RgbImage(w, h, IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) })
     }
 
-    suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = withContext(Dispatchers.Default) {
+    /** Bearbeitet ein Bild in Streifen auf allen Rechenkernen; [work] bekommt die Bildpunkte und die erste Zeile. */
+    private suspend fun striped(src: Bitmap, work: (IntArray, Int) -> Unit): Bitmap = withContext(Dispatchers.Default) {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val rows = 128
         coroutineScope {
@@ -63,12 +71,42 @@ object PhotoStore {
                     val h = min(rows, src.height - y)
                     val px = IntArray(src.width * h)
                     src.getPixels(px, 0, src.width, 0, y, src.width, h)
-                    dev.apply(px, y, amount)
+                    work(px, y)
                     out.setPixels(px, 0, src.width, 0, y, src.width, h)
                 }
             }.awaitAll()
         }
         out
+    }
+
+    /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
+    suspend fun prepare(src: Bitmap, look: Look): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height) }
+
+    suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = striped(src) { px, y -> dev.apply(px, y, amount) }
+
+    /** Eigene Regler: Licht, Farbe und Effekte. */
+    suspend fun retouch(src: Bitmap, tune: Tune): Bitmap {
+        if (tune.neutral) return src
+        val r = withContext(Dispatchers.Default) { Retoucher(tune, small(src), src.width, src.height) }
+        return striped(src) { px, y -> r.apply(px, y) }
+    }
+
+    /** Drehen, spiegeln und auf das gewählte Format schneiden. */
+    suspend fun cut(src: Bitmap, e: Edit): Bitmap = withContext(Dispatchers.Default) {
+        var b = src
+        if (e.turns != 0 || e.flip) {
+            val m = Matrix().apply {
+                postRotate(90f * e.turns)
+                if (e.flip) postScale(-1f, 1f)
+            }
+            b = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+        }
+        if (e.format == null && e.cropZoom <= 1.001f) return@withContext b
+        // Quer aufgenommen: Format mit umdrehen
+        val ratio = e.format?.ratio?.let { if (b.width > b.height) 1 / it else it } ?: (b.width.toFloat() / b.height)
+        val w = (min(b.width.toFloat(), b.height * ratio) / e.cropZoom).roundToInt().coerceIn(1, b.width)
+        val h = (min(b.height.toFloat(), b.width / ratio) / e.cropZoom).roundToInt().coerceIn(1, b.height)
+        Bitmap.createBitmap(b, ((b.width - w) * (e.cropX + 1) / 2).roundToInt(), ((b.height - h) * (e.cropY + 1) / 2).roundToInt(), w, h)
     }
 
     suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f): Bitmap =
@@ -90,24 +128,48 @@ object PhotoStore {
 
     fun rememberTilt(context: Context, uri: Uri, tilt: Tilt) = tilts(context).edit().putString(uri.toString(), tilt.encode()).apply()
 
+    fun forgetTilt(context: Context, uri: Uri) = tilts(context).edit().remove(uri.toString()).apply()
+
     fun tiltOf(context: Context, uri: Uri): Tilt? = Tilt.decode(tilts(context).getString(uri.toString(), null))
 
-    /** Kameradaten für den Rahmen, z. B. „67mm  f/2.4  1/250s  ISO50“. */
-    fun details(context: Context, uri: Uri): String = runCatching {
+    /** [details]: Kameradaten für den Rahmen, z. B. „67mm  f/2.4  1/250s  ISO50“. */
+    data class Info(val details: String, val date: Date)
+
+    fun info(context: Context, uri: Uri): Info = runCatching {
         context.contentResolver.openInputStream(uri)!!.use { s ->
             val e = ExifInterface(s)
             val mm = e.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)
             val f = e.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0)
             val t = e.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0)
             val iso = e.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0)
-            listOfNotNull(
-                "${mm}mm".takeIf { mm > 0 },
-                String.format(Locale.US, "f/%.1f", f).takeIf { f > 0 },
-                (if (t >= 0.5) String.format(Locale.US, "%.1fs", t) else "1/${(1 / max(t, 1e-6)).roundToInt()}s").takeIf { t > 0 },
-                "ISO$iso".takeIf { iso > 0 },
-            ).joinToString("   ")
+            val taken = e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: e.getAttribute(ExifInterface.TAG_DATETIME)
+            Info(
+                listOfNotNull(
+                    "${mm}mm".takeIf { mm > 0 },
+                    String.format(Locale.US, "f/%.1f", f).takeIf { f > 0 },
+                    (if (t >= 0.5) String.format(Locale.US, "%.1fs", t) else "1/${(1 / max(t, 1e-6)).roundToInt()}s").takeIf { t > 0 },
+                    "ISO$iso".takeIf { iso > 0 },
+                ).joinToString("   "),
+                taken?.let { runCatching { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(it) }.getOrNull() } ?: Date(),
+            )
         }
-    }.getOrDefault("")
+    }.getOrDefault(Info("", Date()))
+
+    /** Leuchtendes Datum unten rechts, wie bei alten Kompaktkameras. */
+    fun addStamp(photo: Bitmap, date: Date): Bitmap {
+        val out = photo.copy(Bitmap.Config.ARGB_8888, true)
+        val u = min(photo.width, photo.height) / 100f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 122, 46)
+            textSize = 4.6f * u
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+            letterSpacing = 0.04f
+            setShadowLayer(1.3f * u, 0f, 0f, Color.argb(200, 255, 70, 0))
+        }
+        Canvas(out).drawText(SimpleDateFormat("dd MM ''yy", Locale.GERMANY).format(date), photo.width - 6 * u, photo.height - 6 * u, p)
+        return out
+    }
 
     fun deviceName(model: String = Build.MODEL): String = when {
         model.startsWith("SM-S931") -> "Galaxy S25"
@@ -119,6 +181,27 @@ object PhotoStore {
 
     fun addBorder(photo: Bitmap, border: Border, device: String, details: String): Bitmap = when (border) {
         Border.NONE -> photo
+        Border.WHITE -> mat(photo, 5f, 5f, Color.WHITE)
+        Border.BLACK -> mat(photo, 5f, 5f, Color.rgb(10, 10, 11))
+        Border.PAPER -> mat(photo, 6f, 20f, Color.rgb(245, 239, 226)).also { b ->
+            // Feine Papierfasern und eine dünne Schattenkante um das Bild
+            val u = min(photo.width, photo.height) / 100f
+            val c = Canvas(b)
+            val rnd = java.util.Random(3)
+            val fibre = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 0.12f * u }
+            val keep = RectF(6 * u, 6 * u, 6 * u + photo.width, 6 * u + photo.height)
+            repeat(2600) {
+                val x = rnd.nextFloat() * b.width
+                val y = rnd.nextFloat() * b.height
+                val a = rnd.nextFloat() * 6.28f
+                if (keep.contains(x, y)) return@repeat
+                fibre.color = if (rnd.nextBoolean()) Color.argb(26, 120, 95, 60) else Color.argb(60, 255, 255, 255)
+                c.drawLine(x, y, x + cos(a) * 1.1f * u, y + sin(a) * 1.1f * u, fibre)
+            }
+            c.drawBitmap(photo, keep.left, keep.top, null)
+            c.drawRect(keep, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.25f * u; color = Color.argb(70, 70, 50, 30) })
+        }
+        Border.NEGATIVE -> negative(photo)
         Border.SHOT_ON -> {
             val u = min(photo.width, photo.height) / 100f
             val out = Bitmap.createBitmap((photo.width + 5 * u).roundToInt(), (photo.height + 16 * u).roundToInt(), Bitmap.Config.ARGB_8888)
@@ -147,6 +230,44 @@ object PhotoStore {
         }
     }
 
+    private fun mat(photo: Bitmap, side: Float, bottom: Float, color: Int): Bitmap {
+        val u = min(photo.width, photo.height) / 100f
+        val out = Bitmap.createBitmap((photo.width + 2 * side * u).roundToInt(), (photo.height + (side + bottom) * u).roundToInt(), Bitmap.Config.ARGB_8888)
+        Canvas(out).apply {
+            drawColor(color)
+            drawBitmap(photo, side * u, side * u, null)
+        }
+        return out
+    }
+
+    /** Filmstreifen: Löcher an den langen Seiten, Beschriftung am Rand. */
+    private fun negative(photo: Bitmap): Bitmap {
+        if (photo.width < photo.height) {
+            // Hochkant läuft der Film von oben nach unten: quer zeichnen und zurückdrehen
+            fun turn(b: Bitmap, deg: Float) = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(deg) }, true)
+            return turn(negative(turn(photo, -90f)), 90f)
+        }
+        val u = photo.height / 100f
+        val edge = 17f * u
+        val gap = 3f * u
+        val out = Bitmap.createBitmap((photo.width + 2 * gap).roundToInt(), (photo.height + 2 * edge).roundToInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.rgb(24, 15, 11))
+        c.drawBitmap(photo, gap, edge, null)
+        val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(244, 240, 233) }
+        val n = (out.width / (10.5f * u)).roundToInt()
+        val step = out.width.toFloat() / n
+        for (i in 0 until n) for (top in floatArrayOf(3.2f * u, out.height - 9.7f * u)) {
+            val x = i * step + (step - 5f * u) / 2
+            c.drawRoundRect(RectF(x, top, x + 5f * u, top + 6.5f * u), 1.3f * u, 1.3f * u, hole)
+        }
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(236, 142, 52); textSize = 3.1f * u; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
+        c.drawText("BLICKWINKEL 400", 9 * u, 14.2f * u, text)
+        c.drawText("12", out.width * 0.52f, 14.2f * u, text)
+        c.drawText("12A", out.width * 0.82f, out.height - 11.6f * u, text)
+        return out
+    }
+
     private fun caption(c: Canvas, cx: Float, y: Float, u: Float, device: String, details: String, color: Int) {
         val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; alpha = 170; textSize = 3.2f * u }
         val bold = Paint(light).apply { alpha = 255; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
@@ -161,7 +282,7 @@ object PhotoStore {
     suspend fun save(context: Context, bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Blickwinkel_${System.currentTimeMillis()}")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Blickwinkel_Edit_${System.currentTimeMillis()}")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
             put(MediaStore.MediaColumns.IS_PENDING, 1)

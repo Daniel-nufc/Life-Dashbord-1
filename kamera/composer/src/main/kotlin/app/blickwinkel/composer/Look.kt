@@ -101,6 +101,18 @@ enum class Look(val title: String, internal val grade: Grade?) {
         0.07f, 0.28f, 0.40f, 0.40f, 0.45f, -0.045f, 0.95f, 0.20f, 0f, Tint(BLUE, 0.045f), Tint(210f, 0.022f),
         listOf(HueShift(135f, 40f, 16f, 0.42f)), 0.12f, 0.15f,
     )),
+    PORTRAET("Porträt", Grade(
+        0.10f, 0.06f, 0.50f, 0.50f, -0.12f, 0.022f, 0.90f, 0.10f, 0.03f, Tint(30f, 0.012f), Tint(55f, 0.020f),
+        listOf(HueShift(135f, 40f, -8f, 0.55f, 0.02f), HueShift(250f, 45f, -6f, 0.6f, 0.03f)), 0.08f, 0.35f,
+    )),
+    DIA("Dia", Grade(
+        -0.08f, 0.48f, 0.25f, 0.60f, 0.40f, 0.004f, 1.30f, 0.25f, 0f, Tint(265f, 0.026f), Tint(60f, 0.018f),
+        listOf(HueShift(250f, 40f, 8f, 1.2f, -0.08f), HueShift(35f, 25f, -4f, 1.15f), HueShift(130f, 35f, 8f, 1.1f, -0.04f)), 0.24f, 0f, 0.08f,
+    )),
+    NACHTFILM("Nachtfilm", Grade(
+        0.06f, 0.22f, 0.55f, 0.35f, 0.10f, -0.030f, 0.90f, 0.10f, 0.06f, Tint(190f, 0.060f), Tint(25f, 0.030f),
+        listOf(HueShift(105f, 30f, -30f, 1.1f), HueShift(250f, 45f, -40f, 0.7f)), 0.18f, 0.40f, 0.42f,
+    )),
     SW("S/W", Grade(0.03f, 0.36f, 0.40f, 0.50f, 0.45f, saturation = 0f, grain = 0.10f)),
     NOIR("Noir", Grade(
         -0.10f, 0.75f, 0.10f, 0.55f, 0.70f, 0f, 0f, vignette = 0.55f, grain = 0.32f,
@@ -227,67 +239,19 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
     private val grade = if (look == Look.AUTO) Look.autoGrade(small) else look.grade
     private val sw = small.width
     private val sh = small.height
-    private val slope: FloatArray
-    private val offset: FloatArray
-    private val shine: FloatArray
+    private val map = LightMap(small)
+    private val slope = map.slope
+    private val offset = map.offset
+    private val shine = map.shine
     private val gamma: Float
-    private val cube: FloatArray
+    private val cube: Cube
 
     init {
-        val y = FloatArray(small.pixels.size) { luma(small.pixels[it]) }
-        // Geführter Filter: glatte Helligkeitskarte, die an Kanten nicht ausläuft
-        val r = max(2, max(sw, sh) / 20)
-        val m = box(y, r)
-        val v = box(FloatArray(y.size) { y[it] * y[it] }, r)
-        val a = FloatArray(y.size) { val q = v[it] - m[it] * m[it]; q / (q + 0.006f) }
-        slope = box(a, r)
-        offset = box(FloatArray(y.size) { m[it] * (1 - a[it]) }, r)
-        var g = FloatArray(y.size) { max(0f, y[it] - 0.70f) / 0.30f }
-        repeat(2) { g = box(g, max(2, max(sw, sh) / 26)) }
-        shine = g
-
         // Zu dunkle oder zu helle Fotos halb in Richtung Mitte holen
-        val sorted = y.sortedArray()
-        val mid = sorted[y.size / 2].coerceIn(0.03f, 0.97f)
+        val sorted = map.light.sortedArray()
+        val mid = sorted[sorted.size / 2].coerceIn(0.03f, 0.97f)
         gamma = (1f + 0.45f * (ln(0.44f) / ln(mid) - 1f)).coerceIn(0.72f, 1.18f)
-        cube = if (grade == null) FloatArray(0) else bake(grade)
-    }
-
-    private fun box(src: FloatArray, r: Int): FloatArray {
-        val tmp = FloatArray(src.size)
-        val out = FloatArray(src.size)
-        for (y in 0 until sh) for (x in 0 until sw) {
-            var s = 0f
-            for (k in -r..r) s += src[y * sw + (x + k).coerceIn(0, sw - 1)]
-            tmp[y * sw + x] = s / (2 * r + 1)
-        }
-        for (y in 0 until sh) for (x in 0 until sw) {
-            var s = 0f
-            for (k in -r..r) s += tmp[(y + k).coerceIn(0, sh - 1) * sw + x]
-            out[y * sw + x] = s / (2 * r + 1)
-        }
-        return out
-    }
-
-    /** Farbtabelle mit 33×33×33 Stützstellen. */
-    private fun bake(g: Grade): FloatArray {
-        val out = FloatArray(N * N * N * 3)
-        val lab = FloatArray(3)
-        val rgb = FloatArray(3)
-        for (ri in 0 until N) for (gi in 0 until N) for (bi in 0 until N) {
-            Ok.fromSrgb(ri / (N - 1f), gi / (N - 1f), bi / (N - 1f), lab)
-            colour(g, lab)
-            // Nicht darstellbare Farben behutsam entsättigen statt hart abschneiden
-            var a = lab[1]
-            var b = lab[2]
-            var tries = 0
-            while (!Ok.toSrgb(lab[0], a, b, rgb) && tries++ < 24) {
-                a *= 0.94f
-                b *= 0.94f
-            }
-            rgb.copyInto(out, ((ri * N + gi) * N + bi) * 3)
-        }
-        return out
+        cube = Cube { lab -> grade?.let { colour(it, lab) } }
     }
 
     private fun colour(g: Grade, lab: FloatArray) {
@@ -347,6 +311,7 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
         val rows = px.size / width
         val grainSize = max(1, max(width, height) / 2200)
         val half = hypot(width / 2f, height / 2f)
+        val out = FloatArray(3)
         for (row in 0 until rows) {
             val y = firstRow + row
             val my = ((y + 0.5f) * sh / height - 0.5f).coerceIn(0f, sh - 1.001f)
@@ -398,25 +363,10 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
                 gg = 1 - (1 - gg) * (1 - glow * 0.88f)
                 b = 1 - (1 - b) * (1 - glow * 0.72f)
 
-                val pr = r.coerceIn(0f, 1f) * (N - 1)
-                val pg = gg.coerceIn(0f, 1f) * (N - 1)
-                val pb = b.coerceIn(0f, 1f) * (N - 1)
-                val ir = min(pr.toInt(), N - 2)
-                val ig = min(pg.toInt(), N - 2)
-                val ib = min(pb.toInt(), N - 2)
-                val dr = pr - ir
-                val dg = pg - ig
-                val db = pb - ib
-                val o = ((ir * N + ig) * N + ib) * 3
-                fun look(c: Int): Float {
-                    fun edge(q: Int) = cube[q + c] + (cube[q + c + 3] - cube[q + c]) * db
-                    val c0 = edge(o) + (edge(o + N * 3) - edge(o)) * dg
-                    val c1 = edge(o + N * N * 3) + (edge(o + N * N * 3 + N * 3) - edge(o + N * N * 3)) * dg
-                    return c0 + (c1 - c0) * dr
-                }
-                var nr = look(0)
-                var ng = look(1)
-                var nb = look(2)
+                cube.at(r, gg, b, out)
+                var nr = out[0]
+                var ng = out[1]
+                var nb = out[2]
                 if (g.grain > 0) {
                     val noise = grain(x / grainSize, y / grainSize) * g.grain * 0.16f * (0.35f + 2.6f * lum * (1 - lum))
                     nr += noise
@@ -430,23 +380,5 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
                     (byte(g0 + (ng - g0) * amount + dither) shl 8) or byte(b0 + (nb - b0) * amount + dither)
             }
         }
-    }
-
-    private fun byte(v: Float) = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
-
-    private fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
-
-    /** Gleichmäßiges Pseudo-Rauschen -1..1, für jeden Bildpunkt fest. */
-    private fun grain(x: Int, y: Int): Float {
-        var h = x * 374761393 + y * 668265263
-        h = (h xor (h ushr 13)) * 1274126177
-        h = h xor (h ushr 16)
-        return ((h and 0xFFFF) - (h ushr 16 and 0xFFFF)) / 65536f
-    }
-
-    private companion object {
-        const val N = 33
-
-        fun luma(p: Int) = (0.30f * (p shr 16 and 255) + 0.59f * (p shr 8 and 255) + 0.11f * (p and 255)) / 255f
     }
 }

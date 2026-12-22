@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -16,6 +17,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -55,13 +58,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
 import kotlin.math.max
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -140,6 +143,8 @@ private fun CameraRoute() {
         }
     }
 
+    var library by remember { mutableStateOf(false) }
+    LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
         ResultRoute(uri, engine.frozen?.asAndroidBitmap()) {
@@ -148,14 +153,23 @@ private fun CameraRoute() {
         }
         return
     }
+    if (library) {
+        LibraryRoute({ open = it }) {
+            library = false
+            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
+            engine.restart()
+        }
+        return
+    }
 
     // Läuft im Takt des Bildschirms, nur solange die Kamera sichtbar ist
     LaunchedEffect(engine) { while (true) withFrameNanos { engine.frame() } }
     val thumb by produceState<ImageBitmap?>(null, engine.lastPhoto) {
-        value = engine.lastPhoto?.let { runCatching { PhotoStore.load(context, it, 256).asImageBitmap() }.getOrNull() }
+        value = engine.lastPhoto?.let { runCatching { Darkroom.open(context, it, 256).render(Library.edit(context, it), border = false).asImageBitmap() }.getOrNull() }
     }
+    var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits),
         remember(engine) {
             CameraActions(
                 shoot = {
@@ -168,14 +182,51 @@ private fun CameraRoute() {
                 flash = engine::toggleFlash,
                 focus = { x, y -> engine.tapFocus(x, y) },
                 ownFrame = engine::lockOwn,
-                openLast = { open = engine.lastPhoto },
+                openLibrary = { library = true },
+                adjust = engine::adjust,
+                format = engine::changeFormat,
+                flipCamera = {
+                    engine.flipCamera()
+                    rebind++
+                },
+                pro = { if (engine.changePro(it)) rebind++ },
             )
         },
     ) {
         val pv = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
         AndroidView({ pv }, Modifier.fillMaxSize())
-        LaunchedEffect(pv) { engine.bind(owner, pv) }
+        LaunchedEffect(pv, rebind) { engine.bind(owner, pv) }
     }
+}
+
+@Composable
+private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shots by remember { mutableStateOf<List<Shot>?>(null) }
+    LaunchedEffect(Unit) { shots = Library.all(context) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            Library.import(context, uri)
+            // Ein fremdes Foto kommt erst mal unverändert herein
+            if (Library.edit(context, uri) == Edit()) Library.saveEdit(context, uri, Edit(look = Look.ORIGINAL))
+            onOpen(uri)
+        }
+    }
+    LibraryScreen(
+        shots,
+        thumb = { s -> runCatching { Darkroom.open(context, s.uri, 420).render(Library.edit(context, s.uri), border = false) }.getOrNull() },
+        onOpen = { onOpen(it.uri) },
+        onDelete = { s ->
+            scope.launch {
+                Library.remove(context, s)
+                shots = Library.all(context)
+            }
+        },
+        onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onBack = onBack,
+    )
 }
 
 @Composable
@@ -183,54 +234,39 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var edit by remember(uri) { mutableStateOf(Edit()) }
+    var edit by remember(uri) { mutableStateOf(Library.edit(context, uri)) }
     var busy by remember { mutableStateOf(false) }
-    val details = remember(uri) { PhotoStore.details(context, uri) }
-    val tilt = remember(uri) { PhotoStore.tiltOf(context, uri) }
-    val canStraighten = remember(tilt) { tilt?.let(Leveling::of) != null }
+    val canStraighten = remember(uri) { PhotoStore.tiltOf(context, uri)?.let(Leveling::of) != null }
     val raw by produceState<Bitmap?>(null, uri) {
         value = try {
             PhotoStore.load(context, uri, 1600)
-        } catch (e: java.io.IOException) {
+        } catch (e: Exception) { // gelöscht oder Leseerlaubnis weg
             Toast.makeText(context, "Das Foto ist nicht mehr da.", Toast.LENGTH_LONG).show()
             onBack()
             null
         }
     }
-    val base by produceState<Bitmap?>(null, raw, edit.straight) {
-        value = raw?.let { if (edit.straight) PhotoStore.straighten(it, tilt) else it }
-    }
-    val previews by produceState(emptyMap<Look, Bitmap>(), base) {
-        val b = base ?: return@produceState
+    val previews by produceState(emptyMap<Look, Bitmap>(), raw, edit.straight, edit.format, edit.turns, edit.flip) {
+        val r = raw ?: return@produceState
+        val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
     }
     var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri) {
-        var forPhoto: Bitmap? = null
-        var forLook: Look? = null
-        var dev: Developer? = null
+    LaunchedEffect(raw) {
+        val r = raw ?: return@LaunchedEffect
+        val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri))
         // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
-        snapshotFlow { base to edit }.conflate().collect { (b, e) ->
-            if (b == null) return@collect
-            if (b !== forPhoto || e.look != forLook) {
-                dev = if (e.look == Look.ORIGINAL) null else PhotoStore.prepare(b, e.look)
-                forPhoto = b
-                forLook = e.look
-            }
-            val done = dev?.let { PhotoStore.develop(b, it, e.amount) } ?: b
-            shown = PhotoStore.addBorder(done, e.border, PhotoStore.deviceName(), details)
-        }
+        snapshotFlow { edit }.conflate().collect { shown = room.render(it) }
     }
+    // Jede Änderung merken; das Original bleibt unberührt
+    LaunchedEffect(uri) { snapshotFlow { edit }.drop(1).collect { Library.saveEdit(context, uri, it) } }
 
     /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
     suspend fun export(): Uri {
         val e = edit
-        val straighten = e.straight && canStraighten
-        if (e.look == Look.ORIGINAL && e.border == Border.NONE && !straighten) return uri
-        var full = PhotoStore.load(context, uri, 6000)
-        if (straighten) full = PhotoStore.straighten(full, tilt)
-        return PhotoStore.save(context, PhotoStore.addBorder(PhotoStore.applyLook(full, e.look, e.amount), e.border, PhotoStore.deviceName(), details))
+        if (e.copy(straight = e.straight && canStraighten) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
+        return PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e))
     }
 
     fun run(then: (Uri) -> Unit) {
@@ -246,15 +282,24 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
         }
     }
 
+    fun send(out: Uri, app: String?) {
+        val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            context.startActivity(if (app == null) Intent.createChooser(send, null) else send.setPackage(app))
+        } catch (e: ActivityNotFoundException) {
+            if (app == null) return
+            Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
+            send(out, null)
+        }
+    }
+
     ResultScreen(
-        shown ?: placeholder, raw, previews, edit, canStraighten, busy || shown == null, { edit = it }, onBack,
-        onSave = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
-        onShare = {
-            run { out ->
-                val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, out)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                context.startActivity(Intent.createChooser(send, null))
-            }
-        },
+        shown ?: placeholder, raw, previews, edit, canStraighten, busy || shown == null, { edit = it },
+        ResultActions(
+            back = onBack,
+            save = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
+            share = { run { send(it, null) } },
+            instagram = { run { send(it, "com.instagram.android") } },
+        ),
     )
 }

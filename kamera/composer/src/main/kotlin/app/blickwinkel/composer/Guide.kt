@@ -110,6 +110,20 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         go(Phase.GUIDING, nowMs)
     }
 
+    /**
+     * Rahmen von Hand anpassen: um [dx]/[dy] verschieben (halbe Bildbreiten bzw. -höhen)
+     * und um [scale] vergrößern. Danach führt die App zum neuen Ziel.
+     */
+    fun adjust(dx: Float, dy: Float, scale: Float, maxZoom: Float) {
+        val r = lastR ?: return
+        if (phase != Phase.GUIDING && phase != Phase.READY) return
+        val (x, y) = project(r)
+        world = toWorld(r, ray((x + dx).coerceIn(-1f, 1f), (y + dy).coerceIn(-1f, 1f), zoom))
+        targetZoom = (targetZoom / scale).coerceIn(baseZoom, max(baseZoom, maxZoom))
+        nearSince = -1
+        phase = Phase.GUIDING
+    }
+
     /** Soll jetzt ein Bild ausgewertet werden? */
     fun wantsSearch(nowMs: Long): Boolean {
         val waiting = phase == Phase.STEADY || (phase == Phase.IDLE && auto)

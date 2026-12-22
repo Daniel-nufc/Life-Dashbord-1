@@ -158,4 +158,31 @@ class GuideTest {
         assertEquals(Phase.GUIDING, v.phase)
         assertEquals(Hint.LEFT, v.hint)
     }
+
+    @Test
+    fun `Rahmen lässt sich von Hand verschieben und vergrößern`() {
+        val g = Guide()
+        g.lock(Frame(0.3f, 0.3f, 0.25f, 0.25f), pose(0f, 0f), 1f, 10f, 0)
+        val a = g.update(pose(0f, 0f), 16)
+        g.adjust(0.3f, -0.1f, 1.5f, 10f)
+        val b = g.update(pose(0f, 0f), 32)
+        assertEquals(a.x + 0.3f, b.x, 0.001f)
+        assertEquals(a.y - 0.1f, b.y, 0.001f)
+        assertEquals(a.size * 1.5f, b.size, 0.001f)
+        g.adjust(0f, 0f, 100f, 10f)
+        assertEquals(1f, g.update(pose(0f, 0f), 48).size, 0.001f)
+    }
+
+    @Test
+    fun `Selfie-Kamera - gespiegelte Lage führt genauso`() {
+        // Die Selfie-Kamera blickt aus dem Bildschirm: dieselbe Rechnung mit umgedrehter Blickachse
+        fun front(r: FloatArray) = FloatArray(9) { if (it % 3 == 2) -r[it] else r[it] }
+        val g = Guide()
+        g.lock(Frame(0.6f, 0.375f, 0.25f, 0.25f), front(pose(0f, 0f)), 1f, 4f, 0)
+        val x0 = g.update(front(pose(0f, 0f)), 1).x
+        assertEquals(0.45f, x0, 0.001f)
+        // Dreht sich das Handy nach links, blickt der Bildschirm weiter nach rechts: Das Ziel rückt zur Mitte oder weiter weg, nie sprunghaft
+        val x1 = g.update(front(pose(2f, 0f)), 17).x
+        assertTrue(kotlin.math.abs(x1 - x0) in 0.03f..0.12f, "$x0 -> $x1")
+    }
 }
