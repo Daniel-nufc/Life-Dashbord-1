@@ -101,9 +101,10 @@ class Composer(private val models: Models) {
         // Näher dran nur, wenn das Bild dabei nicht schlechter wird
         val close = cuts(1.4f, 1.6f, 1.85f).filter { it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull { it.score }?.takeIf { it.score > wide.score - 1.3f } ?: wide
         val traits = traitsOf(img)
-        return looksFor(moodOf(traits, segments, scene), traits).mapIndexed { i, (look, amount) ->
+        val mood = moodOf(traits, segments, scene)
+        return looksFor(mood, traits).mapIndexed { i, (look, amount) ->
             val c = if (i % 2 == 0) wide else close
-            Proposal(look, amount, format, c.x, c.y, c.zoom)
+            Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
         }
     }
 
@@ -141,11 +142,14 @@ class Composer(private val models: Models) {
         val plants = share(PLANTS)
         val inside = share(ROOM) > 0.35f && sky < 0.06f && plants < 0.35f
         val main = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
+        // Viele kleine Teile zählen zusammen: Muffins, Pizzastücke, Buffet
+        val dishes = scene.subjects.filter { it.motif == Motif.FOOD && it.strength > 0.25f }.map { it.box }
+        val food = (0 until 400).count { i -> dishes.any { (i % 20 + 0.5f) / 20 in it.left..it.right && (i / 20 + 0.5f) / 20 in it.top..it.bottom } } / 400f
         return when {
             // Schnee bleibt Schnee, auch wenn jemand darin steht
             t.snow && !inside && main?.motif != Motif.FLOWER && main?.motif != Motif.FOOD -> Mood.SNOW
             scene.subjects.any { it.motif == Motif.PERSON && it.box.height > 0.4f } -> Mood.PEOPLE
-            main?.motif == Motif.FOOD && main.box.area > 0.06f || scene.subjects.any { it.motif == Motif.FOOD && it.box.area > 0.2f } -> Mood.FOOD
+            main?.motif == Motif.FOOD && main.box.area > 0.06f || main?.motif != Motif.DECOR && max(food, share(MEAL)) > 0.12f -> Mood.FOOD
             main?.motif == Motif.FLOWER && main.box.area > 0.04f -> Mood.FLOWER
             inside -> Mood.INDOOR
             scene.skyWorth && sky > 0.1f -> Mood.GOLDEN
@@ -293,6 +297,7 @@ class Composer(private val models: Models) {
     private companion object {
         // Klassen aus ADE20K
         val PLANTS = setOf(4, 9, 17, 29, 66, 72)
+        val MEAL = setOf(120)
         val SEA = setOf(21, 26, 60, 109, 128)
         val ROOM = setOf(0, 3, 5, 7, 10, 14, 15, 18, 19, 22, 23, 24, 27, 28, 30, 31, 33, 35, 37, 44, 45, 47, 49, 50, 57, 64, 70, 71, 73, 85, 89, 107, 118, 124, 129)
 

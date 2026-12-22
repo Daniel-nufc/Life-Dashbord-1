@@ -49,6 +49,13 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
         return if (insta) PhotoStore.forInstagram(out) else out
     }
 
+    /** Dasselbe Bild ohne Filter und Regler, deckungsgleich mit [render] für den Vorher-Nachher-Vergleich. */
+    suspend fun before(e: Edit): Bitmap {
+        var out = base(e)
+        if (e.stamp) out = PhotoStore.addStamp(out, info.date)
+        return PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
+    }
+
     companion object {
         suspend fun open(context: Context, uri: Uri, maxSide: Int, insta: Boolean = false) =
             Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), insta)

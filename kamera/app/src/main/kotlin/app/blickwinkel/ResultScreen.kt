@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +33,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,19 +82,22 @@ class ResultActions(
 @Composable
 fun ResultScreen(
     photo: Bitmap?,
-    original: Bitmap?,
+    /** Dasselbe Foto ohne Filter, gleich groß und gleich zugeschnitten; null = noch nicht gerechnet. */
+    before: Bitmap?,
     previews: Map<Look, Bitmap>,
     /** Fertige Versionen mit Vorschaubild; null = wird noch gerechnet. */
     ready: List<Pair<Proposal, Bitmap>>?,
     edit: Edit,
     canStraighten: Boolean,
     busy: Boolean,
+    /** Kurzer Hinweis über dem Foto. */
+    note: String?,
     onEdit: (Edit) -> Unit,
     actions: ResultActions,
 ) {
     var tab by remember { mutableStateOf(Tab.READY) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PhotoArea(photo, original, edit, tab == Tab.CROP, onEdit, Modifier.weight(1f))
+        PhotoArea(photo, before, note, edit, tab == Tab.CROP, onEdit, Modifier.weight(1f))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), Arrangement.SpaceBetween) {
             Tab.entries.forEach { t ->
                 Box(Modifier.height(44.dp).clip(CircleShape).clickable { tab = t }.padding(horizontal = 9.dp), Alignment.Center) {
@@ -127,8 +130,8 @@ fun ResultScreen(
 }
 
 @Composable
-private fun PhotoArea(photo: Bitmap?, original: Bitmap?, edit: Edit, cropping: Boolean, onEdit: (Edit) -> Unit, modifier: Modifier) {
-    var compare by remember { mutableStateOf(false) }
+private fun PhotoArea(photo: Bitmap?, before: Bitmap?, note: String?, edit: Edit, cropping: Boolean, onEdit: (Edit) -> Unit, modifier: Modifier) {
+    var split by remember { mutableFloatStateOf(0.5f) }
     val now by rememberUpdatedState(edit)
     val change by rememberUpdatedState(onEdit)
     Box(
@@ -142,22 +145,21 @@ private fun PhotoArea(photo: Bitmap?, original: Bitmap?, edit: Edit, cropping: B
                         cropY = (e.cropY - 2.5f * pan.y / size.height).coerceIn(-1f, 1f),
                     ),
                 )
-            } else detectTapGestures(onPress = {
-                compare = true
-                tryAwaitRelease()
-                compare = false
-            })
+            }
         },
         contentAlignment = Alignment.Center,
     ) {
-        val image = if (compare) original ?: photo else photo
-        if (image != null) Image(image.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else CircularProgressIndicator(color = Yellow)
-        Text(
-            if (cropping) "Ziehen und zoomen" else if (compare) "Vorher" else "Halten für Vorher",
-            Modifier.align(Alignment.TopCenter).padding(6.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
-            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-        )
+        // Ohne Filter und Regler gibt es nichts zu vergleichen
+        val changed = edit.look != Look.ORIGINAL || !edit.tune.neutral
+        if (photo == null) CircularProgressIndicator(color = Yellow)
+        else if (before != null && changed && !cropping) Compare(before, photo, split, 6.dp) { split = it }
+        else Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        (if (cropping) "Ziehen und zoomen" else note)?.let {
+            Text(
+                it, Modifier.align(Alignment.TopCenter).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
+                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -67,11 +69,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Fresh
@@ -332,7 +336,8 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), Alignment.Center) {
             val a = ui.after
             val b = ui.before
-            if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a)
+            var split by remember { mutableFloatStateOf(0.5f) }
+            if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a, split) { split = it }
         }
         val f = ui.fresh
         f?.mood?.let { Text("Passend für: ${it.title}", Modifier.padding(bottom = 8.dp), color = Soft, fontSize = 14.sp) }
@@ -364,18 +369,23 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
     ui.saved?.let { ReplaceDialog(ui.media, it, ui.motion, actions) }
 }
 
+/** Vorher links, Nachher rechts, der Strich folgt dem Finger. Ganz am Rand verschwindet er. */
 @Composable
-private fun Compare(before: Bitmap, after: Bitmap) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
+internal fun Compare(before: Bitmap, after: Bitmap, split: Float, corner: Dp = 16.dp, onSplit: (Float) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
     val s = minOf(maxWidth / after.width.toFloat(), maxHeight / after.height.toFloat())
-    var split by remember { mutableFloatStateOf(0.5f) }
+    val move by rememberUpdatedState(onSplit)
+    val grip = with(LocalDensity.current) { 200.dp.toPx() }
     Box(
-        Modifier.size(s * after.width.toFloat(), s * after.height.toFloat()).clip(RoundedCornerShape(16.dp)).semantics { contentDescription = "Vorher und Nachher" }.pointerInput(Unit) {
+        Modifier.size(s * after.width.toFloat(), s * after.height.toFloat()).clip(RoundedCornerShape(corner)).semantics { contentDescription = "Vorher und Nachher" }
+            // Am Rand soll der Strich zu greifen sein, ohne dass Android „Zurück“ versteht
+            .systemGestureExclusion { c -> Rect(0f, (c.size.height - grip) / 2, c.size.width.toFloat(), (c.size.height + grip) / 2) }.pointerInput(Unit) {
+            fun at(x: Float) = (x / size.width).let { if (it < 0.04f) 0f else if (it > 0.96f) 1f else it }
             awaitEachGesture {
                 val d = awaitFirstDown()
-                split = (d.position.x / size.width).coerceIn(0f, 1f)
+                move(at(d.position.x))
                 do {
                     val e = awaitPointerEvent()
-                    e.changes.forEach { split = (it.position.x / size.width).coerceIn(0f, 1f); it.consume() }
+                    e.changes.forEach { move(at(it.position.x)); it.consume() }
                 } while (e.changes.any { it.pressed })
             }
         },
@@ -386,14 +396,14 @@ private fun Compare(before: Bitmap, after: Bitmap) = BoxWithConstraints(Modifier
             Modifier.fillMaxSize().drawWithContent {
                 val x = size.width * split
                 clipRect(right = x) { this@drawWithContent.drawContent() }
-                drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                if (split > 0f && split < 1f) drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
                 drawCircle(Color.White, 11.dp.toPx(), Offset(x, size.height * 0.5f))
             },
             contentScale = ContentScale.FillBounds,
         )
         val tag = Modifier.padding(10.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp)
         if (split > 0.25f) Text("Vorher", Modifier.align(Alignment.BottomStart).then(tag), color = Color.White, fontSize = 13.sp)
-        if (split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, fontSize = 13.sp)
+        if (split > 0f && split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, fontSize = 13.sp)
     }
 }
 

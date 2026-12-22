@@ -123,11 +123,20 @@ class ScreenshotTest {
         val ready = looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
             .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
-        rule.setContent { ResultScreen(shown, photo, looks, versions, edit, true, false, { edit = it }, ResultActions()) }
+        var plain by mutableStateOf(runBlocking { room.before(edit) })
+        rule.setContent { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions()) }
         fun next(name: String) {
             shown = runBlocking { room.render(edit) }
+            plain = runBlocking { room.before(edit) }
+            assertEquals("Vorher und Nachher liegen genau übereinander", shown.width to shown.height, plain.width to plain.height)
             shot(name)
         }
+        // Strich ganz nach links: nur das fertige Foto ist zu sehen
+        shot("29_wischer")
+        rule.onNodeWithText("Vorher").assertExists()
+        rule.onNodeWithText("Nachher").assertExists()
+        rule.onNodeWithContentDescription("Vorher und Nachher").performTouchInput { down(center); moveBy(Offset(-width * 0.3f, 0f)); moveBy(Offset(-width * 0.19f, 0f)); up() }
+        rule.onNodeWithText("Vorher").assertDoesNotExist()
         rule.onNodeWithText("Ich mache dir vier Versionen …").assertExists()
         versions = ready
         rule.onNodeWithText("Dia").performClick()
@@ -183,6 +192,25 @@ class ScreenshotTest {
     }
 
     private val info = PhotoStore.Info("67mm   f/2.4   1/500s   ISO50", Date(1_790_000_000_000))
+
+    @Test
+    fun ersterFilterVonDerKi() {
+        val c = rule.activity
+        val uri = android.net.Uri.parse("content://media/external/images/media/77")
+        // So kommt eine Aufnahme aus der Kamera: höchstens das Format ist schon gewählt
+        Library.saveEdit(c, uri, Edit(format = Format.SQUARE, cropX = 0.3f))
+        assertTrue(Library.isNew(c, uri))
+        val e = Library.edit(c, uri).lookOf(Proposal(Look.WALD, 0.8f, Format.POST, 1f, 1f, 2f, Mood.GREEN))
+        assertEquals("Der eigene Ausschnitt bleibt", Edit(Look.WALD, 0.8f, format = Format.SQUARE, cropX = 0.3f), e)
+        Library.saveEdit(c, uri, e)
+        Library.chosen(c, uri)
+        assertFalse(Library.isNew(c, uri))
+        Library.saveEdit(c, uri, Edit())
+        assertFalse("Wer danach selbst Auto wählt, behält Auto", Library.isNew(c, uri))
+        val own = android.net.Uri.parse("content://media/external/images/media/78")
+        Library.saveEdit(c, own, Edit(look = Look.NOIR))
+        assertFalse(Library.isNew(c, own))
+    }
 
     @Test
     fun zuschnitt() {

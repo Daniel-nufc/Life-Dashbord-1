@@ -5,8 +5,8 @@ import kotlin.math.acos
 import kotlin.math.max
 import kotlin.math.min
 
-/** Eine fertige Version zum Antippen. Lage und Zoom des Ausschnitts wie bei [Format.cut]. */
-data class Proposal(val look: Look, val amount: Float, val format: Format, val cropX: Float, val cropY: Float, val cropZoom: Float)
+/** Eine fertige Version zum Antippen. Lage und Zoom des Ausschnitts wie bei [Format.cut]. [mood]: wofür der Filter gewählt wurde. */
+data class Proposal(val look: Look, val amount: Float, val format: Format, val cropX: Float, val cropY: Float, val cropZoom: Float, val mood: Mood? = null)
 
 /** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */
 data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?, val mood: Mood? = null) {

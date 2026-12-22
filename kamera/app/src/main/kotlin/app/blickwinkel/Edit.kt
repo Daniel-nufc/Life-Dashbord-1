@@ -27,6 +27,9 @@ data class Edit(
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
     fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom)
 
+    /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
+    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount)
+
     fun matches(p: Proposal) = with(p) == this
 
     fun encode(): String = JSONObject()

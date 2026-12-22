@@ -250,6 +250,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     val scope = rememberCoroutineScope()
     var edit by remember(uri) { mutableStateOf(Library.edit(context, uri)) }
     var busy by remember { mutableStateOf(false) }
+    var isNew by remember(uri) { mutableStateOf(Library.isNew(context, uri)) }
     val canStraighten = remember(uri) { PhotoStore.tiltOf(context, uri)?.let(Leveling::of) != null }
     val raw by produceState<Bitmap?>(null, uri) {
         value = try {
@@ -274,14 +275,29 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
         val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
         val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
-        value = propose(b, target).map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount) }
+        val found = propose(b, target)
+        // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
+        if (isNew && found.isNotEmpty()) {
+            if (edit.look == Look.AUTO && edit.amount == 1f) edit = edit.lookOf(found.first())
+            isNew = false
+            Library.saveEdit(context, uri, edit)
+            Library.chosen(context, uri)
+        }
+        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount) }
     }
     var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var before by remember(uri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(raw) {
         val r = raw ?: return@LaunchedEffect
         val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri))
         // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
-        snapshotFlow { edit }.conflate().collect { shown = room.render(it) }
+        snapshotFlow { edit }.conflate().collect {
+            // Erst beide rechnen, dann zusammen zeigen, sonst passen die Hälften kurz nicht zueinander
+            val after = room.render(it)
+            val plain = room.before(it)
+            shown = after
+            before = plain
+        }
     }
     // Jede Änderung merken; das Original bleibt unberührt
     LaunchedEffect(uri) { snapshotFlow { edit }.drop(1).collect { Library.saveEdit(context, uri, it) } }
@@ -320,8 +336,10 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     }
 
     ResultScreen(
-        shown ?: placeholder, raw, previews, ready, edit, canStraighten, busy || shown == null, { edit = it },
-        ResultActions(
+        shown ?: placeholder, before, previews, ready, edit, canStraighten, busy || shown == null,
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstOrNull()?.first?.mood?.let { "Erkannt: ${it.title}" } },
+        onEdit = { edit = it },
+        actions = ResultActions(
             back = onBack,
             save = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
             share = { run { send(it, null) } },
