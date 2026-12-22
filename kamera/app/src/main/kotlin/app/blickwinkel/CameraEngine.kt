@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -28,6 +29,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import app.blickwinkel.composer.Composer
@@ -36,11 +39,13 @@ import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Lens
+import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Suggestion
+import app.blickwinkel.composer.Tilt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,9 +76,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var suggestionPose: FloatArray? = null
     private var suggestionZoom = 1f
     private var suggestionIndex = 0
+    private var scouted: Found? = null
+    private var scoutCount = 0
+    private var widened = false
 
     @Volatile
     private var sentZoom = 0f
+    private var shotId = 0
 
     var view by mutableStateOf(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f))
         private set
@@ -87,6 +96,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         private set
     var capturing by mutableStateOf(false)
         private set
+    /** Standbild vom Moment des Auslösens, bis das Foto fertig ist. */
+    var frozen by mutableStateOf<ImageBitmap?>(null)
+        private set
     var lastPhoto by mutableStateOf<Uri?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -96,7 +108,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scope.launch(Dispatchers.Default) {
             try {
                 fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
-                composer = Composer(Models(asset("u2netp.onnx"), asset("yolox.onnx"), asset("nima.onnx")))
+                composer = Composer(Models(ModelFiles(::asset)))
             } catch (e: Throwable) { // auch fehlende Systembibliothek: Kamera soll trotzdem laufen
                 Log.e(TAG, "KI-Modelle", e)
                 withContext(Dispatchers.Main) { message = "Die KI konnte nicht geladen werden. Du kannst den Rahmen selbst ziehen." }
@@ -123,7 +135,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 .setResolutionSelector(selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))).build()
                 .also { it.surfaceProvider = pv.surfaceProvider }
             val cap = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                // Sofort auslösen: Scharfgestellt ist schon, und auf langes Nachmessen wartet niemand gern
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setResolutionSelector(selector(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY))
                 .setJpegQuality(97)
                 .setFlashMode(if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
@@ -170,12 +183,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun frame() {
         val now = SystemClock.uptimeMillis()
         val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
-        if (composer != null && camera != null && !capturing && guide.wantsSearch(now)) search(now)
+        // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
+        if (capturing) return
+        if (composer != null && camera != null && guide.wantsSearch(now)) search(now)
         val before = view.phase
         view = guide.update(r, now)
         // Nach der Zoomfahrt schaut eine andere Linse: in der Mitte neu scharfstellen
         if (view.phase == Phase.READY && before != Phase.READY) meter(0.5f, 0.5f, keep = true)
-        if (view.phase == Phase.IDLE && before == Phase.GUIDING) clearTarget()
+        if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
+            if (widened) guide.reset(now, 1f)
+            clearTarget()
+        }
         if (view.zoom != sentZoom) {
             camera?.cameraControl?.setZoomRatio(view.zoom.coerceIn(zoomRange))
             sentZoom = view.zoom
@@ -213,12 +231,40 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 guide.reset(SystemClock.uptimeMillis())
                 return@launch
             }
-            suggestions = found
-            suggestionPose = r
-            suggestionZoom = zoom
-            suggestionIndex = 0
-            show(found.first(), r, zoom)
+            present(Found(found, r, zoom))
         }
+    }
+
+    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float) {
+        val best get() = list.first()
+    }
+
+    /** Zeigt den besten Vorschlag – oder schaut weiter, wenn hier noch nichts Gutes ist. */
+    private fun present(f: Found) {
+        val now = SystemClock.uptimeMillis()
+        val wide = zoomRange.start
+        if (f.best.cutOff && !widened && f.zoom > wide * 1.1f) {
+            // Das Motiv passt nicht ganz ins Bild: mit dem Weitwinkel noch mal schauen
+            widened = true
+            guide.reset(now, wide)
+            guide.requestSearch(now)
+            return
+        }
+        val best = scouted?.takeIf { it.best.score > f.best.score } ?: f
+        if (auto && best.best.weak && scoutCount < MAX_SCOUTS) {
+            scouted = best
+            scoutCount++
+            if (widened) guide.reset(now, 1f)
+            guide.lookAround(now)
+            return
+        }
+        scouted = null
+        scoutCount = 0
+        suggestions = best.list
+        suggestionPose = best.pose
+        suggestionZoom = best.zoom
+        suggestionIndex = 0
+        show(best.best, best.pose, best.zoom)
     }
 
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
@@ -258,7 +304,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } else {
             auto = false
             guide.auto = false
-            guide.reset(now)
+            guide.reset(now, if (widened) 1f else guide.baseZoom)
         }
         clearTarget()
     }
@@ -272,11 +318,15 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Nach dem Foto wieder von vorn. */
     fun restart() {
         searchId++
-        guide.reset(SystemClock.uptimeMillis())
+        frozen = null
+        guide.reset(SystemClock.uptimeMillis(), if (widened) 1f else guide.baseZoom)
         clearTarget()
     }
 
     private fun clearTarget() {
+        scouted = null
+        scoutCount = 0
+        widened = false
         motif = null
         suggestions = emptyList()
         exposure(0f)
@@ -308,6 +358,32 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val cap = capture ?: return
         if (capturing) return
         capturing = true
+        // Eine laufende Suche darf Schärfe und Belichtung jetzt nicht mehr verstellen
+        searchId++
+        wantFrame.set(false)
+        // Sofort sichtbar: Das Bild bleibt genau so stehen, wie es beim Drücken aussah
+        frozen = previewView?.bitmap?.asImageBitmap()
+        val zoom = sentZoom
+        var r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
+        // Quer gehaltenes Handy: Foto auch quer speichern
+        val turns = r?.takeIf { pose.displayRotation == Surface.ROTATION_0 }?.let(Tilt::quarterTurns)?.takeIf { it != 2 } ?: 0
+        cap.targetRotation = when (turns) {
+            1 -> Surface.ROTATION_90
+            3 -> Surface.ROTATION_270
+            else -> pose.displayRotation
+        }
+        val shot = ++shotId
+        fun finish() {
+            if (shot == shotId) capturing = false
+        }
+        scope.launch(Dispatchers.Main) {
+            delay(SHOT_TIMEOUT_MS)
+            if (shot != shotId || !capturing) return@launch
+            shotId++
+            capturing = false
+            restart()
+            message = "Die Kamera hat nicht geantwortet. Drück noch mal ab."
+        }
         val name = "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -319,17 +395,29 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         cap.takePicture(
             options, ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
+                override fun onCaptureStarted() {
+                    pose.at(SystemClock.elapsedRealtimeNanos())?.let { r = it }
+                }
+
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    capturing = false
-                    result.savedUri?.let {
-                        lastPhoto = it
-                        onSaved(it)
+                    val current = shot == shotId
+                    finish()
+                    val uri = result.savedUri
+                    if (uri == null) {
+                        if (current) restart()
+                        return
                     }
+                    r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
+                    lastPhoto = uri
+                    // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
+                    if (current) onSaved(uri)
                 }
 
                 override fun onError(e: ImageCaptureException) {
                     Log.e(TAG, "Foto", e)
-                    capturing = false
+                    if (shot != shotId) return
+                    finish()
+                    restart()
                     message = "Das Foto hat nicht geklappt. Drück noch mal ab."
                 }
             },
@@ -361,7 +449,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private companion object {
         const val TAG = "Blickwinkel"
-        const val MIN_SEARCH_MS = 1500L
+        const val MIN_SEARCH_MS = 1100L
+        const val MAX_SCOUTS = 3
+        const val SHOT_TIMEOUT_MS = 8000L
 
         /** So viel hinkt das Vorschaubild dem Sensor ungefähr hinterher. */
         const val PREVIEW_DELAY_NANOS = 60_000_000L

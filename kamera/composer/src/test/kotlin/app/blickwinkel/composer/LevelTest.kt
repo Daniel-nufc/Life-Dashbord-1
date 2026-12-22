@@ -1,0 +1,94 @@
+package app.blickwinkel.composer
+
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class LevelTest {
+    private val lens = Lens.DEFAULT
+
+    /** Lage: Blick nach Norden, um [pitch] nach oben geneigt, dann um [roll] gegen den Uhrzeigersinn gekippt. */
+    private fun pose(pitch: Float, roll: Float): FloatArray {
+        val p = Math.toRadians(pitch.toDouble())
+        val a = Math.toRadians(roll.toDouble())
+        // Spalten: rechts, oben und „aus dem Bildschirm“ in Weltkoordinaten (x Ost, y Nord, z oben)
+        val right0 = doubleArrayOf(1.0, 0.0, 0.0)
+        val up0 = doubleArrayOf(0.0, -sin(p), cos(p))
+        val back = doubleArrayOf(0.0, -cos(p), -sin(p))
+        val right = DoubleArray(3) { right0[it] * cos(a) + up0[it] * sin(a) }
+        val up = DoubleArray(3) { -right0[it] * sin(a) + up0[it] * cos(a) }
+        return FloatArray(9) { val row = it / 3; (when (it % 3) { 0 -> right[row]; 1 -> up[row]; else -> back[row] }).toFloat() }
+    }
+
+    /** Wo landet ein Punkt der Welt im Foto (0..1)? */
+    private fun project(r: FloatArray, w: DoubleArray): Pair<Double, Double> {
+        val d = DoubleArray(3) { r[it] * w[0] + r[3 + it] * w[1] + r[6 + it] * w[2] }
+        return (d[0] / -d[2] / lens.tanX + 1) / 2 to (1 - d[1] / -d[2] / lens.tanY) / 2
+    }
+
+    /** Rechnet einen Punkt des Originals ins gerade Bild um (Umkehrung der Vier-Ecken-Abbildung per Suche). */
+    private fun straight(l: Leveling, x: Double, y: Double): Pair<Double, Double> {
+        val c = DoubleArray(8) { l.corners[it].toDouble() }
+        // Projektive Abbildung Einheitsquadrat → Viereck
+        val dx1 = c[2] - c[4]; val dx2 = c[6] - c[4]; val sx = c[0] - c[2] + c[4] - c[6]
+        val dy1 = c[3] - c[5]; val dy2 = c[7] - c[5]; val sy = c[1] - c[3] + c[5] - c[7]
+        val den = dx1 * dy2 - dx2 * dy1
+        val g = (sx * dy2 - dx2 * sy) / den
+        val h = (dx1 * sy - sx * dy1) / den
+        val a = c[2] - c[0] + g * c[2]; val b = c[6] - c[0] + h * c[6]
+        val d = c[3] - c[1] + g * c[3]; val e = c[7] - c[1] + h * c[7]
+        // (a - gx)u + (b - hx)v = x - c0 usw.
+        val m1 = a - g * x; val m2 = b - h * x; val m3 = d - g * y; val m4 = e - h * y
+        val q = m1 * m4 - m2 * m3
+        val rx = x - c[0]; val ry = y - c[1]
+        return (rx * m4 - m2 * ry) / q to (m1 * ry - m3 * rx) / q
+    }
+
+    @Test
+    fun `Horizont wird waagerecht und Laternen werden senkrecht`() {
+        for ((pitch, roll) in listOf(0f to 4f, 8f to -3f, 12f to 6f, -9f to 2f)) {
+            val r = pose(pitch, roll)
+            val t = assertNotNull(Tilt.of(r, lens, 1f))
+            assertEquals(roll, t.roll, 0.01f)
+            assertEquals(pitch, t.pitch, 0.01f)
+            val l = assertNotNull(Leveling.of(t))
+            fun at(e: Double, u: Double) = project(r, doubleArrayOf(e, 1.0, u)).let { (x, y) -> straight(l, x, y) }
+            assertTrue(abs(at(-0.2, 0.0).second - at(0.2, 0.0).second) < 1e-3, "Horizont bei $pitch/$roll")
+            assertTrue(abs(at(0.2, -0.1).first - at(0.2, 0.3).first) < 1e-3, "Laterne bei $pitch/$roll")
+            assertTrue(l.scale > 0.7f, "zu viel weggeschnitten: ${l.scale}")
+            assertTrue(l.corners.all { it in 0f..1f })
+        }
+    }
+
+    @Test
+    fun `gerade oder absichtlich gekippte Fotos bleiben unverändert`() {
+        assertNull(Leveling.of(Tilt(0.05f, 0.1f, 0.5f, 0.7f)))
+        assertNull(Leveling.of(Tilt(40f, 0f, 0.5f, 0.7f)))
+        assertNull(Tilt.of(pose(-85f, 10f), lens, 1f), "Blick auf den Tisch")
+    }
+
+    @Test
+    fun `Querformat wird erkannt`() {
+        assertEquals(0, Tilt.quarterTurns(pose(5f, 8f)))
+        assertEquals(1, Tilt.quarterTurns(pose(5f, 86f)))
+        assertEquals(3, Tilt.quarterTurns(pose(5f, -95f)))
+        val t = assertNotNull(Tilt.of(pose(5f, 86f), lens, 1f, 1))
+        assertEquals(-4f, t.roll, 0.01f)
+        assertEquals(lens.tanY, t.tanX)
+        val u = assertNotNull(Tilt.of(pose(5f, -95f), lens, 2f, 3))
+        assertEquals(-5f, u.roll, 0.01f)
+    }
+
+    @Test
+    fun `Lage lässt sich speichern`() {
+        val t = Tilt(1.5f, -2f, 0.5f, 0.7f)
+        assertEquals(t, Tilt.decode(t.encode()))
+        assertNull(Tilt.decode("kaputt"))
+        assertNull(Tilt.decode(null))
+    }
+}

@@ -23,9 +23,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Tilt
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -82,23 +84,59 @@ class ScreenshotTest {
         shown = crop(target)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 2.8f, 0.02f, 0.03f, 1f, 1f, 0.3f))
         shot("4_bereit")
+        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), hasMore = false)
+        shot("8_weiter")
     }
 
     @Test
     fun ergebnis() {
         val looks = runBlocking { Look.entries.associateWith { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 200, 266, true), it) } }
-        var look by mutableStateOf(Look.GOLD)
-        var border by mutableStateOf(Border.SHOT_ON)
-        fun make() = runBlocking { PhotoStore.addBorder(PhotoStore.applyLook(photo, look), border, "Galaxy S25", "67mm   f/2.4   1/500s   ISO50") }
+        var edit by mutableStateOf(Edit())
+        fun make() = runBlocking { PhotoStore.addBorder(PhotoStore.applyLook(photo, edit.look, edit.amount), edit.border, "Galaxy S25", "67mm   f/2.4   1/500s   ISO50") }
         var shown by mutableStateOf(make())
-        rule.setContent { ResultScreen(shown, looks, look, border, false, { look = it }, { border = it }, {}, {}, {}) }
+        rule.setContent { ResultScreen(shown, photo, looks, edit, true, false, { edit = it }, {}, {}, {}) }
         shot("5_ergebnis")
         rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("Gerade").performClick()
+        assertEquals(false, edit.straight)
+        rule.onNodeWithText("Gold").performClick()
+        assertEquals(Look.GOLD, edit.look)
         rule.onNodeWithText("Story 9:16").performClick()
-        assertEquals(Border.STORY, border)
+        assertEquals(Border.STORY, edit.border)
         shown = make()
         assertEquals(1080 to 1920, shown.width to shown.height)
         shot("6_story")
+    }
+
+    @Test
+    fun geradestellen() {
+        // Farbe verrät die Herkunft: Rot = x, Grün = y
+        val src = Bitmap.createBitmap(IntArray(300 * 400) { Color.rgb(it % 300 * 255 / 299, it / 300 * 255 / 399, 0) }, 300, 400, Bitmap.Config.ARGB_8888)
+        val tilt = Tilt(4f, 8f, 0.541f, 0.721f)
+        val l = Leveling.of(tilt)!!
+        val out = runBlocking { PhotoStore.straighten(src, tilt) }
+        assertEquals(300 * l.scale, out.width.toFloat(), 1f)
+        val at = listOf(1 to 1, out.width - 2 to 1, out.width - 2 to out.height - 2, 1 to out.height - 2)
+        at.forEachIndexed { i, (x, y) ->
+            val c = out.getPixel(x, y)
+            assertEquals(l.corners[2 * i], Color.red(c) / 255f, 0.02f)
+            assertEquals(l.corners[2 * i + 1], Color.green(c) / 255f, 0.02f)
+        }
+        assertEquals(src, runBlocking { PhotoStore.straighten(src, null) })
+    }
+
+    @Test
+    fun `Auslöser zeigt sofort das Standbild und bietet nichts doppelt an`() {
+        var shots = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CameraScreen(CameraUi(GuideView(Phase.READY, Hint.READY, 2f), capturing = true, frozen = photo.asImageBitmap()), CameraActions(shoot = { shots++ })) {}
+        }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Foto ist im Kasten …").assertExists()
+        rule.onNodeWithContentDescription("Auslöser").performClick()
+        assertEquals(0, shots)
+        shot("7_ausgeloest")
     }
 
     @Test

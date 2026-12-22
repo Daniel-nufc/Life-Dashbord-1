@@ -37,11 +37,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -53,9 +55,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
+import kotlin.math.max
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -136,7 +142,7 @@ private fun CameraRoute() {
 
     val uri = open
     if (uri != null) {
-        ResultRoute(uri) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap()) {
             open = null
             engine.restart()
         }
@@ -149,10 +155,13 @@ private fun CameraRoute() {
         value = engine.lastPhoto?.let { runCatching { PhotoStore.load(context, it, 256).asImageBitmap() }.getOrNull() }
     }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen),
         remember(engine) {
             CameraActions(
-                shoot = { engine.shoot { open = it } },
+                shoot = {
+                    androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    engine.shoot { open = it }
+                },
                 toggleAi = engine::toggleAi,
                 next = engine::nextSuggestion,
                 zoom = engine::zoomTo,
@@ -170,15 +179,16 @@ private fun CameraRoute() {
 }
 
 @Composable
-private fun ResultRoute(uri: Uri, onBack: () -> Unit) {
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var look by remember(uri) { mutableStateOf(Look.ORIGINAL) }
-    var border by remember(uri) { mutableStateOf(Border.NONE) }
+    var edit by remember(uri) { mutableStateOf(Edit()) }
     var busy by remember { mutableStateOf(false) }
     val details = remember(uri) { PhotoStore.details(context, uri) }
-    val base by produceState<Bitmap?>(null, uri) {
+    val tilt = remember(uri) { PhotoStore.tiltOf(context, uri) }
+    val canStraighten = remember(tilt) { tilt?.let(Leveling::of) != null }
+    val raw by produceState<Bitmap?>(null, uri) {
         value = try {
             PhotoStore.load(context, uri, 1600)
         } catch (e: java.io.IOException) {
@@ -187,20 +197,40 @@ private fun ResultRoute(uri: Uri, onBack: () -> Unit) {
             null
         }
     }
+    val base by produceState<Bitmap?>(null, raw, edit.straight) {
+        value = raw?.let { if (edit.straight) PhotoStore.straighten(it, tilt) else it }
+    }
     val previews by produceState(emptyMap<Look, Bitmap>(), base) {
         val b = base ?: return@produceState
-        val small = Bitmap.createScaledBitmap(b, 200, 200 * b.height / b.width, true)
-        value = Look.entries.associateWith { PhotoStore.applyLook(small, it) }
+        val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
+        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
     }
-    val shown by produceState<Bitmap?>(null, base, look, border) {
-        value = base?.let { PhotoStore.addBorder(PhotoStore.applyLook(it, look), border, PhotoStore.deviceName(), details) }
+    var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri) {
+        var forPhoto: Bitmap? = null
+        var forLook: Look? = null
+        var dev: Developer? = null
+        // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
+        snapshotFlow { base to edit }.conflate().collect { (b, e) ->
+            if (b == null) return@collect
+            if (b !== forPhoto || e.look != forLook) {
+                dev = if (e.look == Look.ORIGINAL) null else PhotoStore.prepare(b, e.look)
+                forPhoto = b
+                forLook = e.look
+            }
+            val done = dev?.let { PhotoStore.develop(b, it, e.amount) } ?: b
+            shown = PhotoStore.addBorder(done, e.border, PhotoStore.deviceName(), details)
+        }
     }
 
-    /** Volle Auflösung; ohne Look und Rahmen ist das Original schon die beste Datei. */
+    /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
     suspend fun export(): Uri {
-        if (look == Look.ORIGINAL && border == Border.NONE) return uri
-        val full = PhotoStore.load(context, uri, 6000)
-        return PhotoStore.save(context, PhotoStore.addBorder(PhotoStore.applyLook(full, look), border, PhotoStore.deviceName(), details))
+        val e = edit
+        val straighten = e.straight && canStraighten
+        if (e.look == Look.ORIGINAL && e.border == Border.NONE && !straighten) return uri
+        var full = PhotoStore.load(context, uri, 6000)
+        if (straighten) full = PhotoStore.straighten(full, tilt)
+        return PhotoStore.save(context, PhotoStore.addBorder(PhotoStore.applyLook(full, e.look, e.amount), e.border, PhotoStore.deviceName(), details))
     }
 
     fun run(then: (Uri) -> Unit) {
@@ -217,7 +247,7 @@ private fun ResultRoute(uri: Uri, onBack: () -> Unit) {
     }
 
     ResultScreen(
-        shown, previews, look, border, busy, { look = it }, { border = it }, onBack,
+        shown ?: placeholder, raw, previews, edit, canStraighten, busy || shown == null, { edit = it }, onBack,
         onSave = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
         onShare = {
             run { out ->

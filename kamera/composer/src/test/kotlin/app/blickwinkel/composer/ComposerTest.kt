@@ -38,7 +38,8 @@ class ComposerTest {
 
     private fun meadowWithPerson(box: Frame): Scene {
         val img = RgbImage(300, 400, IntArray(300 * 400) { 0xFF609060.toInt() })
-        return Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), listOf(Detection(SubjectKind.PERSON, 0.9f, box)))
+        val grass = IntArray(Models.SEGMENT_SIZE * Models.SEGMENT_SIZE) { 9 }
+        return Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), grass, listOf(Detection(Motif.PERSON, 0.9f, box)))
     }
 
     @Test
@@ -49,30 +50,49 @@ class ComposerTest {
         fun cutAt(share: Float): Float {
             val bottom = b.top + share * b.height
             val size = 0.45f
-            return c.rate(Frame.centered(b.centerX, bottom - size / 2, size), scene)
+            return c.rate(Frame.centered(b.centerX, bottom - size / 2, size), scene, scene.subjects.first())
         }
         assertTrue(cutAt(0.62f) > cutAt(0.73f) + 1f, "Oberschenkel besser als Knie")
         assertTrue(cutAt(0.62f) > cutAt(0.50f) + 1f, "Oberschenkel besser als Hüfte")
     }
 
-    @Test
-    fun `Auto macht flaue Bilder kräftiger, lässt gute fast in Ruhe`() {
-        val flau = IntArray(1000) { val v = 60 + it % 100; (255 shl 24) or (v * 0x10101) }
-        val t = Look.autoTone(flau)
-        assertTrue(t[159] - t[60] > 110)
-        val gut = IntArray(2560) { val v = it % 256; (255 shl 24) or (v * 0x10101) }
-        val g = Look.autoTone(gut)
-        for (i in 0..255) assertTrue(kotlin.math.abs(g[i] - i) < 26, "$i -> ${g[i]}")
-        for (i in 1..255) assertTrue(g[i] >= g[i - 1])
+    /** Einfarbige Szene mit Klassenkarte: [cls] bekommt die Lage (0..1) und liefert die Klasse. */
+    private fun scene(vararg found: Detection, cls: (Float, Float) -> Int): Scene {
+        val n = Models.SEGMENT_SIZE
+        val img = RgbImage(90, 120, IntArray(90 * 120) { 0xFF708090.toInt() })
+        val map = IntArray(n * n) { cls((it % n + 0.5f) / n, (it / n + 0.5f) / n) }
+        return Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), map, found.toList())
     }
 
     @Test
-    fun `Looks lassen Schwarz-Weiß grau und Original unverändert`() {
-        val px = intArrayOf(0xFF102030.toInt(), 0xFFFF8040.toInt())
-        val same = px.copyOf().also { Look.ORIGINAL.apply(it) }
-        assertTrue(px.contentEquals(same))
-        val grey = px.copyOf().also { Look.SW.apply(it) }
-        grey.forEach { assertEquals(it shr 16 and 255, it and 255) }
-        Look.entries.forEach { l -> px.copyOf().also { l.apply(it) }.forEach { assertEquals(255, it ushr 24) } }
+    fun `im Park zählt die Statue, nicht die Bäume`() {
+        val s = scene { x, y -> if (x in 0.45f..0.55f && y in 0.4f..0.65f) 132 else if (y < 0.6f) 4 else 9 }
+        assertEquals(Motif.STATUE, s.subjects.first().motif)
+        assertTrue(s.subjects.none { it.motif == Motif.TREE })
+        loadModels().use { m ->
+            val c = Composer(m)
+            val statue = c.rate(Frame.centered(0.5f, 0.52f, 0.42f), s, s.subjects.first())
+            val trees = c.rate(Frame.centered(0.5f, 0.22f, 0.42f), s, null)
+            assertTrue(statue > trees + 1f, "$statue / $trees")
+        }
+    }
+
+    @Test
+    fun `eine Herde gehört zusammen aufs Bild`() {
+        fun horse(x: Float) = Detection(Motif.ANIMAL, 0.8f, Frame(x, 0.6f, 0.13f, 0.2f))
+        val s = scene(horse(0.15f), horse(0.45f), horse(0.75f)) { _, _ -> 9 }
+        val herd = s.subjects.first()
+        assertEquals(Motif.ANIMAL, herd.motif)
+        assertEquals(0.15f, herd.box.left, 0.01f)
+        assertEquals(0.88f, herd.box.right, 0.01f)
+        // Mehr als anderthalb Körperlängen Abstand: zwei einzelne Tiere
+        val apart = scene(horse(0.1f), horse(0.75f)) { _, _ -> 9 }
+        assertTrue(apart.subjects.filter { it.motif == Motif.ANIMAL }.all { it.box.width < 0.2f })
+    }
+
+    @Test
+    fun `ein Auto am Bildrand gilt als abgeschnitten`() {
+        val s = scene(Detection(Motif.VEHICLE, 0.9f, Frame(0.5f, 0.4f, 0.5f, 0.3f))) { _, _ -> 6 }
+        assertTrue(s.subjects.first().cutOff)
     }
 }

@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -95,6 +98,7 @@ data class CameraUi(
     val capturing: Boolean = false,
     val hasMore: Boolean = false,
     val thumbnail: ImageBitmap? = null,
+    val frozen: ImageBitmap? = null,
 )
 
 class CameraActions(
@@ -117,6 +121,8 @@ fun hintText(hint: Hint) = when (hint) {
     Hint.UP -> "Handy nach oben"
     Hint.DOWN -> "Handy nach unten"
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
+    Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
+    Hint.LOOK_AROUND -> "Hier geht mehr. Dreh dich langsam weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
 
@@ -126,6 +132,19 @@ fun motifText(m: Motif?) = when (m) {
     Motif.SUNSET -> "Goldenes Licht"
     Motif.HORIZON -> "Weite Landschaft"
     Motif.DETAIL -> "Starkes Detail"
+    Motif.STATUE -> "Statue"
+    Motif.VEHICLE -> "Fahrzeug"
+    Motif.BOAT -> "Boot"
+    Motif.FOUNTAIN -> "Wasser"
+    Motif.TOWER -> "Turm"
+    Motif.BRIDGE -> "Brücke"
+    Motif.BUILDING -> "Architektur"
+    Motif.FLOWER -> "Blüten"
+    Motif.FOOD -> "Essen"
+    Motif.OBJECT -> "Blickfang"
+    Motif.LIGHT -> "Lichter"
+    Motif.TREE -> "Einzelner Baum"
+    Motif.SUN -> "Gegenlicht"
     null -> "Dein Ausschnitt"
 }
 
@@ -143,17 +162,22 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
             val w = minOf(maxWidth, maxHeight * 3 / 4)
             Box(Modifier.size(w, w * 4 / 3).clip(RoundedCornerShape(18.dp)).background(Color(0xFF17171A))) {
                 preview()
-                Overlay(ui, grid, actions)
-                ZoomBar(ui, actions.zoom, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+                if (ui.capturing) {
+                    ui.frozen?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    ShutterFlash()
+                } else {
+                    Overlay(ui, grid, actions)
+                    ZoomBar(ui, actions.zoom, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+                }
             }
         }
         val done = ui.view.hint == Hint.READY
         AnimatedContent(
-            ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
+            if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
             Text(
-                hintText(hint), Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                color = if (hint == Hint.READY) Green else if (hint == Hint.POINT) Color.White.copy(alpha = 0.7f) else Yellow,
+                hint?.let(::hintText) ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT) Color.White.copy(alpha = 0.7f) else Yellow,
                 fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
@@ -179,6 +203,14 @@ private fun RoundButton(icon: ImageVector, label: String, active: Boolean, onCli
         Modifier.size(size.dp).clip(CircleShape).background(if (size > 48) Color(0xFF1E1E22) else Color.Transparent).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (active) Yellow else Color.White, modifier = Modifier.size(24.dp)) }
+}
+
+/** Kurzes Aufblitzen im Moment des Auslösens. */
+@Composable
+private fun ShutterFlash() {
+    val fade = remember { Animatable(0.85f) }
+    LaunchedEffect(Unit) { fade.animateTo(0f, tween(260)) }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.background(Color.White))
 }
 
 @Composable

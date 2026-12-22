@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -13,7 +14,11 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Tilt
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -40,27 +45,52 @@ object PhotoStore {
         }
     }
 
-    suspend fun applyLook(src: Bitmap, look: Look): Bitmap = withContext(Dispatchers.Default) {
-        if (look == Look.ORIGINAL) return@withContext src
+    /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
+    suspend fun prepare(src: Bitmap, look: Look): Developer = withContext(Dispatchers.Default) {
+        val s = 256f / max(src.width, src.height)
+        val w = max(8, (src.width * s).roundToInt())
+        val h = max(8, (src.height * s).roundToInt())
+        val small = Bitmap.createScaledBitmap(src, w, h, true)
+        Developer(look, RgbImage(w, h, IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }), src.width, src.height)
+    }
+
+    suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = withContext(Dispatchers.Default) {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val rows = 256
-        val tone = if (look == Look.AUTO) {
-            val small = Bitmap.createScaledBitmap(src, 160, 160, true)
-            Look.autoTone(IntArray(160 * 160).also { small.getPixels(it, 0, 160, 0, 0, 160, 160) })
-        } else null
+        val rows = 128
         coroutineScope {
             (0 until src.height step rows).map { y ->
                 async {
                     val h = min(rows, src.height - y)
                     val px = IntArray(src.width * h)
                     src.getPixels(px, 0, src.width, 0, y, src.width, h)
-                    look.apply(px, tone)
+                    dev.apply(px, y, amount)
                     out.setPixels(px, 0, src.width, 0, y, src.width, h)
                 }
             }.awaitAll()
         }
         out
     }
+
+    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f): Bitmap =
+        if (look == Look.ORIGINAL) src else develop(src, prepare(src, look), amount)
+
+    /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
+    suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {
+        val l = tilt?.let(Leveling::of) ?: return@withContext src
+        val w = (src.width * l.scale).roundToInt()
+        val h = (src.height * l.scale).roundToInt()
+        val from = FloatArray(8) { l.corners[it] * (if (it % 2 == 0) src.width else src.height) }
+        val to = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
+        val m = Matrix()
+        if (!m.setPolyToPoly(from, 0, to, 0, 4)) return@withContext src
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG)) }
+    }
+
+    private fun tilts(context: Context) = context.getSharedPreferences("tilt", Context.MODE_PRIVATE)
+
+    fun rememberTilt(context: Context, uri: Uri, tilt: Tilt) = tilts(context).edit().putString(uri.toString(), tilt.encode()).apply()
+
+    fun tiltOf(context: Context, uri: Uri): Tilt? = Tilt.decode(tilts(context).getString(uri.toString(), null))
 
     /** Kameradaten für den Rahmen, z. B. „67mm  f/2.4  1/250s  ISO50“. */
     fun details(context: Context, uri: Uri): String = runCatching {

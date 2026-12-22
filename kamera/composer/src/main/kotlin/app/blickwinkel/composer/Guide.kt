@@ -19,7 +19,7 @@ data class Lens(val tanX: Float, val tanY: Float) {
 
 enum class Phase { IDLE, STEADY, SEARCHING, GUIDING, ZOOMING, READY }
 
-enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, READY }
+enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, STRAIGHTEN, LOOK_AROUND, READY }
 
 /** Was gerade gezeichnet wird. Positionen in halben Bildschirmen: 0 = Mitte, -1/1 = Rand (y nach unten). */
 data class GuideView(
@@ -69,10 +69,14 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var awaySince = -1L
     private var zoomFrom = 1f
     private var zoomTo = 1f
+    private var seen = false
+    private var scoutFrom: FloatArray? = null
+    private var scoutSince = 0L
 
     fun reset(nowMs: Long, zoomTo: Float = baseZoom) {
         baseZoom = zoomTo
         zoom = zoomTo
+        scoutFrom = null
         go(Phase.IDLE, nowMs)
         steadySince = -1
     }
@@ -83,7 +87,17 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         go(Phase.STEADY, nowMs)
     }
 
-    fun searchStarted(nowMs: Long) = go(Phase.SEARCHING, nowMs)
+    fun searchStarted(nowMs: Long) {
+        scoutFrom = null
+        go(Phase.SEARCHING, nowMs)
+    }
+
+    /** Hier gibt es nichts Starkes: weiterschwenken lassen und in einer neuen Richtung wieder suchen. */
+    fun lookAround(nowMs: Long) {
+        go(Phase.IDLE, nowMs)
+        scoutFrom = lastR?.copyOf()
+        scoutSince = nowMs
+    }
 
     /** [frame] bezieht sich auf das Bild bei Lage [r] und Zoom [atZoom]. */
     fun lock(frame: Frame, r: FloatArray, atZoom: Float, maxZoom: Float, nowMs: Long) {
@@ -91,12 +105,17 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         targetZoom = (atZoom * frame.zoom).coerceAtMost(maxZoom)
         baseZoom = atZoom
         lockedAt = nowMs
+        seen = false
+        scoutFrom = null
         go(Phase.GUIDING, nowMs)
     }
 
     /** Soll jetzt ein Bild ausgewertet werden? */
     fun wantsSearch(nowMs: Long): Boolean {
         val waiting = phase == Phase.STEADY || (phase == Phase.IDLE && auto)
+        val from = scoutFrom
+        val now = lastR
+        if (from != null && now != null && angle(from, now) < SCOUT_DEGREES && nowMs - scoutSince < SCOUT_MS) return false
         return waiting && steadySince >= 0 && nowMs - steadySince > STEADY_MS
     }
 
@@ -116,6 +135,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         if (phase == Phase.IDLE || phase == Phase.STEADY || phase == Phase.SEARCHING) {
             val hint = when {
                 phase == Phase.SEARCHING -> Hint.SEARCHING
+                scoutFrom != null -> Hint.LOOK_AROUND
                 phase == Phase.STEADY || auto -> Hint.HOLD_STILL
                 else -> Hint.POINT
             }
@@ -133,15 +153,16 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
                 nearSince = if (off < limit) (if (nearSince < 0) nowMs else nearSince) else -1
                 if (nearSince >= 0 && nowMs - nearSince > 220 && nowMs - lockedAt > APPEAR_MS) startZoom(targetZoom, nowMs)
             }
-            phase == Phase.READY -> if (off > 0.2f) go(Phase.GUIDING, nowMs)
-            off < 0.11f -> go(Phase.READY, nowMs)
+            phase == Phase.READY -> if (off > 0.2f || (needsStraightening(roll) && abs(roll) > 7f)) go(Phase.GUIDING, nowMs)
+            off < 0.11f && !needsStraightening(roll) -> go(Phase.READY, nowMs)
         }
         // Motiv verloren: wieder rauszoomen, damit man es findet
         lostSince = if (atTarget && phase != Phase.ZOOMING && off > 1.7f) (if (lostSince < 0) nowMs else lostSince) else -1
         if (lostSince >= 0 && nowMs - lostSince > 500 && targetZoom > baseZoom * 1.05f) startZoom(baseZoom, nowMs)
 
         // Ganz woanders hingeschaut: Ziel vergessen und neu suchen
-        val away = !atTarget && phase == Phase.GUIDING && off > 2.4f
+        if (off < 1.2f) seen = true
+        val away = !atTarget && phase == Phase.GUIDING && off > 2.4f && seen
         awaySince = if (away) (if (awaySince < 0) nowMs else awaySince) else -1
         if (awaySince >= 0 && nowMs - awaySince > 1500) {
             awaySince = -1
@@ -152,6 +173,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         val hint = when {
             phase == Phase.READY -> Hint.READY
             phase == Phase.ZOOMING -> Hint.ZOOMING
+            atTarget && off < 0.2f && needsStraightening(roll) -> Hint.STRAIGHTEN
             abs(x) * lens.tanX > abs(y) * lens.tanY -> if (x > 0) Hint.RIGHT else Hint.LEFT
             else -> if (y > 0) Hint.DOWN else Hint.UP
         }
@@ -176,15 +198,18 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         val old = lastR
         val dt = nowMs - lastMs
         if (old != null && dt in 1..500) {
-            var trace = 0f
-            for (i in 0..8) trace += old[i] * r[i]
-            val angle = Math.toDegrees(acos(((trace - 1) / 2).coerceIn(-1f, 1f)).toDouble()).toFloat()
             val k = min(1f, dt / 120f)
-            speed += (angle / dt * 1000f - speed) * k
+            speed += (angle(old, r) / dt * 1000f - speed) * k
         }
         lastR = r.copyOf()
         lastMs = nowMs
         steadySince = if (speed < MAX_STEADY_SPEED) (if (steadySince < 0) nowMs else steadySince) else -1
+    }
+
+    private fun angle(a: FloatArray, b: FloatArray): Float {
+        var trace = 0f
+        for (i in 0..8) trace += a[i] * b[i]
+        return Math.toDegrees(acos(((trace - 1) / 2).coerceIn(-1f, 1f)).toDouble()).toFloat()
     }
 
     private fun ray(x: Float, y: Float, zoom: Float): FloatArray {
@@ -207,5 +232,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         const val APPEAR_MS = 550L
         const val STEADY_MS = 650L
         const val MAX_STEADY_SPEED = 7f
+        const val SCOUT_DEGREES = 18f
+        const val SCOUT_MS = 4000L
     }
 }

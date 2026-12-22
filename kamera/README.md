@@ -2,7 +2,8 @@
 
 Eigenständige Android-App für Daniel (Galaxy S25). Ablauf wie bei den iPhone-Apps aus seinen Beispielvideos, aber komplett eigener Code:
 weit anpeilen → „Ich suche deinen Ausschnitt …“ → gelber Rahmen gleitet ein, gestrichelte Linie zeigt hin →
-„Handy nach links“ → automatische Zoomfahrt → grün „Perfekt. Abdrücken!“ → Look, Rahmen, Story-Format, teilen.
+„Handy nach links“ → automatische Zoomfahrt → grün „Perfekt. Abdrücken!“ → Filter, Rahmen, Story-Format, teilen.
+Ziel (Daniels Worte): aus einem ganz normalen Alltagsblick, den nie jemand fotografiert hätte, ein Foto machen, das man posten kann.
 Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat keine Internet-Berechtigung.**
 
 ## Aufbau
@@ -11,28 +12,38 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Ausschnitt-Suche (Regeln + KI-Note) | `composer/…/Composer.kt` |
 | KI-Modelle ansprechen (ONNX Runtime) | `composer/…/Models.kt` |
 | Führung: Rahmen klebt per Bewegungssensor in der Welt, Zoomfahrt, Hinweise | `composer/…/Guide.kt` |
-| Farb-Looks | `composer/…/Look.kt` |
+| Filter: `Grade` (Rezept), `Look` (Auswahl und Auto), `Developer` (Berechnung) | `composer/…/Look.kt` |
+| Geradestellen aus der Handylage | `composer/…/Level.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
 | Oberfläche | `app/…/CameraScreen.kt`, `ResultScreen.kt` |
 | Export, weißer Rahmen, Story | `app/…/PhotoStore.kt` |
 
 `composer` ist reines Kotlin und wird auf echten Fotos geprüft:
-`./gradlew :composer:test --tests '*PhotoLab*' -Pphotos.dir=/fotos -Pphotos.out=/ergebnis`
+`./gradlew :composer:test --tests '*PhotoLab*' -Pphotos.dir=/fotos -Pphotos.out=/ergebnis` (Filter-Übersicht: `-Plooks.dir=/fotos`).
+Zum Prüfen **keine schon guten Fotos** nehmen, sondern zufällige Blicke, z. B. aus freien 360°-Bildern (Poly Haven, CC0) gerendert.
+Testfotos nicht einchecken (Straßennamen, Kennzeichen).
 
-## Foto-Regeln, die eingebaut sind
-- Näher ran statt „normales Foto“; Motiv auf Drittel **oder** Mitte; ruhiger Rand, oben nichts anschneiden.
-- Horizont: spannender (warmer) Himmel bekommt zwei Drittel, langweiliger ein Drittel. Wasserwaage.
-- Tiefe: Vorder-, Mittel- und Hintergrund sollen sich in der Helligkeit trennen.
-- Menschen: Augen aufs obere Drittel, nie an Hüfte, Knie oder Knöchel abschneiden.
-- Helle Himmel werden 0,2–1,1 Blendenstufen dunkler belichtet. Look „Auto“ hebt blasse Farben an und schont Hauttöne.
-- Noch nicht drin: Blickrichtung (Platz vor dem Gesicht), führende Linien.
+## So wird gesucht
+1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang.
+2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist.
+3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Drittel oder Mitte, Horizont; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI.
+4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag.
+5. **Motiv ragt aus dem Bild?** (`cutOff`) → automatisch mit dem Weitwinkel noch mal suchen.
+
+## Weitere Regeln
+- Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
+- Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest (auch stürzende Linien) rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“.
+- **Niemals automatisch auslösen.** Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
+- Filter „Auto“ ist voreingestellt und muss sichtbar anders sein als das Original; alle Filter müssen sich deutlich unterscheiden (`LookTest`). Daniel mag es warm und nach Kino.
+- Noch nicht drin: Blickrichtung (Platz vor dem Gesicht).
 
 ## Modelle (`app/src/main/assets`)
 | Datei | Modell | Lizenz |
 |---|---|---|
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
-| `nima.onnx` | NIMA MobileNet, huggingface.co/cromsc/nima-mobilenet-aesthetic | **keine Angabe** – vor einer Veröffentlichung klären oder ersetzen |
+| `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
+| `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 
 ## Bauen
 Android SDK wie in der `CLAUDE.md` im Hauptordner einrichten, `sdk.dir` in `kamera/local.properties`.
@@ -45,6 +56,6 @@ export BLICKWINKEL_KEYSTORE_PATH=/pfad/blickwinkel-release.jks BLICKWINKEL_KEYST
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
 ## Stand
-Version 0.1 ist der erste Prototyp. Auf einem echten Gerät ist noch nichts geprüft: Linsenwechsel beim Zoom, Bildqualität
-gegenüber der Samsung-Kamera, wie fest der Rahmen klebt (`PREVIEW_DELAY_NANOS`), Geschwindigkeit der Suche.
+Version 0.2: neue Motivsuche, 17 Filter mit Stärke-Regler, Geradestellen, sofortiger Auslöser. Version 0.1 lief bei Daniel auf dem S25 gut.
+Noch nicht auf dem Gerät geprüft: Dauer der Suche mit den größeren Modellen, Auslöser, Geradestellen mit echter Handylage, Querformat, Bildqualität gegenüber der Samsung-Kamera.
 Falls die Bildqualität nicht reicht: Idee war ein Overlay über der Samsung-Kamera (Bedienungshilfe).

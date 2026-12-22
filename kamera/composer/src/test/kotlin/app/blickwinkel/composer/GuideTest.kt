@@ -108,4 +108,54 @@ class GuideTest {
     fun `gerade gehalten ist die Wasserwaage auf null`() {
         assertEquals(0f, Guide().update(pose(40f, -20f), 0).rollDegrees, 0.01f)
     }
+
+    /** Wie [pose], zusätzlich seitlich gekippt. */
+    private fun tilted(yaw: Float, pitch: Float, roll: Float): FloatArray {
+        val r = pose(yaw, pitch)
+        val a = Math.toRadians(roll.toDouble())
+        return FloatArray(9) { i ->
+            val right = r[i / 3 * 3]
+            val up = r[i / 3 * 3 + 1]
+            when (i % 3) { 0 -> right * cos(a) + up * sin(a); 1 -> -right * sin(a) + up * cos(a); else -> r[i].toDouble() }.toFloat()
+        }
+    }
+
+    @Test
+    fun `erst gerade halten, dann bereit`() {
+        val g = Guide()
+        g.lock(Frame(0.1f, 0.1f, 0.8f, 0.8f), pose(0f, 0f), 1f, 10f, 0)
+        var t = 0L
+        var v = g.update(tilted(0f, 0f, 10f), t)
+        repeat(200) { t += 16; v = g.update(tilted(0f, 0f, 10f), t) }
+        assertEquals(Hint.STRAIGHTEN, v.hint)
+        repeat(20) { t += 16; v = g.update(tilted(0f, 0f, 2f), t) }
+        assertEquals(Hint.READY, v.hint)
+    }
+
+    @Test
+    fun `nichts Gutes gefunden - erst in neuer Richtung wieder suchen`() {
+        val g = Guide()
+        var t = 0L
+        fun hold(yaw: Float, ms: Long) = repeat((ms / 16).toInt()) { t += 16; g.update(pose(yaw, 0f), t) }
+        hold(0f, 2000)
+        assertTrue(g.wantsSearch(t))
+        g.searchStarted(t)
+        g.lookAround(t)
+        hold(0f, 1500)
+        assertFalse(g.wantsSearch(t), "gleiche Stelle")
+        assertEquals(Hint.LOOK_AROUND, g.update(pose(0f, 0f), t).hint)
+        hold(30f, 2000)
+        assertTrue(g.wantsSearch(t), "neue Richtung")
+    }
+
+    @Test
+    fun `führt auch zu einem Motiv zurück, das schon hinter einem liegt`() {
+        val g = Guide()
+        g.lock(Frame(0.4f, 0.4f, 0.3f, 0.3f), pose(0f, 0f), 1f, 10f, 0)
+        var t = 0L
+        repeat(200) { t += 16; g.update(pose(60f, 0f), t) }
+        val v = g.update(pose(60f, 0f), t + 16)
+        assertEquals(Phase.GUIDING, v.phase)
+        assertEquals(Hint.LEFT, v.hint)
+    }
 }
