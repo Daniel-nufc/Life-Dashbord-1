@@ -166,7 +166,7 @@ private fun CameraRoute() {
                 next = engine::nextSuggestion,
                 zoom = engine::zoomTo,
                 flash = engine::toggleFlash,
-                focus = { x, y -> engine.meter(x, y, keep = false) },
+                focus = { x, y -> engine.tapFocus(x, y) },
                 ownFrame = engine::lockOwn,
                 openLast = { open = engine.lastPhoto },
             )

@@ -13,6 +13,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | KI-Modelle ansprechen (ONNX Runtime) | `composer/…/Models.kt` |
 | Führung: Rahmen klebt per Bewegungssensor in der Welt, Zoomfahrt, Hinweise | `composer/…/Guide.kt` |
 | Filter: `Grade` (Rezept), `Look` (Auswahl und Auto), `Developer` (Berechnung) | `composer/…/Look.kt` |
+| Schutz vor Überbelichtung | `composer/…/LightGuard.kt` |
 | Geradestellen aus der Handylage | `composer/…/Level.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
 | Oberfläche | `app/…/CameraScreen.kt`, `ResultScreen.kt` |
@@ -33,6 +34,8 @@ Testfotos nicht einchecken (Straßennamen, Kennzeichen).
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
 - Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest (auch stürzende Linien) rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“.
+- **Nie überbelichten:** automatisch wird nur die Schärfe aufs Motiv gelegt, die Helligkeit kommt vom ganzen Bild (0.2 maß auf dem Motiv und ließ bei dunklen Motiven alles ausbrennen).
+  `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
 - **Niemals automatisch auslösen.** Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
 - Filter „Auto“ ist voreingestellt und muss sichtbar anders sein als das Original; alle Filter müssen sich deutlich unterscheiden (`LookTest`). Daniel mag es warm und nach Kino.
 - Noch nicht drin: Blickrichtung (Platz vor dem Gesicht).
@@ -56,6 +59,7 @@ export BLICKWINKEL_KEYSTORE_PATH=/pfad/blickwinkel-release.jks BLICKWINKEL_KEYST
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
 ## Stand
+Version 0.2.1: Schutz vor Überbelichtung (Daniel hatte mit 0.2 einmal ein massiv überbelichtetes Foto). Auf dem Gerät noch nicht bestätigt.
 Version 0.2: neue Motivsuche, 17 Filter mit Stärke-Regler, Geradestellen, sofortiger Auslöser. Version 0.1 lief bei Daniel auf dem S25 gut.
 Noch nicht auf dem Gerät geprüft: Dauer der Suche mit den größeren Modellen, Auslöser, Geradestellen mit echter Handylage, Querformat, Bildqualität gegenüber der Samsung-Kamera.
 Falls die Bildqualität nicht reicht: Idee war ein Overlay über der Samsung-Kamera (Bedienungshilfe).

@@ -2,7 +2,11 @@ package app.blickwinkel
 
 import android.content.ContentValues
 import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -10,6 +14,7 @@ import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
@@ -39,6 +44,8 @@ import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Lens
+import app.blickwinkel.composer.LightGuard
+import app.blickwinkel.composer.LightLevel
 import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
@@ -57,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Verbindet Kamera, Bewegungssensor und Ausschnitt-Suche. Alle öffentlichen Funktionen auf dem Haupt-Thread aufrufen. */
 class CameraEngine(private val context: Context, private val scope: CoroutineScope) {
@@ -83,6 +91,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     @Volatile
     private var sentZoom = 0f
     private var shotId = 0
+    private val guard = LightGuard()
+    private var sentEv = 0
+    private var measuredAt = 0L
+
+    @Volatile
+    private var light: LightLevel? = null
+    private var usedLight: LightLevel? = null
+
+    /** Regelt die Kamera die Helligkeit gerade noch nach? */
+    @Volatile
+    private var adjusting = false
 
     var view by mutableStateOf(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f))
         private set
@@ -132,7 +151,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Erst mit Ultra HDR versuchen; manche Geräte schaffen das nicht zusammen mit der Analyse.
         for (hdr in listOf(ultraHdr, false).distinct()) {
             val preview = Preview.Builder()
-                .setResolutionSelector(selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))).build()
+                .setResolutionSelector(selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)))
+                .also(::watchLight).build()
                 .also { it.surfaceProvider = pv.surfaceProvider }
             val cap = ImageCapture.Builder()
                 // Sofort auslösen: Scharfgestellt ist schon, und auf langes Nachmessen wartet niemand gern
@@ -161,12 +181,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     if (z != null && z.maxZoomRatio > z.minZoomRatio) zoomRange = z.minZoomRatio..z.maxZoomRatio
                 }
                 sentZoom = 0f
+                sentEv = 0
                 return
             } catch (e: Exception) {
                 Log.w(TAG, "Kamera starten (hdr=$hdr)", e)
             }
         }
         message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun watchLight(b: Preview.Builder) {
+        Camera2Interop.Extender(b).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                val state = result.get(CaptureResult.CONTROL_AE_STATE)
+                adjusting = state == CaptureResult.CONTROL_AE_STATE_SEARCHING || state == CaptureResult.CONTROL_AE_STATE_PRECAPTURE
+            }
+        })
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -185,11 +216,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
         // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
         if (capturing) return
+        guardLight(now)
         if (composer != null && camera != null && guide.wantsSearch(now)) search(now)
         val before = view.phase
         view = guide.update(r, now)
         // Nach der Zoomfahrt schaut eine andere Linse: in der Mitte neu scharfstellen
-        if (view.phase == Phase.READY && before != Phase.READY) meter(0.5f, 0.5f, keep = true)
+        if (view.phase == Phase.READY && before != Phase.READY) focus(0.5f, 0.5f)
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
             if (widened) guide.reset(now, 1f)
             clearTarget()
@@ -208,6 +240,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun analyze(proxy: ImageProxy) {
+        val now = SystemClock.uptimeMillis()
+        if (now - measuredAt > 90) {
+            measuredAt = now
+            light = proxy.lightLevel()
+        }
         if (!wantFrame.compareAndSet(true, false)) {
             proxy.close()
             return
@@ -270,7 +307,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
         motif = s.motif
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
-        meter(s.frame.centerX, s.frame.centerY, keep = true)
+        focus(s.frame.centerX, s.frame.centerY)
         // Heller Himmel: etwas dunkler, sonst wird er weiß
         exposure(s.exposure)
     }
@@ -291,7 +328,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
         guide.lock(frame, r, guide.zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         exposure(0f)
-        meter(frame.centerX, frame.centerY, keep = true)
+        focus(frame.centerX, frame.centerY)
     }
 
     fun toggleAi() {
@@ -338,20 +375,60 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         capture?.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
     }
 
-    fun meter(x: Float, y: Float, keep: Boolean) {
+    /** Auf eine Stelle getippt: dort scharf und dort richtig hell. */
+    fun tapFocus(x: Float, y: Float) {
+        startFocus(x, y, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, keep = false)
+        guard.aim(0f, SystemClock.uptimeMillis(), byHand = true)
+        sendExposure(0f)
+    }
+
+    /**
+     * Nur die Schärfe. Die Helligkeit kommt immer vom ganzen Bild: Auf ein dunkles Motiv
+     * gemessen, würde alles andere ausbrennen.
+     */
+    private fun focus(x: Float, y: Float) = startFocus(x, y, FocusMeteringAction.FLAG_AF, keep = true)
+
+    private fun startFocus(x: Float, y: Float, flags: Int, keep: Boolean) {
         val pv = previewView ?: return
         if (pv.width == 0) return
         val point = pv.meteringPointFactory.createPoint(x * pv.width, y * pv.height)
-        val action = FocusMeteringAction.Builder(point).apply { if (keep) disableAutoCancel() }.build()
+        val action = FocusMeteringAction.Builder(point, flags).apply { if (keep) disableAutoCancel() }.build()
         camera?.cameraControl?.startFocusAndMetering(action)
     }
 
+    /** Ausgangswert für ein neues Ziel; danach passt [LightGuard] weiter auf. */
     private fun exposure(ev: Float) {
+        guard.aim(ev, SystemClock.uptimeMillis())
+        sendExposure(ev)
+    }
+
+    private fun sendExposure(ev: Float) {
         val cam = camera ?: return
         val state = cam.cameraInfo.exposureState
         if (!state.isExposureCompensationSupported) return
         val index = (ev / state.exposureCompensationStep.toFloat()).roundToInt()
-        cam.cameraControl.setExposureCompensationIndex(index.coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper))
+            .coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
+        if (index == sentEv) return
+        sentEv = index
+        cam.cameraControl.setExposureCompensationIndex(index)
+    }
+
+    /** Jede Messung nur einmal verwenden, den letzten Wert aber behalten. */
+    private fun guardLight(now: Long) {
+        val l = light ?: return
+        if (l === usedLight) return
+        usedLight = l
+        sendExposure(guard.update(l, now))
+    }
+
+    /** Springt die Helligkeit gerade noch (Linsenwechsel, aus dem Schatten ins Licht)? Dann ganz kurz warten. */
+    private suspend fun settleLight() {
+        withTimeoutOrNull(MAX_SETTLE_MS) {
+            while (adjusting || light?.let(guard::isFarTooBright) == true) {
+                guardLight(SystemClock.uptimeMillis())
+                delay(30)
+            }
+        }
     }
 
     fun shoot(onSaved: (Uri) -> Unit) {
@@ -392,41 +469,53 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         val options = ImageCapture.OutputFileOptions
             .Builder(context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
-        cap.takePicture(
-            options, ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onCaptureStarted() {
-                    pose.at(SystemClock.elapsedRealtimeNanos())?.let { r = it }
-                }
+        val saved = object : ImageCapture.OnImageSavedCallback {
+            override fun onCaptureStarted() {
+                pose.at(SystemClock.elapsedRealtimeNanos())?.let { r = it }
+            }
 
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    val current = shot == shotId
-                    finish()
-                    val uri = result.savedUri
-                    if (uri == null) {
-                        if (current) restart()
-                        return
-                    }
-                    r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
-                    lastPhoto = uri
-                    // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
-                    if (current) onSaved(uri)
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                val current = shot == shotId
+                finish()
+                val uri = result.savedUri
+                if (uri == null) {
+                    if (current) restart()
+                    return
                 }
+                r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
+                lastPhoto = uri
+                // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
+                if (current) onSaved(uri)
+            }
 
-                override fun onError(e: ImageCaptureException) {
-                    Log.e(TAG, "Foto", e)
-                    if (shot != shotId) return
-                    finish()
-                    restart()
-                    message = "Das Foto hat nicht geklappt. Drück noch mal ab."
-                }
-            },
-        )
+            override fun onError(e: ImageCaptureException) {
+                Log.e(TAG, "Foto", e)
+                if (shot != shotId) return
+                finish()
+                restart()
+                message = "Das Foto hat nicht geklappt. Drück noch mal ab."
+            }
+        }
+        scope.launch(Dispatchers.Main) {
+            settleLight()
+            if (shot == shotId) cap.takePicture(options, ContextCompat.getMainExecutor(context), saved)
+        }
     }
 
     fun close() {
         pose.stop()
         worker.shutdown()
+    }
+
+    /** Grobe Stichprobe reicht: jeder 12. Bildpunkt in beide Richtungen. */
+    private fun ImageProxy.lightLevel(): LightLevel {
+        val plane = planes[0]
+        val buf = plane.buffer
+        val columns = width / 12
+        return LightLevel.measure(columns * (height / 12)) {
+            val o = it / columns * 12 * plane.rowStride + it % columns * 12 * plane.pixelStride
+            ((buf.get(o).toInt() and 255) shl 16) or ((buf.get(o + 1).toInt() and 255) shl 8) or (buf.get(o + 2).toInt() and 255)
+        }
     }
 
     private fun ImageProxy.toRgb(): RgbImage {
@@ -451,6 +540,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val TAG = "Blickwinkel"
         const val MIN_SEARCH_MS = 1100L
         const val MAX_SCOUTS = 3
+        const val MAX_SETTLE_MS = 700L
         const val SHOT_TIMEOUT_MS = 8000L
 
         /** So viel hinkt das Vorschaubild dem Sensor ungefähr hinterher. */
