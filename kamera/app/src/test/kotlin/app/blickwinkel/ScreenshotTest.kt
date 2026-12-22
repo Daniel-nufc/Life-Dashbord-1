@@ -38,6 +38,10 @@ import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
 import app.blickwinkel.composer.MixColor
+import app.blickwinkel.composer.Mood
+import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Tip
+import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Tilt
@@ -96,7 +100,7 @@ class ScreenshotTest {
         ui = ui.copy(view = GuideView(Phase.SEARCHING, Hint.SEARCHING, 1f))
         shot("2_suche")
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
-        ui = ui.copy(view = v, motif = Motif.HORIZON, hasMore = true)
+        ui = ui.copy(view = v, motif = Motif.HORIZON, hasMore = true, tip = Tip.TURN_TO_LIGHT)
         shot("3_fuehren")
         shown = crop(target)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 2.8f, 0.02f, 0.03f, 1f, 1f, 0.3f))
@@ -111,12 +115,23 @@ class ScreenshotTest {
         val room = Darkroom(photo, Tilt(3f, 2f, 0.541f, 0.721f), info)
         var edit by mutableStateOf(Edit())
         var shown by mutableStateOf(runBlocking { room.render(edit) })
-        rule.setContent { ResultScreen(shown, photo, looks, edit, true, false, { edit = it }, ResultActions()) }
+        val ready = looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
+            .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
+        var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
+        rule.setContent { ResultScreen(shown, photo, looks, versions, edit, true, false, { edit = it }, ResultActions()) }
         fun next(name: String) {
             shown = runBlocking { room.render(edit) }
             shot(name)
         }
-        shot("5_filter")
+        rule.onNodeWithText("Ich mache dir vier Versionen …").assertExists()
+        versions = ready
+        rule.onNodeWithText("Dia").performClick()
+        assertTrue(edit.matches(ready[3].first))
+        next("30_fertig")
+        assertEquals(Format.POST.ratio, shown.width.toFloat() / shown.height, 0.01f)
+        edit = Edit()
+        rule.onNodeWithText("Filter").performClick()
+        next("5_filter")
         rule.onNodeWithText("Gold").performScrollTo().performClick()
         assertEquals(Look.GOLD, edit.look)
 
@@ -179,6 +194,22 @@ class ScreenshotTest {
         cut(Edit(turns = 1)).getPixel(1, 1).let { assertTrue(Color.red(it) < 5 && Color.green(it) > 250) }
         cut(Edit(flip = true)).getPixel(1, 1).let { assertTrue(Color.red(it) > 250 && Color.green(it) < 5) }
         assertEquals(100, cut(Edit(cropZoom = 3f)).width)
+    }
+
+    @Test
+    fun instagram() = runBlocking {
+        val big = Bitmap.createScaledBitmap(photo, 2400, 3200, true)
+        for (e in listOf(Edit(format = Format.POST), Edit(border = Border.WHITE), Edit(border = Border.STORY, format = Format.SQUARE))) {
+            val out = Darkroom(big, null, info, insta = true).render(e)
+            assertEquals("$e", 1080, out.width)
+        }
+        assertEquals(1350, Darkroom(big, null, info, insta = true).render(Edit(format = Format.POST)).height)
+        val small = Bitmap.createScaledBitmap(photo, 600, 800, true)
+        assertEquals("Kleine Fotos nicht aufblasen", 600, PhotoStore.forInstagram(small).width)
+        // Serie: ein verwackeltes Bild hat weniger Schärfe
+        fun file(b: Bitmap) = File.createTempFile("serie", ".jpg").apply { outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        val soft = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(big, 300, 400, true), 2400, 3200, true)
+        assertTrue(PhotoStore.sharpnessOf(file(big)) > PhotoStore.sharpnessOf(file(soft)))
     }
 
     @Test

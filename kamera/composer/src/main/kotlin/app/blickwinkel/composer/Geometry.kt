@@ -35,6 +35,17 @@ enum class Format(val title: String, val ratio: Float) {
     val keepWidth get() = minOf(1f, ratio / CLASSIC.ratio)
     val keepHeight get() = minOf(1f, CLASSIC.ratio / ratio)
 
+    /**
+     * Ausschnitt in diesem Format aus einem [w] x [h] großen Foto; quer aufgenommen dreht sich das Format mit.
+     * [x], [y]: Lage von -1 (links, oben) bis 1 (rechts, unten).
+     */
+    fun cut(w: Int, h: Int, x: Float, y: Float, zoom: Float): Frame {
+        val r = (if (w > h) 1 / ratio else ratio) * h / w
+        val fw = minOf(1f, r) / zoom
+        val fh = minOf(1f, 1 / r) / zoom
+        return Frame((1 - fw) * (x + 1) / 2, (1 - fh) * (y + 1) / 2, fw, fh)
+    }
+
     /** Der Teil eines Kameraausschnitts, der am Ende auf dem Foto ist. */
     fun crop(f: Frame): Frame {
         val w = f.width * keepWidth

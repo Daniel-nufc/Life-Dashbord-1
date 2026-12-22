@@ -19,6 +19,8 @@ data class Suggestion(
     val cutOff: Boolean = false,
     /** Reine Gestaltungsnote der KI (0..1). */
     val beauty: Float = 0f,
+    /** Person steht dunkel vor hellem Hintergrund. */
+    val backlit: Boolean = false,
 ) {
     /** Zu schwach zum Posten: Weiterschwenken lohnt sich mehr. */
     val weak get() = score < 6.6f || beauty < (if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) 0.5f else 0.61f)
@@ -59,6 +61,7 @@ class Composer(private val models: Models) {
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * beauty + RULE_WEIGHT * c.rule,
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box),
             ) to c.subject
         }.sortedByDescending { it.first.score }
 
@@ -70,6 +73,32 @@ class Composer(private val models: Models) {
             if (out.size == count) break
         }
         return out.map { it.first }
+    }
+
+    /**
+     * Vier fertige, deutlich verschiedene Versionen eines Fotos: Ausschnitt nach denselben Regeln wie in der Kamera,
+     * Filter passend zu Licht und Motiv. Das Foto kann hochkant oder quer sein.
+     */
+    fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
+        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img))
+        val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
+        class Cut(val x: Float, val y: Float, val zoom: Float) {
+            val frame = format.cut(img.width, img.height, x, y, zoom)
+            val rule = rate(frame, scene, subject) - 1.5f * (zoom - 1)
+            val score by lazy { BEAUTY_WEIGHT * models.beauty(img, frame) + RULE_WEIGHT * rule }
+        }
+        val steps = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
+        fun cuts(vararg zooms: Float) = zooms.flatMap { z -> steps.flatMap { x -> steps.map { y -> Cut(x, y, z) } } }
+            .distinctBy { it.frame }.sortedByDescending { it.rule }.take(6)
+
+        val wide = cuts(1f, 1.12f, 1.25f).maxBy { it.score }
+        // Näher dran nur, wenn das Bild dabei nicht schlechter wird
+        val close = cuts(1.4f, 1.6f, 1.85f).filter { it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull { it.score }?.takeIf { it.score > wide.score - 1.3f } ?: wide
+        val people = subject?.motif == Motif.PERSON && subject.box.height > 0.2f
+        return looksFor(if (people) Mood.PEOPLE else Look.traits(img.resample(Frame.FULL, 192, 192 * img.height / img.width)).mood).mapIndexed { i, (look, amount) ->
+            val c = if (i % 2 == 0) wide else close
+            Proposal(look, amount, format, c.x, c.y, c.zoom)
+        }
     }
 
     private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float)
@@ -293,6 +322,13 @@ class Scene(
         val c = clipped.mean(f)
         val base = if (motifOf(f) == Motif.SUNSET) -0.7f else 0f
         return base - (if (c > 0.12f) 0.4f else if (c > 0.03f) 0.2f else 0f)
+    }
+
+    /** Ist es im Motiv viel dunkler als direkt daneben? */
+    fun backlit(b: Frame): Boolean {
+        val around = Frame(max(0f, b.left - 0.5f * b.width), b.top, min(1f, b.right + 0.5f * b.width) - max(0f, b.left - 0.5f * b.width), b.height)
+        val beside = (light.mean(around) * around.area - light.mean(b) * b.area) / max(around.area - b.area, 1e-4f)
+        return light.mean(b) < 0.38f && beside - light.mean(b) > 0.28f
     }
 
     /** Ausschnitt ohne einzelnes Hauptmotiv. */

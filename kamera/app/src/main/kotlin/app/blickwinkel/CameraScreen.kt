@@ -91,6 +91,7 @@ import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Tip
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -114,6 +115,7 @@ data class CameraUi(
     val front: Boolean = false,
     val pro: Pro = Pro(),
     val limits: ProLimits = ProLimits(),
+    val tip: Tip? = null,
 )
 
 /** Selbst eingestellte Aufnahmewerte; null = die App entscheidet. */
@@ -204,6 +206,13 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
                     ShutterFlash()
                 } else {
                     Overlay(ui, grid, pose, mirrored, actions)
+                    // Bei einer Pose steht dort schon ihr eigener Rat
+                    if (pose == null && ui.tip != null && ui.view.phase in setOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY)) Text(
+                        ui.tip.text,
+                        Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (sheet == Sheet.NONE) 72.dp else 190.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
                         Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 14.dp))

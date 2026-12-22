@@ -2,6 +2,7 @@ package app.blickwinkel
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -54,19 +55,30 @@ import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Suggestion
 import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.Tip
+import app.blickwinkel.composer.bestShot
+import app.blickwinkel.composer.tipFor
+import app.blickwinkel.composer.turnBetween
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.asin
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -132,6 +144,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var pro by mutableStateOf(Pro())
         private set
     var limits by mutableStateOf(ProLimits())
+        private set
+
+    /** Kleiner Rat zum aktuellen Vorschlag. */
+    var tip by mutableStateOf<Tip?>(null)
         private set
 
     /** Letzte Werte der Automatik: Ausgangspunkt, wenn man nur einen davon selbst einstellt. */
@@ -402,6 +418,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
         motif = s.motif
+        val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
+        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f)
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         focus(s.frame.centerX, s.frame.centerY)
         // Heller Himmel: etwas dunkler, sonst wird er weiß
@@ -421,6 +439,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         searchId++
         suggestions = emptyList()
         motif = null
+        tip = null
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
         guide.lock(frame, r, guide.zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         exposure(0f)
@@ -463,9 +482,22 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scoutCount = 0
         widened = false
         motif = null
+        tip = null
         suggestions = emptyList()
         exposure(0f)
         camera?.cameraControl?.cancelFocusAndMetering()
+    }
+
+    /** Vier fertige Versionen für ein Foto; leer, wenn die KI fehlt. */
+    suspend fun propose(photo: Bitmap, format: Format): List<Proposal> = withContext(Dispatchers.Default) {
+        val k = 900f / maxOf(photo.width, photo.height)
+        val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
+        try {
+            composer?.propose(PhotoStore.rgb(small), format).orEmpty()
+        } catch (e: Exception) {
+            Log.e(TAG, "Versionen", e)
+            emptyList()
+        }
     }
 
     /** Das neueste Foto der Bibliothek als kleines Vorschaubild. */
@@ -548,7 +580,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Sofort sichtbar: Das Bild bleibt genau so stehen, wie es beim Drücken aussah
         frozen = previewView?.bitmap?.asImageBitmap()
         val zoom = sentZoom
-        var r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
+        val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
         // Quer gehaltenes Handy: Foto auch quer speichern
         val turns = r?.takeIf { pose.displayRotation == Surface.ROTATION_0 }?.let(Tilt::quarterTurns)?.takeIf { it != 2 } ?: 0
         cap.targetRotation = when (turns) {
@@ -569,56 +601,125 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             message = "Die Kamera hat nicht geantwortet. Drück noch mal ab."
         }
         val name = "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, PhotoStore.FOLDER)
-        }
-        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         // Selfies so speichern, wie man sich in der Vorschau gesehen hat
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = front }
-        val options = ImageCapture.OutputFileOptions.Builder(context.contentResolver, images, values).setMetadata(meta).build()
-        val rawOptions = if (!pro.raw) null else ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver, images, ContentValues(values).apply { put(MediaStore.MediaColumns.MIME_TYPE, "image/x-adobe-dng") },
-        ).build()
         val format = format
-        val saved = object : ImageCapture.OnImageSavedCallback {
-            override fun onCaptureStarted() {
-                poseAt(SystemClock.elapsedRealtimeNanos())?.let { r = it }
-            }
+        val lens = guide.lens
 
-            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                // Bei RAW kommen zwei Dateien; bearbeitet wird das JPEG
-                if (result.imageFormat == ImageFormat.RAW_SENSOR) return
-                val current = shot == shotId
-                finish()
-                val uri = result.savedUri
-                if (uri == null) {
-                    if (current) restart()
-                    return
-                }
-                r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
-                if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
-                lastPhoto = uri
-                // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
-                if (current) onSaved(uri)
-            }
+        fun done(uri: Uri, r: FloatArray?) {
+            val current = shot == shotId
+            finish()
+            r?.let { Tilt.of(it, lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
+            if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
+            lastPhoto = uri
+            // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
+            if (current) onSaved(uri)
+        }
 
-            override fun onError(e: ImageCaptureException) {
-                Log.e(TAG, "Foto", e)
-                // Bei RAW kann die zweite Datei scheitern, wenn das Foto selbst schon da ist
-                if (shot != shotId || !capturing) return
-                finish()
-                restart()
-                message = "Das Foto hat nicht geklappt. Drück noch mal ab."
-            }
+        fun failed(e: Exception) {
+            Log.e(TAG, "Foto", e)
+            // Bei RAW kann die zweite Datei scheitern, wenn das Foto selbst schon da ist
+            if (shot != shotId || !capturing) return
+            finish()
+            restart()
+            message = "Das Foto hat nicht geklappt. Drück noch mal ab."
         }
         scope.launch(Dispatchers.Main) {
             settleLight()
             if (shot != shotId) return@launch
-            val main = ContextCompat.getMainExecutor(context)
-            if (rawOptions != null) cap.takePicture(rawOptions, options, main, saved) else cap.takePicture(options, main, saved)
+            if (pro.raw) {
+                shootRaw(cap, name, meta, r, ::done, ::failed)
+                return@launch
+            }
+            try {
+                val (file, pose) = series(cap, meta, zoom, r)
+                done(PhotoStore.publish(context, file, name), pose)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed(e)
+            }
         }
+    }
+
+    private class Take(val file: File, val pose: FloatArray?)
+
+    /** Nimmt bis zu drei Bilder kurz hintereinander auf und liefert das beste. Es reicht, wenn das erste gelingt. */
+    private suspend fun series(cap: ImageCapture, meta: ImageCapture.Metadata, zoom: Float, before: FloatArray?): Pair<File, FloatArray?> {
+        val folder = File(context.cacheDir, "serie")
+        withContext(Dispatchers.IO) {
+            folder.deleteRecursively()
+            folder.mkdirs()
+        }
+        val takes = mutableListOf(take(cap, File(folder, "${shotId}_0.jpg"), meta))
+        // Mit Blitz oder langer Belichtung würde eine Serie stören
+        val single = (flash && !front) || (pro.time ?: autoTime) > 70_000_000L
+        val end = SystemClock.uptimeMillis() + SERIES_MS
+        while (!single && takes.size < SERIES) {
+            val left = end - SystemClock.uptimeMillis()
+            if (left < 100) break
+            takes += try {
+                withTimeoutOrNull(left) { take(cap, File(folder, "${shotId}_${takes.size}.jpg"), meta) }
+            } catch (e: ImageCaptureException) {
+                Log.w(TAG, "Serie", e)
+                null
+            } ?: break
+        }
+        val first = takes[0].pose
+        val best = if (takes.size == 1) 0 else withContext(Dispatchers.Default) {
+            try {
+                val turns = takes.map { t -> t.pose?.let { p -> first?.let { turnBetween(it, p) } } ?: 0f }
+                bestShot(takes.map { PhotoStore.sharpnessOf(it.file) }, turns, zoom)
+            } catch (e: Exception) {
+                Log.w(TAG, "Schärfe", e)
+                0
+            }
+        }
+        return takes[best].file to (takes[best].pose ?: before)
+    }
+
+    private suspend fun take(cap: ImageCapture, file: File, meta: ImageCapture.Metadata): Take = suspendCancellableCoroutine { cont ->
+        var pose: FloatArray? = null
+        val options = ImageCapture.OutputFileOptions.Builder(file).setMetadata(meta).build()
+        cap.takePicture(options, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+            override fun onCaptureStarted() {
+                pose = poseAt(SystemClock.elapsedRealtimeNanos())
+            }
+
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                if (cont.isActive) cont.resume(Take(file, pose))
+            }
+
+            override fun onError(e: ImageCaptureException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+        })
+    }
+
+    /** RAW und JPEG gehen direkt in die Galerie; bearbeitet wird das JPEG. */
+    private fun shootRaw(cap: ImageCapture, name: String, meta: ImageCapture.Metadata, before: FloatArray?, done: (Uri, FloatArray?) -> Unit, failed: (Exception) -> Unit) {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        fun options(type: String) = ImageCapture.OutputFileOptions.Builder(
+            context.contentResolver, images,
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, type)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, PhotoStore.FOLDER)
+            },
+        )
+        var pose = before
+        cap.takePicture(options("image/x-adobe-dng").build(), options("image/jpeg").setMetadata(meta).build(), ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
+            override fun onCaptureStarted() {
+                pose = poseAt(SystemClock.elapsedRealtimeNanos()) ?: pose
+            }
+
+            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                if (result.imageFormat == ImageFormat.RAW_SENSOR) return
+                result.savedUri?.let { done(it, pose) } ?: failed(IllegalStateException("Foto ohne Adresse"))
+            }
+
+            override fun onError(e: ImageCaptureException) = failed(e)
+        })
     }
 
     fun close() {
@@ -661,6 +762,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val MAX_SCOUTS = 3
         const val MAX_SETTLE_MS = 700L
         const val SHOT_TIMEOUT_MS = 8000L
+        const val SERIES = 3
+
+        /** So lange darf die Serie nach dem ersten Bild höchstens dauern. */
+        const val SERIES_MS = 900L
 
         /** So viel hinkt das Vorschaubild dem Sensor ungefähr hinterher. */
         const val PREVIEW_DELAY_NANOS = 60_000_000L

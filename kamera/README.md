@@ -69,8 +69,16 @@ Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder
 - Bewusst nicht drin: Pose automatisch vergleichen (bräuchte ein weiteres KI-Modell), Bearbeiten der RAW-Datei selbst, ProRAW (gibt es nur bei Apple).
 - Selfie-Kamera: Blickachse der Lage wird umgedreht (`CameraEngine.poseAt`), Analysebild und gespeichertes Foto sind gespiegelt wie die Vorschau.
 
+## Für Instagram (seit 0.4)
+Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
+- **Reiter „Fertig“**: vier Versionen zum Antippen. `Composer.propose` sucht einen weiten und einen nahen Ausschnitt (4:5, außer beim Fotografieren war 1:1 oder 9:16 gewählt), `looksFor` wählt vier Filter passend zur Stimmung (`Look.traits`: Nacht, goldenes Licht, Himmel, Grün, Menschen, Stadt).
+- **Insta-Knopf**: `PhotoStore.forInstagram` verkleinert auf 1080 Punkte Breite und schärft leicht nach (`sharpen`). „Speichern“ und „Teilen“ behalten die volle Größe.
+- **Serie**: Beim Auslösen entstehen bis zu drei Bilder in höchstens 0,9 s, `bestShot` nimmt das schärfste, dessen Ausschnitt noch stimmt. Nur ein Bild bei Blitz, RAW und langer Belichtung. Geschlossene Augen erkennt die App nicht (bräuchte ein weiteres Modell).
+- **Tipps** (`tipFor`): Gegenlicht, tiefer gehen, näher ran, zurück, ruhig halten. Immer nur einer, bei gewählter Pose keiner.
+- Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
+
 ## Stand
-Version 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Selfie-Kamera, ISO/Zeit und RAW.
+Version 0.4: fertige Versionen, Insta-Größe, Serie, Tipps. Seit 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Serie, Selfie-Kamera, ISO/Zeit und RAW.
 Version 0.2.1: Schutz vor Überbelichtung (Daniel hatte mit 0.2 einmal ein massiv überbelichtetes Foto). Auf dem Gerät noch nicht bestätigt.
 Version 0.2: neue Motivsuche, 17 Filter mit Stärke-Regler, Geradestellen, sofortiger Auslöser. Version 0.1 lief bei Daniel auf dem S25 gut.
 Noch nicht auf dem Gerät geprüft: Dauer der Suche mit den größeren Modellen, Auslöser, Geradestellen mit echter Handylage, Querformat, Bildqualität gegenüber der Samsung-Kamera.

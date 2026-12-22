@@ -2,6 +2,7 @@ package app.blickwinkel
 
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
 import org.json.JSONObject
 
@@ -23,6 +24,11 @@ data class Edit(
     val border: Border = Border.NONE,
     val stamp: Boolean = false,
 ) {
+    /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom)
+
+    fun matches(p: Proposal) = with(p) == this
+
     fun encode(): String = JSONObject()
         .put("look", look.name).put("amount", amount.toDouble()).put("tune", tune.encode()).put("straight", straight)
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())

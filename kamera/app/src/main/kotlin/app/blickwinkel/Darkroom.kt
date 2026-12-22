@@ -10,8 +10,9 @@ import app.blickwinkel.composer.Tilt
 /**
  * Entwickelt ein Foto Schritt für Schritt: gerade und zugeschnitten, Filter, eigene Regler, Stempel und Rahmen.
  * Merkt sich die Zwischenstände, damit beim Ziehen an einem Regler nur das Nötige neu gerechnet wird.
+ * [insta]: gleich in der Größe entwickeln, die Instagram zeigt.
  */
-class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info) {
+class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info, private val insta: Boolean = false) {
     private var baseKey: Any? = null
     private var base = raw
     private var devKey: Any? = null
@@ -23,6 +24,8 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
         val key = listOf(e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
         if (key != baseKey) {
             base = PhotoStore.cut(if (e.straight) PhotoStore.straighten(raw, tilt) else raw, e)
+            // Vor dem Filter verkleinern: Körnung bleibt sichtbar und wird nicht mitgeschärft
+            if (insta) base = PhotoStore.forInstagram(base)
             baseKey = key
         }
         return base
@@ -42,11 +45,12 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
         }
         var out = PhotoStore.retouch(looked, e.tune)
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
-        return if (border) PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details) else out
+        if (border) out = PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
+        return if (insta) PhotoStore.forInstagram(out) else out
     }
 
     companion object {
-        suspend fun open(context: Context, uri: Uri, maxSide: Int) =
-            Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri))
+        suspend fun open(context: Context, uri: Uri, maxSide: Int, insta: Boolean = false) =
+            Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), insta)
     }
 }

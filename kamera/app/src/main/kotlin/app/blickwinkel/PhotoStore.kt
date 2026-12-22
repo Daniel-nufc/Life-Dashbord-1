@@ -3,6 +3,7 @@ package app.blickwinkel
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -15,12 +16,17 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
 import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tune
+import app.blickwinkel.composer.sharpen
+import app.blickwinkel.composer.sharpness
+import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,6 +47,7 @@ enum class Border(val title: String) {
 
 object PhotoStore {
     const val FOLDER = "Pictures/Blickwinkel"
+    const val INSTA_WIDTH = 1080
 
     suspend fun load(context: Context, uri: Uri, maxSide: Int): Bitmap = withContext(Dispatchers.IO) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
@@ -102,12 +109,39 @@ object PhotoStore {
             b = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
         }
         if (e.format == null && e.cropZoom <= 1.001f) return@withContext b
-        // Quer aufgenommen: Format mit umdrehen
-        val ratio = e.format?.ratio?.let { if (b.width > b.height) 1 / it else it } ?: (b.width.toFloat() / b.height)
-        val w = (min(b.width.toFloat(), b.height * ratio) / e.cropZoom).roundToInt().coerceIn(1, b.width)
-        val h = (min(b.height.toFloat(), b.width / ratio) / e.cropZoom).roundToInt().coerceIn(1, b.height)
-        Bitmap.createBitmap(b, ((b.width - w) * (e.cropX + 1) / 2).roundToInt(), ((b.height - h) * (e.cropY + 1) / 2).roundToInt(), w, h)
+        // Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt
+        val f = e.format?.cut(b.width, b.height, e.cropX, e.cropY, e.cropZoom)
+            ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
+        val w = (f.width * b.width).roundToInt().coerceIn(1, b.width)
+        val h = (f.height * b.height).roundToInt().coerceIn(1, b.height)
+        Bitmap.createBitmap(b, (f.left * b.width).roundToInt().coerceIn(0, b.width - w), (f.top * b.height).roundToInt().coerceIn(0, b.height - h), w, h)
     }
+
+    /**
+     * Instagram zeigt Fotos höchstens 1080 Punkte breit und rechnet größere selbst klein, oft matschig.
+     * Darum hier sauber verkleinern und leicht nachschärfen. Kleinere Fotos bleiben, wie sie sind.
+     */
+    suspend fun forInstagram(src: Bitmap): Bitmap = withContext(Dispatchers.Default) {
+        if (src.width <= INSTA_WIDTH) return@withContext src
+        val h = max(1, (src.height * INSTA_WIDTH.toFloat() / src.width).roundToInt())
+        var b = src
+        // In Halbschritten, damit kein Bildpunkt übersprungen wird
+        while (b.width >= 2 * INSTA_WIDTH) b = Bitmap.createScaledBitmap(b, b.width / 2, max(1, b.height / 2), true)
+        b = Bitmap.createScaledBitmap(b, INSTA_WIDTH, h, true)
+        val sharp = sharpen(rgb(b), 0.6f)
+        Bitmap.createBitmap(sharp.pixels, sharp.width, sharp.height, Bitmap.Config.ARGB_8888)
+    }
+
+    fun rgb(b: Bitmap) = RgbImage(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
+
+    /** Schärfe einer Aufnahme; halbe Größe reicht, um Verwackeln zu sehen. */
+    fun sharpnessOf(file: File): Float {
+        val b = checkNotNull(BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 2 }))
+        return sharpness(rgb(b)).also { b.recycle() }
+    }
+
+    /** Legt eine fertige Aufnahme unverändert in die Galerie. */
+    suspend fun publish(context: Context, file: File, name: String): Uri = insert(context, name) { out -> file.inputStream().use { it.copyTo(out) } }
 
     suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f): Bitmap =
         if (look == Look.ORIGINAL) src else develop(src, prepare(src, look), amount)
@@ -279,17 +313,20 @@ object PhotoStore {
         c.drawText(details, cx, y + 4 * u, small)
     }
 
-    suspend fun save(context: Context, bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
+    suspend fun save(context: Context, bitmap: Bitmap): Uri =
+        insert(context, "Blickwinkel_Edit_${System.currentTimeMillis()}") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+
+    private suspend fun insert(context: Context, name: String, write: (OutputStream) -> Unit): Uri = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Blickwinkel_Edit_${System.currentTimeMillis()}")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            resolver.openOutputStream(uri)!!.use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            resolver.openOutputStream(uri)!!.use(write)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
         } catch (e: Exception) {

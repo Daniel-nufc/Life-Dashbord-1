@@ -60,12 +60,13 @@ import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
 import app.blickwinkel.composer.MixColor
+import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.curveAt
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private enum class Tab(val title: String) { LOOK("Filter"), LIGHT("Licht"), COLOR("Farbe"), EFFECT("Effekte"), CROP("Schnitt"), BORDER("Rahmen") }
+private enum class Tab(val title: String) { READY("Fertig"), LOOK("Filter"), LIGHT("Licht"), COLOR("Farbe"), EFFECT("Effekte"), CROP("Schnitt"), BORDER("Rahmen") }
 
 private val Panel = Color(0xFF1E1E22)
 private val Dim = Color.White.copy(alpha = 0.75f)
@@ -83,13 +84,15 @@ fun ResultScreen(
     photo: Bitmap?,
     original: Bitmap?,
     previews: Map<Look, Bitmap>,
+    /** Fertige Versionen mit Vorschaubild; null = wird noch gerechnet. */
+    ready: List<Pair<Proposal, Bitmap>>?,
     edit: Edit,
     canStraighten: Boolean,
     busy: Boolean,
     onEdit: (Edit) -> Unit,
     actions: ResultActions,
 ) {
-    var tab by remember { mutableStateOf(Tab.LOOK) }
+    var tab by remember { mutableStateOf(Tab.READY) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         PhotoArea(photo, original, edit, tab == Tab.CROP, onEdit, Modifier.weight(1f))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), Arrangement.SpaceBetween) {
@@ -101,6 +104,7 @@ fun ResultScreen(
         }
         Column(Modifier.fillMaxWidth().height(178.dp), Arrangement.Center) {
             when (tab) {
+                Tab.READY -> Ready(ready, edit, onEdit)
                 Tab.LOOK -> Looks(previews, edit, onEdit)
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
@@ -116,8 +120,8 @@ fun ResultScreen(
             val ready = !busy && photo != null
             Button(actions.back, m, colors = dark, contentPadding = tight) { Text("Zurück", maxLines = 1) }
             Button(actions.save, m, enabled = ready, colors = dark, contentPadding = tight) { Text("Speichern", maxLines = 1, softWrap = false) }
-            Button(actions.instagram, m, enabled = ready, colors = dark, contentPadding = tight) { Text("Insta", maxLines = 1) }
-            Button(actions.share, m, enabled = ready, colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Color.Black), contentPadding = tight) { Text("Teilen", fontWeight = FontWeight.SemiBold) }
+            Button(actions.share, m, enabled = ready, colors = dark, contentPadding = tight) { Text("Teilen", maxLines = 1) }
+            Button(actions.instagram, m, enabled = ready, colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Color.Black), contentPadding = tight) { Text("Insta", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -187,6 +191,30 @@ private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Bo
             (value * 100).roundToInt().let { if (signed && it > 0) "+$it" else "$it" },
             Modifier.width(40.dp).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }, color = Color.White, fontSize = 13.sp, textAlign = TextAlign.End,
         )
+    }
+}
+
+/** Vier Versionen nebeneinander: antippen, fertig. */
+@Composable
+private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edit) -> Unit) {
+    when {
+        ready == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = Yellow)
+            Text("Ich mache dir vier Versionen …", color = Dim, fontSize = 14.sp)
+        }
+        ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center)
+        else -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+            ready.forEach { (p, image) ->
+                val on = edit.matches(p)
+                val shape = RoundedCornerShape(12.dp)
+                Column(Modifier.weight(1f).clip(shape).clickable(onClickLabel = "Version wählen") { onEdit(edit.with(p)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().height(116.dp).clip(shape).background(Panel).border(2.5.dp, if (on) Yellow else Color.Transparent, shape)) {
+                        Image(image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (on) 4.dp else 0.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                    }
+                    Text(p.look.title, Modifier.padding(vertical = 6.dp), color = if (on) Yellow else Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
     }
 }
 

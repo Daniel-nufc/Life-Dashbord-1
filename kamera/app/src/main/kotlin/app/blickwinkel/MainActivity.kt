@@ -59,9 +59,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Proposal
 import kotlin.math.max
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.conflate
@@ -148,7 +150,7 @@ private fun CameraRoute() {
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap()) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose) {
             open = null
             engine.restart()
         }
@@ -170,7 +172,7 @@ private fun CameraRoute() {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip),
         remember(engine) {
             CameraActions(
                 shoot = {
@@ -235,7 +237,7 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -257,6 +259,16 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
     }
+    // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
+    val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
+    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, raw, edit.straight, edit.turns, edit.flip) {
+        value = null
+        val r = raw ?: return@produceState
+        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
+        val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
+        val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
+        value = propose(b, target).map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount) }
+    }
     var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(raw) {
         val r = raw ?: return@LaunchedEffect
@@ -268,17 +280,17 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
     LaunchedEffect(uri) { snapshotFlow { edit }.drop(1).collect { Library.saveEdit(context, uri, it) } }
 
     /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
-    suspend fun export(): Uri {
+    suspend fun export(insta: Boolean): Uri {
         val e = edit
-        if (e.copy(straight = e.straight && canStraighten) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
-        return PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e))
+        if (!insta && e.copy(straight = e.straight && canStraighten) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
+        return PhotoStore.save(context, Darkroom.open(context, uri, 6000, insta).render(e))
     }
 
-    fun run(then: (Uri) -> Unit) {
+    fun run(insta: Boolean = false, then: (Uri) -> Unit) {
         busy = true
         scope.launch {
             try {
-                then(export())
+                then(export(insta))
             } catch (e: Exception) {
                 Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
             } catch (e: OutOfMemoryError) {
@@ -301,12 +313,12 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
     }
 
     ResultScreen(
-        shown ?: placeholder, raw, previews, edit, canStraighten, busy || shown == null, { edit = it },
+        shown ?: placeholder, raw, previews, ready, edit, canStraighten, busy || shown == null, { edit = it },
         ResultActions(
             back = onBack,
             save = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
             share = { run { send(it, null) } },
-            instagram = { run { send(it, "com.instagram.android") } },
+            instagram = { run(insta = true) { send(it, "com.instagram.android") } },
         ),
     )
 }

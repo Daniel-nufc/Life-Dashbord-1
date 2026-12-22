@@ -41,6 +41,11 @@ data class Grade(
     val grain: Float = 0f,
 )
 
+enum class Mood { NIGHT, GOLDEN, SKY, GREEN, PEOPLE, CITY }
+
+/** [flat]: trübes Licht, [dull]: blasse Farben (0..1). */
+class Traits(val mood: Mood, val flat: Float, val dull: Float)
+
 private const val ORANGE = 65f
 private const val TEAL = 215f
 private const val BLUE = 255f
@@ -121,11 +126,12 @@ enum class Look(val title: String, internal val grade: Grade?) {
     ;
 
     companion object {
-        /** Stellt den Auto-Look passend zum Foto zusammen: Licht, Farben und Stimmung entscheiden. */
-        fun autoGrade(img: RgbImage): Grade {
+        /** Schaut nach Licht und Farben, um welche Art Foto es geht. */
+        fun traits(img: RgbImage): Traits {
             val n = img.pixels.size.toFloat()
             val light = FloatArray(img.pixels.size)
             var gold = 0f
+            var black = 0f
             var sky = 0f
             var plants = 0f
             var skin = 0f
@@ -139,6 +145,7 @@ enum class Look(val title: String, internal val grade: Grade?) {
                 val top = i / img.width < img.height * 0.65f
                 light[i] = l
                 colour += c / n
+                if (l < 0.34f && c < 0.06f && i / img.width < img.height * 0.4f) black += 1 / (0.4f * n)
                 if (c > 0.05f && h in 25f..100f && l > 0.6f && top) gold += 1 / n
                 if (c > 0.035f && h in 215f..285f && l > 0.35f && top) sky += 1 / n
                 if (c > 0.04f && h in 100f..160f) plants += 1 / n
@@ -149,37 +156,55 @@ enum class Look(val title: String, internal val grade: Grade?) {
             val spread = light[(light.size * 0.95f).toInt()] - light[(light.size * 0.05f).toInt()]
             val flat = ((0.62f - spread) / 0.35f).coerceIn(0f, 1f) // trübes, kontrastarmes Licht
             val dull = ((0.055f - colour) / 0.04f).coerceIn(0f, 1f)
+            val mood = when {
+                // Schwarzer Himmel: Dann ist das warme Licht eine Laterne und kein Sonnenuntergang
+                mid < 0.33f && gold < 0.12f || black > 0.32f && sky < 0.05f -> Mood.NIGHT
+                gold > 0.10f -> Mood.GOLDEN
+                sky > 0.14f -> Mood.SKY
+                plants > 0.30f -> Mood.GREEN
+                skin > 0.25f -> Mood.PEOPLE
+                else -> Mood.CITY
+            }
+            return Traits(mood, flat, dull)
+        }
 
+        /** Stellt den Auto-Look passend zum Foto zusammen: Licht, Farben und Stimmung entscheiden. */
+        fun autoGrade(img: RgbImage): Grade {
+            val t = traits(img)
+            val flat = t.flat
+            val dull = t.dull
             val base = Grade(
                 exposure = 0.02f, contrast = 0.26f + 0.16f * flat, shadows = 0.55f, highlights = 0.60f,
                 clarity = 0.38f + 0.15f * flat, saturation = 1.06f, vibrance = 0.45f + 0.25f * dull, vignette = 0.16f, glow = 0.12f,
             )
-            return when {
+            return when (t.mood) {
                 // Nacht: warme Lichter, blaue Schatten
-                mid < 0.33f && gold < 0.12f -> base.copy(
-                    shadows = 0.65f, contrast = 0.30f, warmth = 0.004f, shadowTint = Tint(255f, 0.035f), lightTint = Tint(70f, 0.040f), glow = 0.35f,
+                Mood.NIGHT -> base.copy(
+                    shadows = 0.65f, contrast = 0.30f, warmth = 0.004f, shadowTint = Tint(255f, 0.035f), lightTint = Tint(62f, 0.030f), glow = 0.35f,
+                    // Gelbes Laternenlicht wird zu ruhigem Bernstein
+                    hues = listOf(HueShift(98f, 34f, -26f, 0.68f)),
                 )
                 // Sonnenauf- und -untergang: glühend warm, Schatten leicht violett
-                gold > 0.10f -> base.copy(
+                Mood.GOLDEN -> base.copy(
                     warmth = 0.022f, saturation = 1.12f, shadowTint = Tint(290f, 0.026f), lightTint = Tint(62f, 0.042f), glow = 0.30f,
                     hues = listOf(HueShift(135f, 32f, -20f, 0.85f), HueShift(100f, 28f, -14f, 1.08f)),
                 )
                 // Blauer Himmel: tief und leicht türkis, Grün sonnig
-                sky > 0.14f -> base.copy(
+                Mood.SKY -> base.copy(
                     warmth = 0.012f, shadowTint = Tint(235f, 0.016f), lightTint = Tint(68f, 0.026f),
                     hues = listOf(HueShift(250f, 40f, -3f, 1.05f, -0.05f), HueShift(130f, 34f, -9f, 0.88f, -0.01f)),
                 )
                 // Viel Grün: warmes Waldlicht statt Giftgrün
-                plants > 0.30f -> base.copy(
+                Mood.GREEN -> base.copy(
                     warmth = 0.022f, shadowTint = Tint(200f, 0.018f), lightTint = Tint(80f, 0.036f), glow = 0.25f,
                     hues = listOf(HueShift(130f, 36f, -16f, 0.86f, -0.01f)),
                 )
                 // Menschen und warme Innenräume: sanft
-                skin > 0.25f -> base.copy(
+                Mood.PEOPLE -> base.copy(
                     contrast = 0.20f, clarity = 0.22f, warmth = 0.010f, vibrance = 0.30f, shadowTint = Tint(230f, 0.016f), lightTint = Tint(65f, 0.022f), glow = 0.20f,
                 )
                 // Grauer Tag in der Stadt: Kinofarben bringen die Stimmung
-                else -> base.copy(
+                Mood.CITY -> base.copy(
                     warmth = 0.010f, shadowTint = Tint(225f, 0.036f), lightTint = Tint(68f, 0.038f), vignette = 0.24f,
                     hues = listOf(HueShift(135f, 35f, -14f, 0.8f), HueShift(250f, 40f, -16f, 1.05f, -0.03f)),
                 )

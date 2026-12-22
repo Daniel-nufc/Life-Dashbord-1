@@ -84,4 +84,34 @@ class PhotoLab {
             ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
         }
     }
+
+    /** Zeigt Original und die vier fertigen Versionen; -Pinsta.dir. */
+    @Test
+    fun insta() {
+        val dir = System.getProperty("insta.dir") ?: return
+        val out = File(System.getProperty("photos.out")).apply { mkdirs() }
+        loadModels().use { m ->
+            File(dir).listFiles()!!.filter { it.isFile }.sorted().parallelStream().forEach { file ->
+                val full = ImageIO.read(file).toRgb()
+                val img = full.resample(Frame.FULL, if (full.width > full.height) 800 else 600, if (full.width > full.height) 600 else 800)
+                val sheet = BufferedImage(5 * 400, 500, BufferedImage.TYPE_INT_RGB)
+                val g = sheet.createGraphics()
+                fun put(i: Int, r: RgbImage) {
+                    val b = BufferedImage(r.width, r.height, BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, r.width, r.height, r.pixels, 0, r.width) }
+                    val s = minOf(396.0 / r.width, 500.0 / r.height)
+                    g.drawImage(b, i * 400, 0, (r.width * s).toInt(), (r.height * s).toInt(), null)
+                }
+                put(0, img)
+                m.let(::Composer).propose(img).forEachIndexed { i, p ->
+                    val f = p.format.cut(img.width, img.height, p.cropX, p.cropY, p.cropZoom)
+                    val c = full.resample(f, if (img.width > img.height) 500 else 400, if (img.width > img.height) 400 else 500)
+                    val small = c.resample(Frame.FULL, c.width * 256 / 500, c.height * 256 / 500)
+                    Developer(p.look, small, c.width, c.height).apply(c.pixels, 0, p.amount)
+                    put(i + 1, c)
+                    g.drawString("${p.look.title} x${p.cropZoom}", (i + 1) * 400 + 6, 14)
+                }
+                ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
+            }
+        }
+    }
 }
