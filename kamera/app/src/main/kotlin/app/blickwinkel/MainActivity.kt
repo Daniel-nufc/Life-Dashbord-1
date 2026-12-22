@@ -172,7 +172,7 @@ private fun CameraRoute() {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView),
         remember(engine) {
             CameraActions(
                 shoot = {
@@ -190,6 +190,7 @@ private fun CameraRoute() {
                 format = engine::changeFormat,
                 flipCamera = { if (engine.flipCamera()) rebind++ },
                 pro = { if (engine.changePro(it)) rebind++ },
+                tour = engine::toggleTour,
             )
         },
     ) {

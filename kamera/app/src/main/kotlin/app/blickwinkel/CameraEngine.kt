@@ -58,12 +58,16 @@ import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Suggestion
+import app.blickwinkel.composer.Tour
 import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.tipFor
 import app.blickwinkel.composer.turnBetween
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +107,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var scouted: Found? = null
     private var scoutCount = 0
     private var widened = false
+    private var tour: Tour<Found>? = null
 
     @Volatile
     private var sentZoom = 0f
@@ -122,6 +127,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var view by mutableStateOf(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f))
         private set
     var motif by mutableStateOf<Motif?>(null)
+        private set
+    /** Genauer Name des Motivs, falls bekannt. */
+    var motifName by mutableStateOf<String?>(null)
+        private set
+    /** Funde des laufenden Rundumblicks; null = keiner läuft. */
+    var tourView by mutableStateOf<TourView?>(null)
         private set
     var zoomRange by mutableStateOf(1f..10f)
         private set
@@ -160,7 +171,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     init {
         scope.launch(Dispatchers.Default) {
             try {
-                fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
+                // Einblenden statt kopieren: Die Modelle sind zusammen über 150 MB groß (dafür unkomprimiert in der APK)
+                fun asset(name: String): ByteBuffer = context.assets.openFd(name).use { fd ->
+                    FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length)
+                }
                 composer = Composer(Models(ModelFiles(::asset)))
             } catch (e: Throwable) { // auch fehlende Systembibliothek: Kamera soll trotzdem laufen
                 Log.e(TAG, "KI-Modelle", e)
@@ -392,6 +406,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun present(f: Found) {
         val now = SystemClock.uptimeMillis()
         val wide = zoomRange.start
+        tour?.let { t ->
+            t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
+            tourView = TourView(t.seen, t.names)
+            if (t.done) finishTour() else guide.lookAround(now)
+            return
+        }
         if (f.best.cutOff && !widened && f.zoom > wide * 1.1f) {
             // Das Motiv passt nicht ganz ins Bild: mit dem Weitwinkel noch mal schauen
             widened = true
@@ -409,15 +429,46 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         scouted = null
         scoutCount = 0
-        suggestions = best.list
-        suggestionPose = best.pose
-        suggestionZoom = best.zoom
+        offer(best)
+    }
+
+    private fun offer(f: Found) {
+        suggestions = f.list
+        suggestionPose = f.pose
+        suggestionZoom = f.zoom
         suggestionIndex = 0
-        show(best.best, best.pose, best.zoom)
+        show(f.best, f.pose, f.zoom)
+    }
+
+    /** Rundumblick starten; läuft er schon, sofort zum besten Fund führen. */
+    fun toggleTour() {
+        if (tour != null) return finishTour()
+        if (capturing || composer == null) return
+        searchId++
+        guide.reset(SystemClock.uptimeMillis(), 1f)
+        clearTarget()
+        tour = Tour()
+        tourView = TourView(0, emptyList())
+        guide.auto = true
+    }
+
+    private fun finishTour() {
+        val best = tour?.best
+        searchId++
+        guide.reset(SystemClock.uptimeMillis())
+        clearTarget()
+        best?.let(::offer)
+    }
+
+    private fun stopTour() {
+        tour = null
+        tourView = null
+        guide.auto = auto
     }
 
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
         motif = s.motif
+        motifName = s.name
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
         tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f)
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
@@ -437,8 +488,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Selbst gezogener Rahmen (Anteile des Vorschaubilds). */
     fun lockOwn(frame: Frame) {
         searchId++
+        stopTour()
         suggestions = emptyList()
         motif = null
+        motifName = null
         tip = null
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
         guide.lock(frame, r, guide.zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
@@ -478,10 +531,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun clearTarget() {
+        stopTour()
         scouted = null
         scoutCount = 0
         widened = false
         motif = null
+        motifName = null
         tip = null
         suggestions = emptyList()
         exposure(0f)

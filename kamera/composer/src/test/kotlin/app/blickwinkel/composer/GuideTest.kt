@@ -185,4 +185,27 @@ class GuideTest {
         val x1 = g.update(front(pose(2f, 0f)), 17).x
         assertTrue(kotlin.math.abs(x1 - x0) in 0.03f..0.12f, "$x0 -> $x1")
     }
+
+    @Test
+    fun `Motiv im Rücken - umdrehen statt kippen`() {
+        for (pitch in listOf(-35f, 0f, 30f)) {
+            val g = Guide()
+            g.lock(Frame.centered(0.5f, 0.5f, 0.3f), pose(0f, -20f), 1f, 10f, 0)
+            for (yaw in listOf(120f, 170f, 180f, 200f, 240f)) assertTrue(g.update(pose(yaw, pitch), 1).hint in setOf(Hint.LEFT, Hint.RIGHT), "$yaw/$pitch")
+            assertEquals(Hint.LEFT, g.update(pose(120f, pitch), 2).hint)
+        }
+    }
+
+    @Test
+    fun `Rundumblick führt zum Schönsten`() {
+        val t = Tour<String>(3)
+        fun s(score: Float, name: String?) = Suggestion(Frame.FULL, score, Motif.DECOR, name = name)
+        t.add("Tisch", s(7.0f, null), "Starkes Detail")
+        t.add("Kranz", s(6.8f, "Adventskranz"), "Adventskranz")
+        assertFalse(t.done)
+        t.add("Lampe", s(5f, "Lampe"), "Lampe")
+        assertTrue(t.done)
+        assertEquals("Kranz", t.best)
+        assertEquals(listOf("Adventskranz", "Starkes Detail", "Lampe"), t.names)
+    }
 }

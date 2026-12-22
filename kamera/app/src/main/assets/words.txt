@@ -1,0 +1,175 @@
+advent wreath with candles|Adventskranz|DECOR|1
+advent wreath on a table|Adventskranz|DECOR|1
+christmas wreath on a door|Kranz|DECOR|1
+christmas table decoration with candles|Weihnachtsdeko|DECOR|0.95
+group of candles|Kerzen|DECOR|0.95
+tea light|Teelicht|DECOR|0.85
+christmas star lamp|Weihnachtsstern|DECOR|0.75
+poinsettia|Weihnachtsstern|FLOWER|0.9
+christmas pyramid|Weihnachtspyramide|DECOR|1
+nutcracker figure|Nussknacker|DECOR|0.95
+gingerbread house|Lebkuchenhaus|FOOD|1
+wreath|Kranz|DECOR|1
+burning candle|Kerze|DECOR|0.95
+candle holder|Kerzenständer|DECOR|0.85
+christmas tree|Weihnachtsbaum|DECOR|1
+christmas ornament|Weihnachtsschmuck|DECOR|0.85
+string lights|Lichterkette|DECOR|0.8
+nativity scene|Krippe|DECOR|0.95
+bouquet of flowers|Blumenstrauß|FLOWER|1
+flowers in a vase|Blumen|FLOWER|1
+flower|Blüte|FLOWER|0.9
+vase|Vase|DECOR|0.75
+potted plant|Pflanze|FLOWER|0.65
+cactus|Kaktus|FLOWER|0.75
+birthday cake|Torte|FOOD|1
+cake|Kuchen|FOOD|0.95
+cupcake|Cupcake|FOOD|0.9
+cookies|Kekse|FOOD|0.85
+pastry|Gebäck|FOOD|0.85
+bread|Brot|FOOD|0.7
+plate of food|Essen|FOOD|0.85
+pizza|Pizza|FOOD|0.85
+burger|Burger|FOOD|0.85
+bowl of fruit|Obstschale|FOOD|0.9
+fruit|Obst|FOOD|0.75
+cup of coffee|Kaffee|FOOD|0.9
+cocktail|Drink|FOOD|0.9
+glass of wine|Weinglas|FOOD|0.85
+teapot|Teekanne|DECOR|0.85
+fireplace|Kamin|DECOR|0.9
+lantern|Laterne|DECOR|0.9
+chandelier|Kronleuchter|DECOR|0.75
+table lamp|Lampe|DECOR|0.45
+statue|Statue|STATUE|1
+figurine|Figur|DECOR|0.9
+sculpture|Skulptur|STATUE|1
+painting|Gemälde|DECOR|0.55
+mirror|Spiegel|DECOR|0.35
+antique clock|Uhr|DECOR|0.6
+globe|Globus|DECOR|0.85
+guitar|Gitarre|DECOR|0.95
+piano|Klavier|DECOR|0.95
+vinyl record player|Plattenspieler|DECOR|0.8
+teddy bear|Teddy|DECOR|0.85
+toy|Spielzeug|DECOR|0.45
+sneakers|Sneaker|DECOR|0.75
+dog|Hund|ANIMAL|1
+cat|Katze|ANIMAL|1
+bird|Vogel|ANIMAL|1
+horse|Pferd|ANIMAL|1
+person|Person|PERSON|1
+fish tank|Aquarium|DECOR|0.85
+bicycle|Fahrrad|VEHICLE|0.65
+motorcycle|Motorrad|VEHICLE|0.95
+vintage car|Oldtimer|VEHICLE|1
+sports car|Auto|VEHICLE|0.95
+car|Auto|VEHICLE|0.8
+boat|Boot|BOAT|0.9
+fountain|Brunnen|FOUNTAIN|0.95
+tower|Turm|TOWER|0.95
+church|Kirche|BUILDING|0.95
+castle|Schloss|BUILDING|1
+bridge|Brücke|BRIDGE|0.85
+graffiti|Graffiti|DECOR|0.9
+neon sign|Neonschild|LIGHT|0.95
+street lamp|Laterne|LIGHT|0.75
+ferris wheel|Riesenrad|TOWER|1
+mushroom|Pilz|FLOWER|0.95
+autumn leaves|Herbstlaub|FLOWER|0.75
+butterfly|Schmetterling|ANIMAL|1
+trophy|Pokal|DECOR|0.85
+hockey stick|Schläger|DECOR|0.7
+ball|Ball|DECOR|0.6
+wrapped christmas present|Geschenk|DECOR|0.7
+pumpkin|Kürbis|FOOD|0.85
+snowman|Schneemann|DECOR|1
+bench|Bank|DECOR|0.4
+red telephone box|Telefonzelle|DECOR|1
+table|||0
+chair|||0
+sofa|||0
+bed|||0
+refrigerator|||0
+oven|||0
+microwave|||0
+sink|||0
+dishwasher|||0
+washing machine|||0
+kitchen cabinet|||0
+kitchen counter|||0
+shelf|||0
+drawer|||0
+door|||0
+window|||0
+curtain|||0
+wall|||0
+floor|||0
+ceiling|||0
+carpet|||0
+trash can|||0
+bucket|||0
+plastic bag|||0
+bottle of dish soap|||0
+paper towel|||0
+cleaning sponge|||0
+electric cable|||0
+power outlet|||0
+radiator|||0
+television|!||0
+computer screen|!||0
+poster on the wall|||0
+row of books|||0
+bookshelf|||0
+stack of dvds|||0
+picture frame|||0
+loudspeaker|||0
+stove with pots|||0
+ceiling light|||0
+ceiling fan|||0
+cushion|||0
+blanket|||0
+shoes on the floor|||0
+magazine|||0
+hair dryer|||0
+soap dispenser|||0
+air conditioner|||0
+coffee machine|||0
+cutting board|||0
+laundry basket|||0
+vacuum cleaner|||0
+stop sign|||0
+computer monitor|!||0
+laptop|!||0
+keyboard|||0
+remote control|||0
+cell phone|||0
+paper|||0
+box|||0
+backpack|||0
+pile of clothes|||0
+towel|||0
+bottle|||0
+glass|||0
+cup|||0
+bowl|||0
+plate|||0
+knife|||0
+pot|||0
+pan|||0
+kettle|||0
+toaster|||0
+road|||0
+traffic sign|||0
+traffic light|||0
+fence|||0
+pole|||0
+construction site|||0
+scaffolding|||0
+garbage|||0
+toilet|||0
+grass|||0
+bush|||0
+tree|||0
+sky|||0
+building|||0

@@ -7,9 +7,9 @@ import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 
-internal fun loadModels(): Models {
+internal fun loadModels(threads: Int = 4): Models {
     val dir = File(System.getProperty("models.dir"))
-    return Models(ModelFiles { File(dir, it).readBytes() })
+    return Models(ModelFiles { name -> java.io.RandomAccessFile(File(dir, name), "r").use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, it.length()) } }, threads)
 }
 
 internal fun BufferedImage.toRgb() = RgbImage(width, height, getRGB(0, 0, width, height, null, 0, width))
@@ -46,7 +46,7 @@ class PhotoLab {
                     ImageIO.write(cut, "png", File(out, "schnitt").apply { mkdirs() }.resolve(file.nameWithoutExtension + ".png"))
                     g.drawImage(img, w, 0, 2 * w, h, (f.left * img.width).toInt(), (f.top * img.height).toInt(), (f.right * img.width).toInt(), (f.bottom * img.height).toInt(), null)
                 }
-                val scene = img.toRgb().let { Scene.analyse(it, models.saliency(it), models.segment(it), models.detect(it)) }
+                val scene = img.toRgb().let { Scene.analyse(it, models.saliency(it), models.segment(it), models.detect(it), models.spot(it)) }
                 for (y in 0 until h) for (x in 0 until w) {
                     val v = (scene.interest.v[(y * Scene.H / h) * Scene.W + x * Scene.W / w] * 160).toInt().coerceIn(0, 255)
                     sheet.setRGB(2 * w + x, y, v * 0x10101)
@@ -55,7 +55,7 @@ class PhotoLab {
                 g.stroke = BasicStroke(1.5f)
                 scene.subjects.take(4).forEach { d ->
                     g.drawRect(2 * w + (d.box.left * w).toInt(), (d.box.top * h).toInt(), (d.box.width * w).toInt(), (d.box.height * h).toInt())
-                    g.drawString("${d.motif} %.2f".format(d.strength), 2 * w + (d.box.left * w).toInt() + 4, (d.box.top * h).toInt() + 14)
+                    g.drawString("${d.name ?: d.motif} %.2f".format(d.strength), 2 * w + (d.box.left * w).toInt() + 4, (d.box.top * h).toInt() + 14)
                 }
                 g.drawString(file.name + " " + s.firstOrNull()?.let { "${it.motif} %.1f/%.2f".format(it.score, it.beauty) }, 6, 14)
                 ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
@@ -112,6 +112,19 @@ class PhotoLab {
                 }
                 ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
             }
+        }
+    }
+
+    /** Schreibt alle Vorschläge als Tabelle, zum Messen gegen von Hand markierte Fotos; -Pfind.dir. */
+    @Test
+    fun find() {
+        val dir = System.getProperty("find.dir") ?: return
+        loadModels(1).use { m ->
+            System.getProperty("find.debug")?.let { f -> val i = ImageIO.read(File(f)).toRgb(); m.spot(i).filter { it.value > 0 }.forEach { println("SPOT ${it.name} ${it.score} ${it.box}") }; Scene.analyse(i, m.saliency(i), m.segment(i), m.detect(i), m.spot(i)).subjects.forEach { println("SUBJ ${it.name} ${it.motif} ${it.strength} ${it.box}") } }
+            val lines = File(dir).listFiles()!!.filter { it.isFile }.sorted().parallelStream().map { file ->
+                file.name + "\t" + Composer(m).suggest(ImageIO.read(file).toRgb()).joinToString("\t") { with(it.frame) { "$left;$top;$width;$height;${it.name ?: it.motif};${it.score}" } }
+            }.toList()
+            File(System.getProperty("photos.out")).writeText(lines.joinToString("\n"))
         }
     }
 }

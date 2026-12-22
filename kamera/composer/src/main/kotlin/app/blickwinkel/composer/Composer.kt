@@ -21,6 +21,8 @@ data class Suggestion(
     val beauty: Float = 0f,
     /** Person steht dunkel vor hellem Hintergrund. */
     val backlit: Boolean = false,
+    /** Genauer Name des Motivs, z. B. „Adventskranz“. */
+    val name: String? = null,
 ) {
     /** Zu schwach zum Posten: Weiterschwenken lohnt sich mehr. */
     val weak get() = score < 6.6f || beauty < (if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) 0.5f else 0.61f)
@@ -36,7 +38,7 @@ data class Suggestion(
 class Composer(private val models: Models) {
 
     fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> {
-        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img))
+        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
         return suggest(img, scene, maxZoom, count, format)
     }
 
@@ -56,12 +58,15 @@ class Composer(private val models: Models) {
         }
         pick(grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }, FINALISTS - finalists.size, 0.62f)
 
+        // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
+        val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
+        fun missed(s: Subject?) = if (star == null || s === star) 0f else 4f * max(0f, star.strength - (s?.strength ?: 0.3f))
         val best = finalists.map { c ->
             val beauty = models.beauty(img, format.crop(c.frame))
             Suggestion(
-                c.frame, BEAUTY_WEIGHT * beauty + RULE_WEIGHT * c.rule,
+                c.frame, BEAUTY_WEIGHT * beauty + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box),
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name,
             ) to c.subject
         }.sortedByDescending { it.first.score }
 
@@ -80,7 +85,7 @@ class Composer(private val models: Models) {
      * Filter passend zu Licht und Motiv. Das Foto kann hochkant oder quer sein.
      */
     fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
-        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img))
+        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         class Cut(val x: Float, val y: Float, val zoom: Float) {
             val frame = format.cut(img.width, img.height, x, y, zoom)
@@ -192,6 +197,8 @@ class Composer(private val models: Models) {
             if (air < 0.04f && !m.cutOff) score -= 0.5f
             score += if (m.motif == Motif.SUN) 1.0f * bell(ln(f.zoom / 1.9f), 0.35f) // die Sonne braucht Umgebung
             else 1.0f * bell(rel - (if (m.motif == Motif.BUILDING) 0.75f else 0.60f), 0.17f)
+            // Ein Kranz auf dem Tisch wirkt erst, wenn man wirklich hinzoomt
+            if (m.name != null && m.motif != Motif.PERSON) score -= 5f * max(0f, 0.42f - rel)
         }
         val sx = (b.centerX - f.left) / f.width
         score += 0.5f * bell(min(abs(sx - 0.5f), min(abs(sx - 0.36f), abs(sx - 0.64f))), 0.07f)
@@ -289,7 +296,7 @@ class HeatMap(val w: Int, val h: Int, val v: FloatArray) {
 class Horizon(val y: Float, val strength: Float)
 
 /** Ein mögliches Motiv. [cutOff] = ragt links oder rechts aus dem Kamerabild. */
-class Subject(val motif: Motif, val box: Frame, val strength: Float) {
+class Subject(val motif: Motif, val box: Frame, val strength: Float, val name: String? = null) {
     val cutOff = (box.left < 0.015f || box.right > 0.985f) && motif != Motif.BUILDING && motif != Motif.DETAIL && motif != Motif.TREE && motif != Motif.SUN
 }
 
@@ -369,7 +376,7 @@ class Scene(
             for (c in listOf(69, 119, 120, 135, 148, 149, 98, 125)) put(c, Motif.OBJECT)
         }
 
-        fun analyse(img: RgbImage, saliency: FloatArray, segments: IntArray, detections: List<Detection>): Scene {
+        fun analyse(img: RgbImage, saliency: FloatArray, segments: IntArray, detections: List<Detection>, spots: List<Detection> = emptyList()): Scene {
             val n = W * H
             val cls = IntArray(n) { i ->
                 val g = Models.SEGMENT_SIZE
@@ -421,7 +428,7 @@ class Scene(
                 worth(i) * lit * (0.9f * sal[i] + 0.7f * rare[i] * rare[i] * (0.4f + 0.6f * vivid) + 0.6f * warm[i] + known)
             }
 
-            val subjects = findSubjects(cls, sal, l, detections)
+            val subjects = findSubjects(cls, sal, l, detections, spots)
             // Grundrauschen abziehen, damit große leere Flächen nicht durch ihre Größe gewinnen
             val floor = percentile(interest, 0.4f)
             for (i in 0 until n) interest[i] = max(0f, interest[i] - floor)
@@ -454,17 +461,23 @@ class Scene(
         }
 
         /** Motive aus der Objekterkennung, aus zusammenhängenden Flächen einer Klasse und aus dem Blickfang. */
-        private fun findSubjects(cls: IntArray, sal: FloatArray, light: FloatArray, detections: List<Detection>): List<Subject> {
+        private fun findSubjects(cls: IntArray, sal: FloatArray, light: FloatArray, detections: List<Detection>, spots: List<Detection>): List<Subject> {
             val found = mutableListOf<Subject>()
-            fun add(motif: Motif, box: Frame, sure: Float) {
+            fun add(motif: Motif, box: Frame, sure: Float, name: String? = null, value: Float = motif.weight) {
                 if (found.any { it.box.overlap(box) > 0.45f || (it.motif == motif && covered(box, it.box) > 0.7f) }) return
                 if (motif == Motif.DETAIL && found.any { it.motif.weight > 0.7f && covered(box, it.box) > 0.7f }) return
                 val size = min(1f, sqrt(box.area) / 0.35f)
                 val central = 1f - 0.35f * min(1f, 2 * abs(box.centerX - 0.5f))
-                found += Subject(motif, box, motif.weight * sure * (0.45f + 0.55f * size) * central)
+                found += Subject(motif, box, value * sure * (0.45f + 0.55f * size) * central, name)
             }
+            val nice = spots.filter { it.value > 0 }
+            val plain = spots.filter { it.value == 0f }
+            /** Tisch, Spüle, Schrank: fällt vielleicht auf, ist aber kein Foto wert. */
+            fun ordinary(box: Frame) = plain.any { it.box.overlap(box) > 0.5f } && nice.none { it.box.overlap(box) > 0.4f }
             // Statuen sehen für die Objekterkennung wie Menschen aus
-            val seen = detections.filter { it.box.area > 0.0003f }.map {
+            val screens = plain.filter { it.name == SCREEN }
+            fun onScreen(box: Frame) = screens.any { covered(box, it.box) > 0.8f }
+            val seen = detections.filter { it.box.area > 0.0003f && !onScreen(it.box) }.map {
                 if (it.motif == Motif.PERSON && share(cls, it.box, STATUE) > share(cls, it.box, PERSON)) it.copy(motif = Motif.STATUE) else it
             }
             // Wer zusammensteht, gehört zusammen aufs Bild (Reiter und Pferd, Eltern und Kind)
@@ -473,7 +486,11 @@ class Scene(
                 val box = g.map { it.box }.reduce(::union)
                 if (box.area > 0.0025f) add(g.maxBy { it.box.area * it.motif.weight }.motif, box, min(1f, g.maxOf { it.score } + 0.2f))
             }
-            for (d in things.filter { it.box.area > 0.004f }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f))
+            // Alles Schöne, das keine feste Liste kennt. Kleines darf hier auch gewinnen: Man zoomt ja hin
+            for (d in nice.filter { it.box.area > 0.002f && it.box.area < 0.6f && !onScreen(it.box) }.sortedByDescending { it.score * it.value }) {
+                add(d.motif, d.box, sqrt(min(1f, d.score / 0.35f)), d.name, d.value * (1.25f - 0.25f * min(1f, sqrt(d.box.area) / 0.35f)))
+            }
+            for (d in things.filter { !ordinary(it.box) }.filter { it.box.area > 0.004f }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f))
 
             for (blob in blobs { MOTIFS[cls[it]] == Motif.BUILDING || cls[it] == TOWER }) {
                 val b = blob.box
@@ -507,7 +524,7 @@ class Scene(
             }
             for (blob in blobs { sal[it] > 0.5f && cls[it] != SKY && cls[it] !in GREENERY }) {
                 val share = blob.cells / cls.size.toFloat()
-                if (share > 0.006f && share < 0.5f) add(Motif.DETAIL, blob.box, 1f)
+                if (share > 0.006f && share < 0.5f && !ordinary(blob.box) && !onScreen(blob.box)) add(Motif.DETAIL, blob.box, if (nice.isEmpty()) 1f else 0.7f)
             }
             // Ein einzelner schöner Baum zählt nur, wenn sonst nichts da ist
             if (found.none { it.strength > 0.3f }) for (blob in blobs { cls[it] == TREE }) {

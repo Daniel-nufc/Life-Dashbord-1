@@ -13,38 +13,50 @@ import kotlin.math.exp
 enum class Motif(val weight: Float) {
     PERSON(1f), ANIMAL(1f), STATUE(1f), VEHICLE(0.85f), FOUNTAIN(0.85f), TOWER(0.85f), BOAT(0.85f), FLOWER(0.8f),
     BRIDGE(0.75f), FOOD(0.8f), OBJECT(0.65f), LIGHT(0.8f), BUILDING(0.6f), TREE(0.4f), SUN(0.75f),
+    /** Schönes für drinnen: Kranz, Kerze, Lampe, Gitarre … Genaueres sagt [Detection.name]. */
+    DECOR(0.9f),
     /** Ohne einzelnes Hauptmotiv: */
     SUNSET(0f), HORIZON(0f), DETAIL(0.6f),
 }
 
-data class Detection(val motif: Motif, val score: Float, val box: Frame)
+/** Kennzeichen in words.txt für Fernseher und Bildschirme. */
+const val SCREEN = "!"
 
-/** Modelldateien als Bytes – Namen wie im Ordner assets. */
-class ModelFiles(read: (String) -> ByteArray) {
-    val saliency = read("u2netp.onnx")
-    val detector = read("yolox.onnx")
-    val segmenter = read("segment.onnx")
-    val beauty = read("beauty.onnx")
-    val beautyPositions = read("beauty_pos.bin")
-}
+/** [name]: genaue Bezeichnung, falls bekannt. [value]: wie sehr es sich lohnt (0..1); 0 = Alltagskram wie Tisch oder Spüle. [SCREEN] als Name: Was darin zu sehen ist, ist nicht echt. */
+data class Detection(val motif: Motif, val score: Float, val box: Frame, val name: String? = null, val value: Float = motif.weight)
+
+/** Modelldateien als direkter Puffer (auf dem Handy eingeblendet statt kopiert) – Namen wie im Ordner assets. */
+class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /**
- * Die vier KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
+ * Die fünf KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
  * - U²-Net-p: Wo schaut man zuerst hin?
  * - YOLOX-nano: Menschen, Tiere, Autos, Gegenstände
  * - PP-MobileSeg: Was ist was? (Baum, Haus, Himmel, Statue … 150 Klassen)
+ * - OWL-ViT: findet frei beschriebene Dinge, die in keiner festen Liste stehen (Adventskranz, Torte, Gitarre …)
  * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto?
  */
-class Models(files: ModelFiles) : AutoCloseable {
+class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
-    private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
-    private val saliency = env.createSession(files.saliency, options)
-    private val detector = env.createSession(files.detector, options)
-    private val segmenter = env.createSession(files.segmenter, options)
-    private val beauty = env.createSession(files.beauty, options)
-    private val positions = FloatArray(files.beautyPositions.size / 4).also {
-        ByteBuffer.wrap(files.beautyPositions).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it)
+    private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(threads) }
+
+    // Eins nach dem anderen laden, damit nie alle Dateien gleichzeitig im Speicher liegen
+    private val spotter = env.createSession(files.read("spot.onnx"), options)
+    private val saliency = env.createSession(files.read("u2netp.onnx"), options)
+    private val detector = env.createSession(files.read("yolox.onnx"), options)
+    private val segmenter = env.createSession(files.read("segment.onnx"), options)
+    private val beauty = env.createSession(files.read("beauty.onnx"), options)
+    private val positions = floats(files.read("beauty_pos.bin"))
+
+    /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
+    private class Word(val name: String, val motif: Motif, val value: Float)
+    private val words = Charsets.UTF_8.decode(files.read("words.txt")).toString().lines().filter { it.isNotBlank() }.map { l ->
+        val (_, name, motif, value) = l.split('|')
+        Word(name, if (motif.isEmpty()) Motif.OBJECT else Motif.valueOf(motif), value.toFloat())
     }
+    private val wordVectors = floats(files.read("words.bin"))
+
+    private fun floats(b: ByteBuffer) = FloatArray(b.remaining() / 4).also { b.duplicate().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it) }
 
     private fun run(session: OrtSession, data: FloatArray, shape: LongArray): FloatArray =
         OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape).use { input ->
@@ -65,6 +77,54 @@ class Models(files: ModelFiles) : AutoCloseable {
         val n = 512
         val out = run(segmenter, planes(img.resample(Frame.FULL, n, n)), longArrayOf(1, 3, n.toLong(), n.toLong()))
         return IntArray(out.size) { out[it].toInt() }
+    }
+
+    /**
+     * Schönes und Alltagskram im Bild, jedes mit Namen und Wert. Ist auf den ersten Blick nichts wirklich Schönes dabei,
+     * folgt ein zweiter aus der Nähe: Eine Kerze auf dem Küchentisch ist im ganzen Bild oft zu klein.
+     */
+    fun spot(img: RgbImage): List<Detection> {
+        val found = spotOnce(img).toMutableList()
+        if (found.any { it.score * it.value > 0.28f }) return distinct(found)
+        // Drei überlappende Streifen, fast quadratisch: im Vergleich die beste Ausbeute für die wenigste Zeit
+        for (n in 0..2) {
+            val tile = Frame(0.05f, n * 0.2f, 0.9f, 0.6f)
+            for (d in spotOnce(img.resample(tile, SPOT_SIZE, SPOT_SIZE))) {
+                val b = d.box
+                val cut = b.left < 0.01f || b.right > 0.99f || (b.top < 0.01f && n > 0) || (b.bottom > 0.99f && n < 2)
+                // Alltagskram kennt schon der erste Blick, im Ausschnitt wird er leicht verwechselt
+                if (!cut && d.value > 0f && d.score > 0.12f) found += d.copy(score = d.score * 0.95f, box = Frame(tile.left + b.left * tile.width, tile.top + b.top * tile.height, b.width * tile.width, b.height * tile.height))
+            }
+        }
+        return distinct(found)
+    }
+
+    private fun spotOnce(img: RgbImage): List<Detection> {
+        val n = SPOT_SIZE
+        val small = img.resample(Frame.FULL, n, n)
+        val data = FloatArray(3 * n * n)
+        for (i in small.pixels.indices) for (c in 0..2) data[c * n * n + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
+        val found = mutableListOf<Detection>()
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, n.toLong(), n.toLong())).use { image ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(wordVectors), longArrayOf(words.size.toLong(), (wordVectors.size / words.size).toLong())).use { w ->
+                spotter.run(mapOf("image" to image, "words" to w), setOf("boxes", "scores")).use { r ->
+                    val boxes = (r["boxes"].get() as OnnxTensor).floatBuffer
+                    val scores = (r["scores"].get() as OnnxTensor).floatBuffer
+                    for (i in 0 until boxes.remaining() / 4) {
+                        var best = 0
+                        for (k in words.indices) if (scores[i * words.size + k] > scores[i * words.size + best]) best = k
+                        val score = scores[i * words.size + best]
+                        if (score < 0.07f) continue
+                        val l = (boxes[i * 4] - boxes[i * 4 + 2] / 2).coerceIn(0f, 1f)
+                        val t = (boxes[i * 4 + 1] - boxes[i * 4 + 3] / 2).coerceIn(0f, 1f)
+                        val right = (boxes[i * 4] + boxes[i * 4 + 2] / 2).coerceIn(0f, 1f)
+                        val b = (boxes[i * 4 + 1] + boxes[i * 4 + 3] / 2).coerceIn(0f, 1f)
+                        if (right - l > 0.02f && b - t > 0.02f) found += words[best].let { Detection(it.motif, score, Frame(l, t, right - l, b - t), it.name.ifEmpty { null }, it.value) }
+                    }
+                }
+            }
+        }
+        return found
     }
 
     /** Farbebenen R, G, B mit der üblichen ImageNet-Normierung. */
@@ -173,6 +233,7 @@ class Models(files: ModelFiles) : AutoCloseable {
     }
 
     override fun close() {
+        spotter.close()
         saliency.close()
         detector.close()
         segmenter.close()
@@ -182,10 +243,13 @@ class Models(files: ModelFiles) : AutoCloseable {
     companion object {
         const val SALIENCY_SIZE = 320
         const val SEGMENT_SIZE = 128
+        private const val SPOT_SIZE = 768
         private const val PATCH = 14
         private const val GRID_W = 18
         private const val GRID_H = 24
         private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+        private val SPOT_MEAN = floatArrayOf(0.4815f, 0.4578f, 0.4082f)
+        private val SPOT_STD = floatArrayOf(0.2686f, 0.2613f, 0.2758f)
     }
 }

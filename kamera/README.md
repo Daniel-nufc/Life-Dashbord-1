@@ -27,11 +27,17 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 Zum Prüfen **keine schon guten Fotos** nehmen, sondern zufällige Blicke, z. B. aus freien 360°-Bildern (Poly Haven, CC0) gerendert.
 Testfotos nicht einchecken (Straßennamen, Kennzeichen).
 
+## Daniels Wunsch: bei jedem Update die Bilderkennung verbessern
+Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nachmessen, nicht nur Neues dazubauen.
+- Auslöser war eine Küche mit Adventskranz: Die App zeigte auf den Tisch, weil die festen Klassenlisten keinen Kranz kennen. Seit 0.5 sucht `Models.spot` nach frei beschriebenen Dingen.
+- `words.txt`: eine Zeile je Ding, `englische Beschreibung|deutscher Name|Motivart|Wert`. Wert 0 = Alltagskram (Tisch, Spüle), Name `!` = Bildschirm. Zeile n gehört zu Vektor n in `words.bin` (512 Zahlen, float32). Nach jeder Änderung an den Beschreibungen `words.bin` mit dem Textteil von OWL-ViT neu berechnen: Mittel aus „a photo of a …“, „…“ und „a close-up photo of a …“, jeweils auf Länge 1 gebracht. Nur Wert oder Name ändern geht ohne Neuberechnung.
+- Messen: `gradle :composer:test --tests '*PhotoLab.find' -Pfind.dir=/fotos -Pphotos.out=/ergebnis.tsv` schreibt alle Vorschläge als Tabelle. Verglichen wurde mit Wohnungsfotos aus LVIS (von Hand markierte Kränze, Kerzen, Blumen, Torten). Erster Vorschlag trifft ein markiertes Ding: 0.4 in 24 von 79 Fotos, 0.5 in 33 von 79; unter den drei Vorschlägen 53 bzw. 59. 100 % sind nicht das Ziel, oft ist ein Mensch oder Kamin ebenso richtig.
+
 ## So wird gesucht
-1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang.
-2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist.
-3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Drittel oder Mitte, Horizont; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI.
-4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag.
+1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
+2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
+3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Drittel oder Mitte, Horizont; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`).
+4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
 5. **Motiv ragt aus dem Bild?** (`cutOff`) → automatisch mit dem Weitwinkel noch mal suchen.
 
 ## Weitere Regeln
@@ -49,6 +55,7 @@ Testfotos nicht einchecken (Straßennamen, Kennzeichen).
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
+| `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 
 ## Bauen
@@ -78,6 +85,7 @@ Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
 - Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
 
 ## Stand
+Version 0.5: Erkennung schöner Dinge mit Namen, zweiter Blick aus der Nähe, Rundumblick. Die APK ist durch das neue Modell deutlich größer; die Modelle werden eingeblendet statt kopiert (`noCompress`). Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und Speicher.
 Version 0.4: fertige Versionen, Insta-Größe, Serie, Tipps. Seit 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Serie, Selfie-Kamera, ISO/Zeit und RAW.
 Version 0.2.1: Schutz vor Überbelichtung (Daniel hatte mit 0.2 einmal ein massiv überbelichtetes Foto). Auf dem Gerät noch nicht bestätigt.
 Version 0.2: neue Motivsuche, 17 Filter mit Stärke-Regler, Geradestellen, sofortiger Auslöser. Version 0.1 lief bei Daniel auf dem S25 gut.

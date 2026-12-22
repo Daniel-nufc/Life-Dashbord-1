@@ -107,6 +107,11 @@ class ScreenshotTest {
         shot("4_bereit")
         ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), hasMore = false)
         shot("8_weiter")
+        ui = ui.copy(tour = TourView(3, listOf("Adventskranz", "Lampe", "Pflanze")), tip = null)
+        shot("9_rundum")
+        rule.onNodeWithText("Adventskranz · Lampe · Pflanze").assertExists()
+        ui = ui.copy(tour = null, name = "Adventskranz", motif = Motif.DECOR, view = v)
+        shot("9_kranz")
     }
 
     @Test

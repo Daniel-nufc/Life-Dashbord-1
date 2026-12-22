@@ -237,7 +237,11 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
     private fun project(r: FloatArray): Pair<Float, Float> {
         val d = FloatArray(3) { r[it] * world[0] + r[3 + it] * world[1] + r[6 + it] * world[2] }
-        // Hinter dem Handy: Richtung behalten, Entfernung groß
+        // Hinter dem Handy: Richtung behalten, Entfernung groß. Dort hilft nur Umdrehen, nicht Kippen
+        if (d[2] > 0) {
+            d[1] *= 0.1f
+            if (abs(d[0]) < 0.3f) d[0] = if (d[0] < 0) -0.3f else 0.3f
+        }
         val depth = max(-d[2], 0.05f)
         return (d[0] / depth * zoom / lens.tanX) to (-d[1] / depth * zoom / lens.tanY)
     }

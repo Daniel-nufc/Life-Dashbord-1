@@ -92,6 +92,7 @@ import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Tip
+import app.blickwinkel.composer.Tour
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -116,7 +117,13 @@ data class CameraUi(
     val pro: Pro = Pro(),
     val limits: ProLimits = ProLimits(),
     val tip: Tip? = null,
+    /** Genauer Name des Motivs, z. B. „Adventskranz“. */
+    val name: String? = null,
+    val tour: TourView? = null,
 )
+
+/** Laufender Rundumblick: wie viele Richtungen schon angeschaut und was dort zu finden war, das Schönste zuerst. */
+data class TourView(val seen: Int, val names: List<String>)
 
 /** Selbst eingestellte Aufnahmewerte; null = die App entscheidet. */
 data class Pro(val ev: Float? = null, val iso: Int? = null, val time: Long? = null, val raw: Boolean = false) {
@@ -140,13 +147,14 @@ class CameraActions(
     val format: (Format) -> Unit = {},
     val flipCamera: () -> Unit = {},
     val pro: (Pro) -> Unit = {},
+    val tour: () -> Unit = {},
 )
 
 private enum class Sheet { NONE, POSES, PRO }
 
-fun hintText(hint: Hint) = when (hint) {
+fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
     Hint.POINT -> "Tippe auf den Stern oder zieh selbst einen Rahmen"
-    Hint.HOLD_STILL -> "Motiv anpeilen und kurz still halten"
+    Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
     Hint.LEFT -> "Handy nach links"
     Hint.RIGHT -> "Handy nach rechts"
@@ -154,7 +162,7 @@ fun hintText(hint: Hint) = when (hint) {
     Hint.DOWN -> "Handy nach unten"
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
     Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
-    Hint.LOOK_AROUND -> "Hier geht mehr. Dreh dich langsam weiter"
+    Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
 
@@ -177,6 +185,7 @@ fun motifText(m: Motif?) = when (m) {
     Motif.LIGHT -> "Lichter"
     Motif.TREE -> "Einzelner Baum"
     Motif.SUN -> "Gegenlicht"
+    Motif.DECOR -> "Schönes Detail"
     null -> "Dein Ausschnitt"
 }
 
@@ -213,6 +222,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
                             .background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
                         color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
+                    ui.tour?.let { TourCard(it, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
                         Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 14.dp))
@@ -227,13 +237,14 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
             Tool("Posen", "Posen", sheet == Sheet.POSES || pose != null) { toggle(Sheet.POSES) }
             Tool("Profi", "Profi", sheet == Sheet.PRO || ui.pro != Pro()) { toggle(Sheet.PRO) }
             Tool("Selfie", "Selfie-Kamera", ui.front, actions.flipCamera)
+            Tool(if (ui.tour == null) "Rundum" else "Fertig", "Rundumblick", ui.tour != null, actions.tour)
         }
         val done = ui.view.hint == Hint.READY
         AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
             Text(
-                hint?.let(::hintText) ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT) Color.White.copy(alpha = 0.7f) else Yellow,
                 fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
@@ -263,9 +274,22 @@ internal fun RoundButton(icon: ImageVector, label: String, active: Boolean, onCl
     ) { Icon(icon, label, tint = if (active) Yellow else Color.White, modifier = Modifier.size(24.dp)) }
 }
 
+/** Was der Rundumblick bisher gefunden hat. */
+@Composable
+private fun TourCard(tour: TourView, modifier: Modifier) = Column(
+    modifier.padding(12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Text("Rundumblick ${tour.seen} von ${Tour.STOPS}", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+    Text(
+        tour.names.take(3).joinToString(" · ").ifEmpty { "Ich merke mir alles Schöne" },
+        color = Yellow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+}
+
 @Composable
 private fun Tool(text: String, label: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(40.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 14.dp).semantics { contentDescription = label },
+    Modifier.height(40.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 11.dp).semantics { contentDescription = label },
     Alignment.Center,
 ) { Text(text, color = if (on) Yellow else Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 
@@ -556,7 +580,7 @@ private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, s
     if (v.phase == Phase.IDLE || v.phase == Phase.STEADY) return
 
     val target = Offset(center.x * (1 + v.x), center.y * (1 + v.y))
-    val label = motifText(ui.motif)
+    val label = ui.name ?: motifText(ui.motif)
     fun text(at: Offset, color: Color, centered: Boolean) {
         val t = measurer.measure(label, TextStyle(color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
         val x = if (centered) at.x - t.size.width / 2 else at.x
