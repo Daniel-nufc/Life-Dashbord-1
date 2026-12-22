@@ -1,0 +1,211 @@
+package app.blickwinkel.composer
+
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/** Öffnungswinkel der Kamera bei 1x (Hochformat): Tangens des halben Winkels, quer und hoch. */
+data class Lens(val tanX: Float, val tanY: Float) {
+    companion object {
+        /** 24 mm Kleinbild im Format 3:4 – Hauptkamera des Galaxy S25. */
+        val DEFAULT = Lens(0.541f, 0.721f)
+    }
+}
+
+enum class Phase { IDLE, STEADY, SEARCHING, GUIDING, ZOOMING, READY }
+
+enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, READY }
+
+/** Was gerade gezeichnet wird. Positionen in halben Bildschirmen: 0 = Mitte, -1/1 = Rand (y nach unten). */
+data class GuideView(
+    val phase: Phase,
+    val hint: Hint,
+    val zoom: Float,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    /** Größe des Rahmens, 1 = füllt das Bild. */
+    val size: Float = 1f,
+    /** 0..1: Einblenden des Rahmens. */
+    val appear: Float = 0f,
+    /** Schieflage; NaN, wenn das Handy flach nach unten oder oben zeigt. */
+    val rollDegrees: Float = 0f,
+)
+
+/**
+ * Merkt sich die Richtung des Ausschnitts im Raum und führt das Handy dorthin.
+ *
+ * Lage kommt als 3×3-Drehmatrix (Gerät → Welt, zeilenweise) vom Bewegungssensor.
+ * Achsen des Geräts: x nach rechts, y nach oben, z aus dem Bildschirm heraus; die Kamera schaut nach -z.
+ */
+class Guide(var lens: Lens = Lens.DEFAULT) {
+    var phase = Phase.IDLE
+        private set
+
+    /** Automatisch suchen, sobald das Handy ruhig gehalten wird. */
+    var auto = true
+
+    /** Zoom, mit dem gesucht wird (1x oder Weitwinkel). */
+    var baseZoom = 1f
+        private set
+    var zoom = 1f
+        private set
+    var targetZoom = 1f
+        private set
+
+    private var world = floatArrayOf(0f, 0f, -1f)
+    private var lastR: FloatArray? = null
+    private var lastMs = 0L
+    private var speed = 90f
+    private var steadySince = -1L
+    private var phaseSince = 0L
+    private var lockedAt = 0L
+    private var nearSince = -1L
+    private var lostSince = -1L
+    private var awaySince = -1L
+    private var zoomFrom = 1f
+    private var zoomTo = 1f
+
+    fun reset(nowMs: Long, zoomTo: Float = baseZoom) {
+        baseZoom = zoomTo
+        zoom = zoomTo
+        go(Phase.IDLE, nowMs)
+        steadySince = -1
+    }
+
+    /** Knopf ✦: sofort suchen, sobald das Bild ruhig ist. */
+    fun requestSearch(nowMs: Long) {
+        reset(nowMs)
+        go(Phase.STEADY, nowMs)
+    }
+
+    fun searchStarted(nowMs: Long) = go(Phase.SEARCHING, nowMs)
+
+    /** [frame] bezieht sich auf das Bild bei Lage [r] und Zoom [atZoom]. */
+    fun lock(frame: Frame, r: FloatArray, atZoom: Float, maxZoom: Float, nowMs: Long) {
+        world = toWorld(r, ray(frame.centerX * 2 - 1, frame.centerY * 2 - 1, atZoom))
+        targetZoom = (atZoom * frame.zoom).coerceAtMost(maxZoom)
+        baseZoom = atZoom
+        lockedAt = nowMs
+        go(Phase.GUIDING, nowMs)
+    }
+
+    /** Soll jetzt ein Bild ausgewertet werden? */
+    fun wantsSearch(nowMs: Long): Boolean {
+        val waiting = phase == Phase.STEADY || (phase == Phase.IDLE && auto)
+        return waiting && steadySince >= 0 && nowMs - steadySince > STEADY_MS
+    }
+
+    fun update(r: FloatArray, nowMs: Long): GuideView {
+        trackMotion(r, nowMs)
+        val upright = sqrt(r[6] * r[6] + r[7] * r[7]) > 0.5f
+        val roll = if (upright) Math.toDegrees(atan2(r[6].toDouble(), r[7].toDouble())).toFloat() else Float.NaN
+
+        if (phase == Phase.ZOOMING) {
+            val duration = 450f + 420f * abs(ln(zoomTo / zoomFrom))
+            val t = min(1f, (nowMs - phaseSince) / duration)
+            val e = t * t * (3 - 2 * t)
+            zoom = zoomFrom * exp(ln(zoomTo / zoomFrom) * e)
+            if (t >= 1f) go(Phase.GUIDING, nowMs)
+        }
+
+        if (phase == Phase.IDLE || phase == Phase.STEADY || phase == Phase.SEARCHING) {
+            val hint = when {
+                phase == Phase.SEARCHING -> Hint.SEARCHING
+                phase == Phase.STEADY || auto -> Hint.HOLD_STILL
+                else -> Hint.POINT
+            }
+            return GuideView(phase, hint, zoom, rollDegrees = roll)
+        }
+
+        val (x, y) = project(r)
+        val off = max(abs(x), abs(y))
+        val atTarget = abs(zoom / targetZoom - 1f) < 0.01f
+        when {
+            phase == Phase.ZOOMING -> Unit
+            !atTarget -> {
+                // Je stärker der Zoom, desto genauer muss vorher gezielt werden
+                val limit = (0.5f * zoom / targetZoom).coerceIn(0.06f, 0.16f)
+                nearSince = if (off < limit) (if (nearSince < 0) nowMs else nearSince) else -1
+                if (nearSince >= 0 && nowMs - nearSince > 220 && nowMs - lockedAt > APPEAR_MS) startZoom(targetZoom, nowMs)
+            }
+            phase == Phase.READY -> if (off > 0.2f) go(Phase.GUIDING, nowMs)
+            off < 0.11f -> go(Phase.READY, nowMs)
+        }
+        // Motiv verloren: wieder rauszoomen, damit man es findet
+        lostSince = if (atTarget && phase != Phase.ZOOMING && off > 1.7f) (if (lostSince < 0) nowMs else lostSince) else -1
+        if (lostSince >= 0 && nowMs - lostSince > 500 && targetZoom > baseZoom * 1.05f) startZoom(baseZoom, nowMs)
+
+        // Ganz woanders hingeschaut: Ziel vergessen und neu suchen
+        val away = !atTarget && phase == Phase.GUIDING && off > 2.4f
+        awaySince = if (away) (if (awaySince < 0) nowMs else awaySince) else -1
+        if (awaySince >= 0 && nowMs - awaySince > 1500) {
+            awaySince = -1
+            reset(nowMs)
+            return GuideView(phase, if (auto) Hint.HOLD_STILL else Hint.POINT, zoom, rollDegrees = roll)
+        }
+
+        val hint = when {
+            phase == Phase.READY -> Hint.READY
+            phase == Phase.ZOOMING -> Hint.ZOOMING
+            abs(x) * lens.tanX > abs(y) * lens.tanY -> if (x > 0) Hint.RIGHT else Hint.LEFT
+            else -> if (y > 0) Hint.DOWN else Hint.UP
+        }
+        val a = min(1f, (nowMs - lockedAt) / APPEAR_MS.toFloat())
+        return GuideView(phase, hint, zoom, x, y, zoom / targetZoom, 1 - (1 - a) * (1 - a) * (1 - a), roll)
+    }
+
+    private fun startZoom(to: Float, nowMs: Long) {
+        zoomFrom = zoom
+        zoomTo = to
+        nearSince = -1
+        lostSince = -1
+        go(Phase.ZOOMING, nowMs)
+    }
+
+    private fun go(p: Phase, nowMs: Long) {
+        phase = p
+        phaseSince = nowMs
+    }
+
+    private fun trackMotion(r: FloatArray, nowMs: Long) {
+        val old = lastR
+        val dt = nowMs - lastMs
+        if (old != null && dt in 1..500) {
+            var trace = 0f
+            for (i in 0..8) trace += old[i] * r[i]
+            val angle = Math.toDegrees(acos(((trace - 1) / 2).coerceIn(-1f, 1f)).toDouble()).toFloat()
+            val k = min(1f, dt / 120f)
+            speed += (angle / dt * 1000f - speed) * k
+        }
+        lastR = r.copyOf()
+        lastMs = nowMs
+        steadySince = if (speed < MAX_STEADY_SPEED) (if (steadySince < 0) nowMs else steadySince) else -1
+    }
+
+    private fun ray(x: Float, y: Float, zoom: Float): FloatArray {
+        val v = floatArrayOf(x * lens.tanX / zoom, -y * lens.tanY / zoom, -1f)
+        val n = sqrt(v[0] * v[0] + v[1] * v[1] + 1f)
+        return floatArrayOf(v[0] / n, v[1] / n, v[2] / n)
+    }
+
+    private fun toWorld(r: FloatArray, v: FloatArray) =
+        FloatArray(3) { r[3 * it] * v[0] + r[3 * it + 1] * v[1] + r[3 * it + 2] * v[2] }
+
+    private fun project(r: FloatArray): Pair<Float, Float> {
+        val d = FloatArray(3) { r[it] * world[0] + r[3 + it] * world[1] + r[6 + it] * world[2] }
+        // Hinter dem Handy: Richtung behalten, Entfernung groß
+        val depth = max(-d[2], 0.05f)
+        return (d[0] / depth * zoom / lens.tanX) to (-d[1] / depth * zoom / lens.tanY)
+    }
+
+    companion object {
+        const val APPEAR_MS = 550L
+        const val STEADY_MS = 650L
+        const val MAX_STEADY_SPEED = 7f
+    }
+}

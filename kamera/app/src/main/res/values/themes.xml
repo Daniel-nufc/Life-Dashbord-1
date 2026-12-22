@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Blickwinkel" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <color name="icon_background">#0B0B0C</color>
+</resources>

@@ -1,0 +1,111 @@
+package app.blickwinkel.composer
+
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class GuideTest {
+    /** Handy aufrecht, Kamera nach Norden; [yaw] nach rechts, [pitch] nach oben (Grad). */
+    private fun pose(yaw: Float, pitch: Float): FloatArray {
+        val a = Math.toRadians(-yaw.toDouble())
+        val p = Math.toRadians(pitch.toDouble())
+        val fwd = doubleArrayOf(-sin(a) * cos(p), cos(a) * cos(p), sin(p))
+        val right = doubleArrayOf(cos(a), sin(a), 0.0)
+        val up = doubleArrayOf(right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0])
+        return FloatArray(9) { i -> (when (i % 3) { 0 -> right[i / 3]; 1 -> up[i / 3]; else -> -fwd[i / 3] }).toFloat() }
+    }
+
+    @Test
+    fun `Rahmen erscheint dort, wo er vorgeschlagen wurde`() {
+        val g = Guide()
+        val f = Frame(0.6f, 0.5f, 0.25f, 0.25f)
+        g.lock(f, pose(0f, 0f), 1f, 10f, 0)
+        val v = g.update(pose(0f, 0f), 1)
+        assertEquals(f.centerX * 2 - 1, v.x, 0.001f)
+        assertEquals(f.centerY * 2 - 1, v.y, 0.001f)
+        assertEquals(0.25f, v.size, 0.001f)
+    }
+
+    @Test
+    fun `Hinweise zeigen in die richtige Richtung`() {
+        val still = pose(0f, 0f)
+        fun hint(f: Frame) = Guide().apply { lock(f, still, 1f, 10f, 0) }.update(still, 1).hint
+        assertEquals(Hint.RIGHT, hint(Frame(0.7f, 0.375f, 0.25f, 0.25f)))
+        assertEquals(Hint.LEFT, hint(Frame(0f, 0.375f, 0.25f, 0.25f)))
+        assertEquals(Hint.DOWN, hint(Frame(0.375f, 0.75f, 0.25f, 0.25f)))
+        assertEquals(Hint.UP, hint(Frame(0.375f, 0f, 0.25f, 0.25f)))
+    }
+
+    @Test
+    fun `Handy nach rechts drehen schiebt den Rahmen nach links`() {
+        val g = Guide()
+        g.lock(Frame(0.6f, 0.375f, 0.25f, 0.25f), pose(0f, 0f), 1f, 10f, 0)
+        val before = g.update(pose(0f, 0f), 1).x
+        val after = g.update(pose(5f, 0f), 17).x
+        assertTrue(after < before - 0.1f, "$before -> $after")
+        val y0 = g.update(pose(5f, 0f), 33).y
+        assertTrue(g.update(pose(5f, 5f), 49).y > y0, "Handy hoch -> Rahmen runter")
+    }
+
+    @Test
+    fun `hinzielen, zoomen, bereit`() {
+        val g = Guide()
+        // Ziel 10 Grad rechts, 3 Grad tiefer
+        val f = Frame.centered(0.5f + 0.5f * (Math.tan(Math.toRadians(10.0)) / 0.541).toFloat(), 0.5f + 0.5f * (Math.tan(Math.toRadians(3.0)) / 0.721).toFloat(), 0.25f)
+        g.lock(f, pose(0f, 0f), 1f, 10f, 0)
+        val phases = mutableListOf<Phase>()
+        var last = g.update(pose(0f, 0f), 0)
+        var maxZoomStep = 1f
+        for (t in 16L..5000L step 16) {
+            val k = (t / 1500f).coerceAtMost(1f)
+            val v = g.update(pose(10f * k, -3f * k), t)
+            maxZoomStep = maxOf(maxZoomStep, v.zoom / last.zoom)
+            if (phases.lastOrNull() != v.phase) phases += v.phase
+            last = v
+        }
+        assertEquals(listOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY), phases.filterIndexed { i, p -> i == 0 || p != Phase.GUIDING })
+        assertEquals(4f, last.zoom, 0.05f)
+        assertEquals(1f, last.size, 0.02f)
+        assertTrue(maxZoomStep < 1.08f, "Zoom ruckelt: $maxZoomStep")
+    }
+
+    @Test
+    fun `Motiv verloren zoomt wieder raus`() {
+        val g = Guide()
+        g.lock(Frame.centered(0.5f, 0.5f, 0.25f), pose(0f, 0f), 1f, 10f, 0)
+        for (t in 16L..3000L step 16) g.update(pose(0f, 0f), t)
+        assertEquals(Phase.READY, g.phase)
+        for (t in 3000L..6000L step 16) g.update(pose(30f, 0f), t)
+        assertEquals(1f, g.zoom, 0.05f)
+    }
+
+    @Test
+    fun `woanders hinschauen startet eine neue Suche`() {
+        val g = Guide()
+        g.lock(Frame(0.6f, 0.375f, 0.25f, 0.25f), pose(0f, 0f), 1f, 10f, 0)
+        for (t in 16L..1000L step 16) g.update(pose(0f, 0f), t)
+        assertEquals(Phase.GUIDING, g.phase)
+        for (t in 1000L..5000L step 16) g.update(pose(110f, 0f), t)
+        assertEquals(Phase.IDLE, g.phase)
+        assertTrue(g.wantsSearch(5000))
+    }
+
+    @Test
+    fun `sucht erst, wenn das Handy ruhig ist`() {
+        val g = Guide()
+        for (t in 0L..1500L step 16) g.update(pose(t / 30f, 0f), t)
+        assertFalse(g.wantsSearch(1500))
+        for (t in 1516L..3500L step 16) g.update(pose(50f, 0f), t)
+        assertTrue(g.wantsSearch(3500))
+        g.auto = false
+        assertFalse(g.wantsSearch(3500))
+    }
+
+    @Test
+    fun `gerade gehalten ist die Wasserwaage auf null`() {
+        assertEquals(0f, Guide().update(pose(40f, -20f), 0).rollDegrees, 0.01f)
+    }
+}

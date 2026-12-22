@@ -6,6 +6,8 @@ Nicht im Play Store. Die APK wird per Datei geschickt und von Hand installiert (
 **Aktueller Stand: Version 29** (versionCode 29, Datenbank-Version 12 – unverändert, alle Tests grün).
 **Code:** `main` enthält den aktuellen Stand (Version 29, auf Daniels Wunsch übernommen). Gearbeitet wurde auf `ccr-4b9f7b2a-x8cb8a` (baut auf `claude/life-dashboard-android-1h4pmk` = Version 23 auf). Neue Updates: auf dem Arbeits-Branch der Sitzung entwickeln und nur mit Daniels OK nach `main` übernehmen.
 
+**Zweite App im Repo:** `kamera/` = **Blickwinkel**, eine eigenständige Kamera-App mit eigenem Gradle-Projekt, eigener Signatur und eigener Versionszählung. Hat mit dem Life Dashboard nichts zu tun – alles Wichtige steht in `kamera/README.md`.
+
 ## Wie mit Daniel arbeiten
 - Immer **auf Deutsch**, einfach und kurz erklären. Daniel ist kein Entwickler und liest oft auf dem Handy.
 - Nach jedem Schritt: kurze Zusammenfassung, **neue signierte APK** schicken, alle Tests grün.

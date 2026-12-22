@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Rahmen -->
+    <path android:strokeColor="#FFD60A" android:strokeWidth="4.5"
+        android:pathData="M42,32h24a6,6 0,0 1,6 6v32a6,6 0,0 1,-6 6h-24a6,6 0,0 1,-6 -6v-32a6,6 0,0 1,6 -6z" />
+    <!-- Horizont mit Berg -->
+    <path android:fillColor="#FFFFFF" android:pathData="M40,66l10,-14 6,8 4,-5 8,11z" />
+    <!-- Sonne -->
+    <path android:fillColor="#FFD60A" android:pathData="M60,45m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

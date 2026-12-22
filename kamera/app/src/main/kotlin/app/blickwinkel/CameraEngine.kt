@@ -1,0 +1,372 @@
+package app.blickwinkel
+
+import android.content.ContentValues
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.view.PreviewView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import app.blickwinkel.composer.Composer
+import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Guide
+import app.blickwinkel.composer.GuideView
+import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Lens
+import app.blickwinkel.composer.Models
+import app.blickwinkel.composer.Motif
+import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Suggestion
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Verbindet Kamera, Bewegungssensor und Ausschnitt-Suche. Alle öffentlichen Funktionen auf dem Haupt-Thread aufrufen. */
+class CameraEngine(private val context: Context, private val scope: CoroutineScope) {
+    val pose = PoseTracker(context)
+    private val guide = Guide()
+    private val worker = Executors.newSingleThreadExecutor()
+    private val wantFrame = AtomicBoolean(false)
+
+    @Volatile
+    private var composer: Composer? = null
+    private var camera: Camera? = null
+    private var capture: ImageCapture? = null
+    private var previewView: PreviewView? = null
+    @Volatile
+    private var searchId = 0
+    private var suggestions: List<Suggestion> = emptyList()
+    private var suggestionPose: FloatArray? = null
+    private var suggestionZoom = 1f
+    private var suggestionIndex = 0
+
+    @Volatile
+    private var sentZoom = 0f
+
+    var view by mutableStateOf(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f))
+        private set
+    var motif by mutableStateOf<Motif?>(null)
+        private set
+    var zoomRange by mutableStateOf(1f..10f)
+        private set
+    var auto by mutableStateOf(true)
+        private set
+    var flash by mutableStateOf(false)
+        private set
+    var capturing by mutableStateOf(false)
+        private set
+    var lastPhoto by mutableStateOf<Uri?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+    val hasMore get() = suggestions.size > 1
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            try {
+                fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
+                composer = Composer(Models(asset("u2netp.onnx"), asset("yolox.onnx"), asset("nima.onnx")))
+            } catch (e: Throwable) { // auch fehlende Systembibliothek: Kamera soll trotzdem laufen
+                Log.e(TAG, "KI-Modelle", e)
+                withContext(Dispatchers.Main) { message = "Die KI konnte nicht geladen werden. Du kannst den Rahmen selbst ziehen." }
+            }
+        }
+    }
+
+    suspend fun bind(owner: LifecycleOwner, pv: PreviewView) {
+        previewView = pv
+        val provider = ProcessCameraProvider.awaitInstance(context)
+        val fourThree = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
+        fun selector(strategy: ResolutionStrategy) =
+            ResolutionSelector.Builder().setAspectRatioStrategy(fourThree).setResolutionStrategy(strategy).build()
+
+        val back = CameraSelector.DEFAULT_BACK_CAMERA
+        val ultraHdr = runCatching {
+            ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(back)).supportedOutputFormats
+                .contains(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+        }.getOrDefault(false)
+
+        // Erst mit Ultra HDR versuchen; manche Geräte schaffen das nicht zusammen mit der Analyse.
+        for (hdr in listOf(ultraHdr, false).distinct()) {
+            val preview = Preview.Builder()
+                .setResolutionSelector(selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))).build()
+                .also { it.surfaceProvider = pv.surfaceProvider }
+            val cap = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setResolutionSelector(selector(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY))
+                .setJpegQuality(97)
+                .setFlashMode(if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
+                .setOutputFormat(if (hdr) ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR else ImageCapture.OUTPUT_FORMAT_JPEG)
+                .build()
+            val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(
+                    selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)),
+                )
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .setOutputImageRotationEnabled(true)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            analysis.setAnalyzer(worker, ::analyze)
+            try {
+                provider.unbindAll()
+                val cam = provider.bindToLifecycle(owner, back, preview, cap, analysis)
+                camera = cam
+                capture = cap
+                guide.lens = lensOf(cam)
+                cam.cameraInfo.zoomState.observe(owner) { z ->
+                    if (z != null && z.maxZoomRatio > z.minZoomRatio) zoomRange = z.minZoomRatio..z.maxZoomRatio
+                }
+                sentZoom = 0f
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Kamera starten (hdr=$hdr)", e)
+            }
+        }
+        message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun lensOf(cam: Camera): Lens = runCatching {
+        val info = Camera2CameraInfo.from(cam.cameraInfo)
+        val size = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!
+        val focal = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first()
+        // Foto im Format 4:3 aus dem Sensor geschnitten
+        val long = minOf(maxOf(size.width, size.height), minOf(size.width, size.height) * 4 / 3)
+        Lens(long * 3 / 4 / 2 / focal, long / 2 / focal)
+    }.getOrNull()?.takeIf { it.tanX in 0.4f..0.75f } ?: Lens.DEFAULT
+
+    /** Einmal pro Bildschirmbild. */
+    fun frame() {
+        val now = SystemClock.uptimeMillis()
+        val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
+        if (composer != null && camera != null && !capturing && guide.wantsSearch(now)) search(now)
+        val before = view.phase
+        view = guide.update(r, now)
+        // Nach der Zoomfahrt schaut eine andere Linse: in der Mitte neu scharfstellen
+        if (view.phase == Phase.READY && before != Phase.READY) meter(0.5f, 0.5f, keep = true)
+        if (view.phase == Phase.IDLE && before == Phase.GUIDING) clearTarget()
+        if (view.zoom != sentZoom) {
+            camera?.cameraControl?.setZoomRatio(view.zoom.coerceIn(zoomRange))
+            sentZoom = view.zoom
+        }
+    }
+
+    private fun search(now: Long) {
+        searchId++
+        motif = null
+        guide.searchStarted(now)
+        wantFrame.set(true)
+    }
+
+    private fun analyze(proxy: ImageProxy) {
+        if (!wantFrame.compareAndSet(true, false)) {
+            proxy.close()
+            return
+        }
+        val id = searchId
+        val started = SystemClock.uptimeMillis()
+        val zoom = sentZoom
+        val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
+        val img = proxy.use { it.toRgb() }
+        val found = try {
+            composer?.suggest(img, maxZoom = (10f / zoom).coerceIn(1.5f, 6f)).orEmpty()
+        } catch (e: Exception) {
+            Log.e(TAG, "Suche", e)
+            emptyList()
+        }
+        scope.launch(Dispatchers.Main) {
+            // Kurz „suchen“ zeigen, damit das Auge mitkommt
+            delay((MIN_SEARCH_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
+            if (id != searchId || guide.phase != Phase.SEARCHING) return@launch
+            if (found.isEmpty()) {
+                guide.reset(SystemClock.uptimeMillis())
+                return@launch
+            }
+            suggestions = found
+            suggestionPose = r
+            suggestionZoom = zoom
+            suggestionIndex = 0
+            show(found.first(), r, zoom)
+        }
+    }
+
+    private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
+        motif = s.motif
+        guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
+        meter(s.frame.centerX, s.frame.centerY, keep = true)
+        // Heller Himmel: etwas dunkler, sonst wird er weiß
+        exposure(s.exposure)
+    }
+
+    /** Nächster Vorschlag aus derselben Suche. */
+    fun nextSuggestion() {
+        val r = suggestionPose ?: return
+        if (suggestions.isEmpty()) return
+        suggestionIndex = (suggestionIndex + 1) % suggestions.size
+        show(suggestions[suggestionIndex], r, suggestionZoom)
+    }
+
+    /** Selbst gezogener Rahmen (Anteile des Vorschaubilds). */
+    fun lockOwn(frame: Frame) {
+        searchId++
+        suggestions = emptyList()
+        motif = null
+        val r = pose.at(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
+        guide.lock(frame, r, guide.zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
+        exposure(0f)
+        meter(frame.centerX, frame.centerY, keep = true)
+    }
+
+    fun toggleAi() {
+        val now = SystemClock.uptimeMillis()
+        searchId++
+        if (guide.phase == Phase.IDLE && !auto) {
+            auto = true
+            guide.auto = true
+            guide.requestSearch(now)
+        } else {
+            auto = false
+            guide.auto = false
+            guide.reset(now)
+        }
+        clearTarget()
+    }
+
+    fun zoomTo(ratio: Float) {
+        searchId++
+        guide.reset(SystemClock.uptimeMillis(), ratio.coerceIn(zoomRange))
+        clearTarget()
+    }
+
+    /** Nach dem Foto wieder von vorn. */
+    fun restart() {
+        searchId++
+        guide.reset(SystemClock.uptimeMillis())
+        clearTarget()
+    }
+
+    private fun clearTarget() {
+        motif = null
+        suggestions = emptyList()
+        exposure(0f)
+        camera?.cameraControl?.cancelFocusAndMetering()
+    }
+
+    fun toggleFlash() {
+        flash = !flash
+        capture?.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+    }
+
+    fun meter(x: Float, y: Float, keep: Boolean) {
+        val pv = previewView ?: return
+        if (pv.width == 0) return
+        val point = pv.meteringPointFactory.createPoint(x * pv.width, y * pv.height)
+        val action = FocusMeteringAction.Builder(point).apply { if (keep) disableAutoCancel() }.build()
+        camera?.cameraControl?.startFocusAndMetering(action)
+    }
+
+    private fun exposure(ev: Float) {
+        val cam = camera ?: return
+        val state = cam.cameraInfo.exposureState
+        if (!state.isExposureCompensationSupported) return
+        val index = (ev / state.exposureCompensationStep.toFloat()).roundToInt()
+        cam.cameraControl.setExposureCompensationIndex(index.coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper))
+    }
+
+    fun shoot(onSaved: (Uri) -> Unit) {
+        val cap = capture ?: return
+        if (capturing) return
+        capturing = true
+        val name = "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, PhotoStore.FOLDER)
+        }
+        val options = ImageCapture.OutputFileOptions
+            .Builder(context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
+        cap.takePicture(
+            options, ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                    capturing = false
+                    result.savedUri?.let {
+                        lastPhoto = it
+                        onSaved(it)
+                    }
+                }
+
+                override fun onError(e: ImageCaptureException) {
+                    Log.e(TAG, "Foto", e)
+                    capturing = false
+                    message = "Das Foto hat nicht geklappt. Drück noch mal ab."
+                }
+            },
+        )
+    }
+
+    fun close() {
+        pose.stop()
+        worker.shutdown()
+    }
+
+    private fun ImageProxy.toRgb(): RgbImage {
+        val plane = planes[0]
+        val buf = plane.buffer
+        val row = ByteArray(plane.rowStride)
+        val out = IntArray(width * height)
+        for (y in 0 until height) {
+            buf.position(y * plane.rowStride)
+            val n = minOf(row.size, buf.remaining())
+            buf.get(row, 0, n)
+            for (x in 0 until width) {
+                val o = x * plane.pixelStride
+                out[y * width + x] = (255 shl 24) or ((row[o].toInt() and 255) shl 16) or
+                    ((row[o + 1].toInt() and 255) shl 8) or (row[o + 2].toInt() and 255)
+            }
+        }
+        return RgbImage(width, height, out)
+    }
+
+    private companion object {
+        const val TAG = "Blickwinkel"
+        const val MIN_SEARCH_MS = 1500L
+
+        /** So viel hinkt das Vorschaubild dem Sensor ungefähr hinterher. */
+        const val PREVIEW_DELAY_NANOS = 60_000_000L
+
+        /** Ersatz ohne Bewegungssensor: Handy aufrecht. */
+        val UPRIGHT = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)
+    }
+}
