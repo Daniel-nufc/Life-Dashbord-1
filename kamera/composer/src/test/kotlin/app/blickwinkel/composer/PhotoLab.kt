@@ -128,7 +128,7 @@ class PhotoLab {
         }
     }
 
-    /** Auffrischen: Original neben erstem Filter, vorgeschlagener Zuschnitt gelb; -Pfresh.dir. */
+    /** Auffrischen: Original, Auto und die vier Filter nebeneinander, vorgeschlagener Zuschnitt gelb; -Pfresh.dir. */
     @Test
     fun fresh() {
         val dir = System.getProperty("fresh.dir") ?: return
@@ -137,20 +137,22 @@ class PhotoLab {
             File(dir).listFiles()!!.filter { it.isFile }.parallelStream().forEach { file ->
                 val img = ImageIO.read(file).toRgb()
                 val f = Composer(m).freshen(img)
+                Look.traits(img.resample(Frame.FULL, 192, 192 * img.height / img.width)).let { println("TRAIT ${file.name} ${f.mood} ${it.mood} trueb %.2f blass %.2f orange %.2f gruen %.2f schnee ${it.snow}".format(it.flat, it.dull, it.orange, it.plants)) }
                 val w = 300 * img.width / maxOf(img.width, img.height)
                 val h = 300 * img.height / maxOf(img.width, img.height)
                 val small = img.resample(Frame.FULL, w, h)
-                val sheet = BufferedImage(600, 300, BufferedImage.TYPE_INT_RGB)
-                sheet.setRGB(0, 0, w, h, small.pixels, 0, w)
-                val (look, amount) = f.looks.first()
-                val px = small.pixels.copyOf()
-                Developer(look, small, w, h).apply(px, 0, amount)
-                sheet.setRGB(300, 0, w, h, px, 0, w)
+                val all = listOf(Look.ORIGINAL to 1f, Look.AUTO to 1f) + f.looks
+                val sheet = BufferedImage(w * all.size, h, BufferedImage.TYPE_INT_RGB)
                 val g = sheet.createGraphics()
-                g.color = Color(255, 214, 10)
+                all.forEachIndexed { i, (look, amount) ->
+                    val px = small.pixels.copyOf()
+                    Developer(look, small, w, h).apply(px, 0, amount)
+                    sheet.setRGB(i * w, 0, w, h, px, 0, w)
+                    g.color = Color(255, 214, 10)
+                    g.drawString(if (i == 0) "${f.mood}" else if (i == 1) "Auto ${Look.traits(small).mood}" else look.title, i * w + 5, 14)
+                }
                 f.crop?.frame?.let { g.stroke = BasicStroke(3f); g.drawRect((it.left * w).toInt(), (it.top * h).toInt(), (it.width * w).toInt(), (it.height * h).toInt()) }
-                g.drawString(look.title, 306, 14)
-                ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
+                ImageIO.write(sheet, "png", File(out, file.nameWithoutExtension + ".png"))
             }
         }
     }

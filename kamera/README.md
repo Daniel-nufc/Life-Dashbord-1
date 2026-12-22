@@ -92,7 +92,15 @@ Daniels Handy ist voll. Bibliothek → „Galerie aufräumen“: `Gallery.kt` (G
 - **Feste Regel von Daniel:** Ein Original darf nur weg, wenn er es ausdrücklich bestätigt (Haken im Dialog, danach die Rückfrage von Android). Die App löscht nie selbst fremde Dateien. Nicht `MANAGE_MEDIA` beantragen, das würde die Rückfrage abschalten.
 - Verloren gehen beim Überarbeiten: das Video in Bewegungsfotos (die App warnt), das Favoriten-Herz und Ultra-HDR.
 
+## Filter nach Motiv (seit 0.8)
+Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aussehen. Vorher färbte Auto in allen sechs Stimmungen das Licht warm.
+- `Composer.moodOf` erkennt mit der KI 13 Arten (Himmel, Wasser, Natur, Herbst, Schnee, trüber Tag, Nacht, Abendlicht, Menschen, Drinnen, Essen, Blumen, Unterwegs). `looksFor(mood, traits)` wählt vier Filter und stellt je nach Licht den passendsten nach vorne.
+- `Look.AUTO` schaut nur auf Farben und Licht (`Look.traits`, `Look.autoGrade`), weil er auch ohne KI laufen muss. **Warm nur, wo das Licht warm war.**
+- `Grade.neutral` rechnet den Farbstich des Lichts heraus (gelbe Lampen, blauer Schatten). Neue Filter: Klar, Frisch, Wald, Lecker.
+- Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir` zeigt Original, Auto und die vier Filter nebeneinander. Immer mit gemischten Fotos ansehen (drinnen, Nacht, Schnee, Essen, Haut).
+
 ## Stand
+Version 0.8: Filter passend zum Motiv statt immer warm. Aufräumen funktioniert laut Daniel auf dem Gerät.
 Version 0.7: Daniel sah beim Aufräumen nur Blickwinkel-Fotos. Ursache nicht sicher (Teilfreigabe oder Sortierung), darum: Anleitung zum vollen Zugriff bei Teilfreigabe, eigene Fotos stehen hinten, Album-Auswahl.
 Version 0.6: Galerie aufräumen. Auf dem Gerät noch nicht geprüft, vor allem HEIC, Papierkorb-Rückfrage und Aufnahmeort (in Tests nicht nachstellbar).
 Version 0.5: Erkennung schöner Dinge mit Namen, zweiter Blick aus der Nähe, Rundumblick. Die APK ist durch das neue Modell deutlich größer; die Modelle werden eingeblendet statt kopiert (`noCompress`). Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und Speicher.

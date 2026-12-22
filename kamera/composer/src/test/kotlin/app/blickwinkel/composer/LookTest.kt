@@ -53,6 +53,37 @@ class LookTest {
         }
     }
 
+    /** Einfarbige Flächen untereinander, je ein Drittel. */
+    private fun bands(vararg c: Int) = RgbImage(w, h, IntArray(w * h) { c[it / w * c.size / h] or (255 shl 24) })
+
+    private fun labAt(px: IntArray, y: Int) = FloatArray(3).also { Ok.fromRgb(px[h * y / 100 * w + w / 2], it) }
+
+    @Test
+    fun `Auto macht nicht jedes Foto warm`() {
+        // Weiße Wolke unter blauem Himmel bleibt weiß, Schnee wird nicht gelb, Abendrot bleibt warm
+        val sky = develop(Look.AUTO, bands(0x5A96E0, 0xE4E6E8, 0x5A8240))
+        assertTrue(labAt(sky, 50)[2] < 0.008f, "Wolke ${labAt(sky, 50)[2]}")
+        val snow = develop(Look.AUTO, bands(0xE8E8EA, 0xDCDEE2, 0x707478))
+        assertTrue(labAt(snow, 50)[2] < 0.002f, "Schnee ${labAt(snow, 50)[2]}")
+        val dusk = bands(0xF09A50, 0x7A86B0, 0x1C2418)
+        assertEquals(Mood.GOLDEN, Look.traits(dusk).mood)
+        assertTrue(labAt(develop(Look.AUTO, dusk), 15)[2] > 0.08f)
+    }
+
+    @Test
+    fun `Klar rechnet gelbes Lampenlicht heraus`() {
+        val room = bands(0xE6D2A8, 0xCDBB95, 0x5A4632)
+        val before = labAt(room.pixels, 15)[2]
+        assertTrue(labAt(develop(Look.KLAR, room), 15)[2] < before * 0.45f)
+    }
+
+    @Test
+    fun `gleiche Art, anderes Licht, anderer Filter`() {
+        fun t(light: Float, dull: Float) = Traits(Mood.SKY, 0f, dull, false, 0f, 0.1f, light)
+        assertEquals(3, listOf(t(0.3f, 0f), t(0.6f, 0.7f), t(0.6f, 0f)).map { looksFor(Mood.SKY, it).first().first }.distinct().size)
+        for (m in Mood.entries) assertEquals(looksFor(m).toSet(), looksFor(m, t(0.6f, 0f)).toSet())
+    }
+
     @Test
     fun `jeder Look sieht anders aus als alle anderen`() {
         val all = Look.entries.filter { it != Look.AUTO }.associateWith { develop(it) }

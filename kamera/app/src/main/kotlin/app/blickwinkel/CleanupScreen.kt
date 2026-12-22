@@ -335,11 +335,16 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a)
         }
         val f = ui.fresh
+        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.padding(bottom = 8.dp), color = Soft, fontSize = 14.sp) }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
                 f.looks.forEach { (look, amount) -> Chip(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
                 Chip("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.copy(look = Look.ORIGINAL)) }
+                // Dahinter alle übrigen Filter, falls keiner der vier gefällt
+                Look.entries.filter { l -> l != Look.ORIGINAL && f.looks.none { it.first == l } }.forEach { l ->
+                    Chip(l.title, ui.edit.look == l) { actions.edit(ui.edit.copy(look = l, amount = 0.85f)) }
+                }
             }
         }
         f?.crop?.let { c ->

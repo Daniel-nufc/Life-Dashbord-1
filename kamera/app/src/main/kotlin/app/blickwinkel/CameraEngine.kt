@@ -566,7 +566,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } catch (e: Exception) {
             Log.e(TAG, "Auffrischen", e)
             null
-        } ?: Fresh(looksFor(Look.traits(img).mood), null)
+        } ?: Look.traits(img).let { Fresh(looksFor(it.mood, it), null, it.mood) }
     }
 
     /** Das neueste Foto der Bibliothek als kleines Vorschaubild. */

@@ -39,12 +39,17 @@ data class Grade(
     val vignette: Float = 0f,
     val glow: Float = 0f,
     val grain: Float = 0f,
+    /** Wie viel vom Farbstich des Lichts herausgerechnet wird: 1 = Weiß ist weiß. */
+    val neutral: Float = 0f,
 )
 
-enum class Mood { NIGHT, GOLDEN, SKY, GREEN, PEOPLE, CITY }
+enum class Mood(val title: String) {
+    NIGHT("Nacht"), GOLDEN("Abendlicht"), SKY("Himmel"), WATER("Wasser"), GREEN("Natur"), AUTUMN("Herbst"), SNOW("Schnee"),
+    GREY("trüber Tag"), PEOPLE("Menschen"), INDOOR("Drinnen"), FOOD("Essen"), FLOWER("Blumen"), CITY("Unterwegs"),
+}
 
-/** [flat]: trübes Licht, [dull]: blasse Farben (0..1). */
-class Traits(val mood: Mood, val flat: Float, val dull: Float)
+/** [flat]: trübes Licht, [dull]: blasse Farben (0..1). [snow]: viel fast farbloses Weiß. [orange]: Anteil warmer, kräftiger Farben, [plants]: Grün. [light]: mittlere Helligkeit. */
+class Traits(val mood: Mood, val flat: Float, val dull: Float, val snow: Boolean, val orange: Float, val plants: Float, val light: Float)
 
 private const val ORANGE = 65f
 private const val TEAL = 215f
@@ -72,7 +77,7 @@ enum class Look(val title: String, internal val grade: Grade?) {
     )),
     LEUCHTEND("Leuchtend", Grade(
         0.06f, 0.30f, 0.50f, 0.55f, 0.40f, 0.008f, 1.18f, 0.55f, 0f,
-        hues = listOf(HueShift(250f, 40f, 2f, 1.12f, -0.05f), HueShift(130f, 35f, 4f, 0.95f)),
+        hues = listOf(HueShift(250f, 40f, 0f, 1.12f, -0.05f), HueShift(285f, 24f, -16f, 0.95f), HueShift(130f, 35f, 4f, 0.95f)),
     )),
     TROPEN("Tropen", Grade(
         0.08f, 0.22f, 0.55f, 0.50f, 0.25f, 0.012f, 1.08f, 0.40f, 0f, Tint(TEAL, 0.02f), Tint(75f, 0.02f),
@@ -104,11 +109,26 @@ enum class Look(val title: String, internal val grade: Grade?) {
     )),
     EIS("Eis", Grade(
         0.07f, 0.28f, 0.40f, 0.40f, 0.45f, -0.045f, 0.95f, 0.20f, 0f, Tint(BLUE, 0.045f), Tint(210f, 0.022f),
-        listOf(HueShift(135f, 40f, 16f, 0.42f)), 0.12f, 0.15f,
+        listOf(HueShift(140f, 26f, 10f, 0.60f)), 0.12f, 0.15f,
+    )),
+    KLAR("Klar", Grade(
+        0.10f, 0.42f, 0.60f, 0.60f, 0.50f, 0f, 1.08f, 0.45f, 0f, Tint(240f, 0.008f), neutral = 0.85f,
+    )),
+    FRISCH("Frisch", Grade(
+        0.16f, 0.10f, 0.60f, 0.45f, 0.12f, -0.008f, 0.98f, 0.35f, 0.03f, Tint(200f, 0.024f), Tint(190f, 0.008f),
+        listOf(HueShift(118f, 36f, 8f, 0.92f, 0.03f), HueShift(250f, 45f, -12f, 1f, 0.04f)), 0f, 0.25f, neutral = 0.6f,
+    )),
+    WALD("Wald", Grade(
+        -0.06f, 0.32f, 0.35f, 0.60f, 0.45f, -0.004f, 0.95f, 0.15f, 0.02f, Tint(170f, 0.030f), Tint(95f, 0.012f),
+        listOf(HueShift(116f, 36f, 13f, 0.85f, -0.07f), HueShift(250f, 45f, -14f, 0.6f)), 0.28f, 0.08f, neutral = 0.2f,
+    )),
+    LECKER("Lecker", Grade(
+        0.17f, 0.20f, 0.60f, 0.45f, 0.45f, 0.012f, 1.20f, 0.42f, 0f, Tint(30f, 0.016f), Tint(75f, 0.010f),
+        listOf(HueShift(40f, 28f, 0f, 1.18f), HueShift(125f, 32f, 8f, 1.10f, 0.02f)), 0.14f, 0.12f, neutral = 0.7f,
     )),
     PORTRAET("Porträt", Grade(
-        0.10f, 0.06f, 0.50f, 0.50f, -0.12f, 0.022f, 0.90f, 0.10f, 0.03f, Tint(30f, 0.012f), Tint(55f, 0.020f),
-        listOf(HueShift(135f, 40f, -8f, 0.55f, 0.02f), HueShift(250f, 45f, -6f, 0.6f, 0.03f)), 0.08f, 0.35f,
+        0.14f, 0.05f, 0.52f, 0.50f, -0.12f, 0.005f, 0.97f, 0.14f, 0.01f, Tint(20f, 0.010f), Tint(55f, 0.008f),
+        listOf(HueShift(135f, 40f, -4f, 0.60f, 0.02f), HueShift(250f, 45f, -6f, 0.75f, 0.03f)), 0.08f, 0.32f, neutral = 0.55f,
     )),
     DIA("Dia", Grade(
         -0.08f, 0.48f, 0.25f, 0.60f, 0.40f, 0.004f, 1.30f, 0.25f, 0f, Tint(265f, 0.026f), Tint(60f, 0.018f),
@@ -136,6 +156,12 @@ enum class Look(val title: String, internal val grade: Grade?) {
             var plants = 0f
             var skin = 0f
             var colour = 0f
+            var orange = 0f
+            var glowing = 0f
+            var white = 0f
+            var blueLow = 0f
+            var upper = 0f
+            var lower = 0f
             val lab = FloatArray(3)
             for (i in img.pixels.indices) {
                 Ok.fromRgb(img.pixels[i], lab)
@@ -147,6 +173,12 @@ enum class Look(val title: String, internal val grade: Grade?) {
                 colour += c / n
                 if (l < 0.34f && c < 0.06f && i / img.width < img.height * 0.4f) black += 1 / (0.4f * n)
                 if (c > 0.05f && h in 25f..100f && l > 0.6f && top) gold += 1 / n
+                if (c > 0.05f && h in 35f..88f) orange += 1 / n
+                if (c > 0.09f && h in 25f..90f && l > 0.55f && top) glowing += 1 / n
+                if (l > 0.80f && c < 0.03f) white += 1 / n
+                val y = i / img.width
+                if (y < img.height / 3) upper += 3 * l / n else if (y >= img.height * 2 / 3) lower += 3 * l / n
+                if (y > img.height * 0.45f && c > 0.035f && h in 185f..270f && l > 0.3f) blueLow += 1 / n
                 if (c > 0.035f && h in 215f..285f && l > 0.35f && top) sky += 1 / n
                 if (c > 0.04f && h in 100f..160f) plants += 1 / n
                 if (c in 0.03f..0.13f && h in 35f..75f && l in 0.45f..0.9f && !top) skin += 1 / n
@@ -156,57 +188,102 @@ enum class Look(val title: String, internal val grade: Grade?) {
             val spread = light[(light.size * 0.95f).toInt()] - light[(light.size * 0.05f).toInt()]
             val flat = ((0.62f - spread) / 0.35f).coerceIn(0f, 1f) // trübes, kontrastarmes Licht
             val dull = ((0.055f - colour) / 0.04f).coerceIn(0f, 1f)
+            val snow = white > 0.33f && colour < 0.045f && plants < 0.06f
             val mood = when {
+                // Glühender Himmel über dunklem Land
+                glowing > 0.05f && black < 0.12f && sky > 0.02f && upper - lower > 0.14f && orange < 0.5f -> Mood.GOLDEN
                 // Schwarzer Himmel: Dann ist das warme Licht eine Laterne und kein Sonnenuntergang
                 mid < 0.33f && gold < 0.12f || black > 0.32f && sky < 0.05f -> Mood.NIGHT
-                gold > 0.10f -> Mood.GOLDEN
+                // Warmes Licht zählt nur als Abendsonne, wenn es von oben kommt; sonst ist es Holz, Laub oder eine Lampe
+                gold > 0.10f && upper - lower > 0.14f && sky + plants + gold > 0.18f && orange < 0.55f -> Mood.GOLDEN
+                blueLow > 0.20f && sky > 0.05f -> Mood.WATER
                 sky > 0.14f -> Mood.SKY
+                snow -> Mood.SNOW
                 plants > 0.30f -> Mood.GREEN
+                orange > 0.40f -> Mood.INDOOR
+                flat > 0.45f || dull > 0.4f && flat > 0.15f -> Mood.GREY
                 skin > 0.25f -> Mood.PEOPLE
                 else -> Mood.CITY
             }
-            return Traits(mood, flat, dull)
+            return Traits(mood, flat, dull, snow, orange, plants, mid)
         }
 
-        /** Stellt den Auto-Look passend zum Foto zusammen: Licht, Farben und Stimmung entscheiden. */
+        /**
+         * Stellt den Auto-Look passend zum Foto zusammen. Warm wird es nur, wo das Licht wirklich warm war:
+         * Abendsonne bleibt golden, blauer Himmel klar, Schnee und Nebel kühl, Essen und Räume bekommen echtes Weiß.
+         */
         fun autoGrade(img: RgbImage): Grade {
             val t = traits(img)
             val flat = t.flat
             val dull = t.dull
             val base = Grade(
                 exposure = 0.02f, contrast = 0.26f + 0.16f * flat, shadows = 0.55f, highlights = 0.60f,
-                clarity = 0.38f + 0.15f * flat, saturation = 1.06f, vibrance = 0.45f + 0.25f * dull, vignette = 0.16f, glow = 0.12f,
+                clarity = 0.38f + 0.15f * flat, saturation = 1.04f, vibrance = 0.40f + 0.25f * dull, vignette = 0.12f, glow = 0.08f, neutral = 0.35f,
             )
             return when (t.mood) {
-                // Nacht: warme Lichter, blaue Schatten
+                // Nacht: Lampen bernsteinfarben, Schatten tiefblau
                 Mood.NIGHT -> base.copy(
-                    shadows = 0.65f, contrast = 0.30f, warmth = 0.004f, shadowTint = Tint(255f, 0.035f), lightTint = Tint(62f, 0.030f), glow = 0.35f,
-                    // Gelbes Laternenlicht wird zu ruhigem Bernstein
-                    hues = listOf(HueShift(98f, 34f, -26f, 0.68f)),
+                    shadows = 0.65f, contrast = 0.30f, warmth = -0.004f, shadowTint = Tint(258f, 0.040f), lightTint = Tint(62f, 0.020f), glow = 0.35f, neutral = 0.45f,
+                    // Gelbes Laternenlicht wird ruhiger, violettes Bildrauschen verschwindet
+                    hues = listOf(HueShift(98f, 34f, -14f, 0.72f), HueShift(305f, 28f, -20f, 0.45f)),
                 )
-                // Sonnenauf- und -untergang: glühend warm, Schatten leicht violett
+                // Sonnenauf- und -untergang: glühend warm, Schatten violett
                 Mood.GOLDEN -> base.copy(
-                    warmth = 0.022f, saturation = 1.12f, shadowTint = Tint(290f, 0.026f), lightTint = Tint(62f, 0.042f), glow = 0.30f,
-                    hues = listOf(HueShift(135f, 32f, -20f, 0.85f), HueShift(100f, 28f, -14f, 1.08f)),
+                    warmth = 0.018f, saturation = 1.12f, shadowTint = Tint(290f, 0.030f), lightTint = Tint(58f, 0.040f), glow = 0.30f, neutral = 0f,
+                    hues = listOf(HueShift(135f, 32f, -16f, 0.85f), HueShift(100f, 28f, -14f, 1.08f)),
                 )
-                // Blauer Himmel: tief und leicht türkis, Grün sonnig
+                // Blauer Himmel: klar und tief, Wolken bleiben weiß, Grün bleibt grün
                 Mood.SKY -> base.copy(
-                    warmth = 0.012f, shadowTint = Tint(235f, 0.016f), lightTint = Tint(68f, 0.026f),
-                    hues = listOf(HueShift(250f, 40f, -3f, 1.05f, -0.05f), HueShift(130f, 34f, -9f, 0.88f, -0.01f)),
+                    saturation = 1.08f, shadowTint = Tint(245f, 0.010f), neutral = 0f, vignette = 0.06f,
+                    // Tiefes Handy-Blau kippt sonst ins Violette
+                    hues = listOf(HueShift(250f, 40f, 0f, 1.10f, -0.05f), HueShift(285f, 24f, -16f, 0.95f), HueShift(125f, 32f, 6f, 0.95f)),
                 )
-                // Viel Grün: warmes Waldlicht statt Giftgrün
+                // Meer und See: Türkis
+                Mood.WATER -> base.copy(
+                    exposure = 0.05f, shadowTint = Tint(205f, 0.018f), neutral = 0.1f, vignette = 0f, glow = 0.12f,
+                    hues = listOf(HueShift(245f, 45f, -20f, 1.12f, 0.01f)),
+                )
+                // Viel Grün: sattes, frisches Grün statt Gelbstich
                 Mood.GREEN -> base.copy(
-                    warmth = 0.022f, shadowTint = Tint(200f, 0.018f), lightTint = Tint(80f, 0.036f), glow = 0.25f,
-                    hues = listOf(HueShift(130f, 36f, -16f, 0.86f, -0.01f)),
+                    warmth = -0.002f, shadowTint = Tint(180f, 0.016f), lightTint = Tint(110f, 0.006f), neutral = 0.2f,
+                    hues = listOf(HueShift(116f, 32f, 7f, 1.0f, -0.02f)),
                 )
-                // Menschen und warme Innenräume: sanft
+                // Herbst: Laub glüht, der Rest bleibt kühl
+                Mood.AUTUMN -> base.copy(
+                    warmth = -0.002f, shadowTint = Tint(235f, 0.022f), lightTint = Tint(70f, 0.010f), neutral = 0.2f,
+                    hues = listOf(HueShift(80f, 32f, -16f, 1.20f), HueShift(130f, 28f, 0f, 0.72f, -0.02f)),
+                )
+                // Schnee: helles Weiß mit kühlen Schatten
+                Mood.SNOW -> base.copy(
+                    exposure = 0.07f, warmth = -0.010f, shadowTint = Tint(248f, 0.030f), neutral = 0.5f, vignette = 0f, glow = 0.15f,
+                )
+                // Trüber Tag: Stimmung statt falscher Sonne
+                Mood.GREY -> base.copy(
+                    exposure = -0.02f, warmth = -0.010f, saturation = 0.88f, vibrance = 0.20f, shadowTint = Tint(225f, 0.028f), neutral = 0.3f, vignette = 0.24f,
+                    hues = listOf(HueShift(130f, 36f, 6f, 0.70f, -0.02f), HueShift(50f, 26f, 0f, 1.20f)),
+                )
+                // Menschen: sanft, natürliche Haut
                 Mood.PEOPLE -> base.copy(
-                    contrast = 0.20f, clarity = 0.22f, warmth = 0.010f, vibrance = 0.30f, shadowTint = Tint(230f, 0.016f), lightTint = Tint(65f, 0.022f), glow = 0.20f,
+                    contrast = 0.20f, clarity = 0.20f, warmth = 0.004f, vibrance = 0.25f, shadowTint = Tint(230f, 0.012f), lightTint = Tint(60f, 0.008f), glow = 0.18f, neutral = 0.5f,
                 )
-                // Grauer Tag in der Stadt: Kinofarben bringen die Stimmung
+                // Drinnen: Lampenlicht herausrechnen, Weiß wird weiß, Holz bleibt warm
+                Mood.INDOOR -> base.copy(
+                    exposure = 0.06f, contrast = 0.22f + 0.10f * flat, clarity = 0.30f, shadows = 0.65f, neutral = 0.70f, vibrance = 0.30f, shadowTint = Tint(240f, 0.010f),
+                )
+                // Essen: weiße Teller, frisches Grün, satte Rottöne
+                Mood.FOOD -> base.copy(
+                    exposure = 0.08f, clarity = 0.42f, neutral = 0.75f, warmth = 0.004f, vignette = 0.10f,
+                    hues = listOf(HueShift(45f, 28f, 0f, 1.12f), HueShift(125f, 30f, 6f, 1.05f)),
+                )
+                // Blüten leuchten, das Drumherum tritt zurück
+                Mood.FLOWER -> base.copy(
+                    exposure = 0.08f, contrast = 0.20f, neutral = 0.4f, glow = 0.25f, vignette = 0.10f, shadowTint = Tint(200f, 0.014f),
+                    hues = listOf(HueShift(128f, 34f, 10f, 0.70f), HueShift(350f, 45f, 0f, 1.12f)),
+                )
+                // Stadt: klar mit kühlen Schatten
                 Mood.CITY -> base.copy(
-                    warmth = 0.010f, shadowTint = Tint(225f, 0.036f), lightTint = Tint(68f, 0.038f), vignette = 0.24f,
-                    hues = listOf(HueShift(135f, 35f, -14f, 0.8f), HueShift(250f, 40f, -16f, 1.05f, -0.03f)),
+                    warmth = -0.003f, shadowTint = Tint(235f, 0.026f), lightTint = Tint(65f, 0.010f), neutral = 0.45f, vignette = 0.18f,
+                    hues = listOf(HueShift(130f, 35f, 4f, 0.82f)),
                 )
             }
         }
@@ -269,6 +346,8 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
     private val offset = map.offset
     private val shine = map.shine
     private val gamma: Float
+    private val castA: Float
+    private val castB: Float
     private val cube: Cube
 
     init {
@@ -276,11 +355,32 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
         val sorted = map.light.sortedArray()
         val mid = sorted[sorted.size / 2].coerceIn(0.03f, 0.97f)
         gamma = (1f + 0.45f * (ln(0.44f) / ln(mid) - 1f)).coerceIn(0.72f, 1.18f)
+        // Welche Farbe hat das Licht? Helle, blasse Flächen verraten es, denn die sind meist weiß oder grau
+        var wa = 0f
+        var wb = 0f
+        var sum = 1e-3f
+        val lab = FloatArray(3)
+        for (p in small.pixels) {
+            Ok.fromRgb(p, lab)
+            val c = hypot(lab[1], lab[2])
+            if (lab[0] !in 0.40f..0.97f || c > 0.12f) continue
+            val w = lab[0] * lab[0] * exp(-(c / 0.055f).pow(2))
+            wa += lab[1] * w
+            wb += lab[2] * w
+            sum += w
+        }
+        // Gibt es kaum solche Flächen, lieber nichts behaupten
+        val sure = min(1f, sum / (0.08f * small.pixels.size))
+        castA = (wa / sum * sure).coerceIn(-0.03f, 0.03f)
+        castB = (wb / sum * sure).coerceIn(-0.03f, 0.06f)
         cube = Cube { lab -> grade?.let { colour(it, lab) } }
     }
 
     private fun colour(g: Grade, lab: FloatArray) {
         var l = lab[0]
+        val whole = min(1f, l / 0.4f) * g.neutral
+        lab[1] -= castA * whole
+        lab[2] -= castB * whole
         var c = hypot(lab[1], lab[2])
         var h = Ok.hue(lab[1], lab[2])
         val coloured = min(1f, c / 0.05f)

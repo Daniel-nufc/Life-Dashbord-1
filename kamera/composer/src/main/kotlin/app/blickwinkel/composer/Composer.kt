@@ -85,7 +85,8 @@ class Composer(private val models: Models) {
      * Filter passend zu Licht und Motiv. Das Foto kann hochkant oder quer sein.
      */
     fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
-        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
+        val segments = models.segment(img)
+        val scene = Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img))
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         class Cut(val x: Float, val y: Float, val zoom: Float) {
             val frame = format.cut(img.width, img.height, x, y, zoom)
@@ -99,8 +100,8 @@ class Composer(private val models: Models) {
         val wide = cuts(1f, 1.12f, 1.25f).maxBy { it.score }
         // Näher dran nur, wenn das Bild dabei nicht schlechter wird
         val close = cuts(1.4f, 1.6f, 1.85f).filter { it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull { it.score }?.takeIf { it.score > wide.score - 1.3f } ?: wide
-        val people = subject?.motif == Motif.PERSON && subject.box.height > 0.2f
-        return looksFor(if (people) Mood.PEOPLE else Look.traits(img.resample(Frame.FULL, 192, 192 * img.height / img.width)).mood).mapIndexed { i, (look, amount) ->
+        val traits = traitsOf(img)
+        return looksFor(moodOf(traits, segments, scene), traits).mapIndexed { i, (look, amount) ->
             val c = if (i % 2 == 0) wide else close
             Proposal(look, amount, format, c.x, c.y, c.zoom)
         }
@@ -111,12 +112,11 @@ class Composer(private val models: Models) {
      * im selben Seitenverhältnis. Das Original kann danach gelöscht werden, darum lieber keinen Vorschlag als einen falschen.
      */
     fun freshen(img: RgbImage): Fresh {
-        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
+        val segments = models.segment(img)
+        val scene = Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img))
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
-        val people = scene.subjects.any { it.motif == Motif.PERSON && it.box.height > 0.2f }
-        // Der natürlichste Filter zuerst
-        val looks = looksFor(if (people) Mood.PEOPLE else Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width))).mood)
-            .sortedByDescending { it.first == Look.AUTO }
+        val traits = traitsOf(img)
+        val mood = moodOf(traits, segments, scene)
 
         val rule0 = rate(Frame.FULL, scene, subject)
         val best = floatArrayOf(1.12f, 1.2f, 1.3f).flatMap { z ->
@@ -129,7 +129,35 @@ class Composer(private val models: Models) {
         val beauty0 = if (best.isEmpty()) 0f else models.beauty(img, Frame.FULL)
         val crop = best.map { (c, rule) -> c to BEAUTY_WEIGHT * (models.beauty(img, c.frame) - beauty0) + RULE_WEIGHT * (rule - rule0) }
             .maxByOrNull { it.second }?.takeIf { it.second > SURE_GAIN }?.first
-        return Fresh(looks, crop)
+        return Fresh(looksFor(mood, traits), crop, mood)
+    }
+
+    private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))
+
+    /** Um welche Art Foto geht es? Hier zählt, was die KI sieht: Ort, Motiv und Licht zusammen. Danach richten sich die Filter. */
+    internal fun moodOf(t: Traits, segments: IntArray, scene: Scene): Mood {
+        fun share(classes: Set<Int>) = segments.count { it in classes } / segments.size.toFloat()
+        val sky = share(setOf(2))
+        val plants = share(PLANTS)
+        val inside = share(ROOM) > 0.35f && sky < 0.06f && plants < 0.35f
+        val main = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
+        return when {
+            // Schnee bleibt Schnee, auch wenn jemand darin steht
+            t.snow && !inside && main?.motif != Motif.FLOWER && main?.motif != Motif.FOOD -> Mood.SNOW
+            scene.subjects.any { it.motif == Motif.PERSON && it.box.height > 0.4f } -> Mood.PEOPLE
+            main?.motif == Motif.FOOD && main.box.area > 0.06f || scene.subjects.any { it.motif == Motif.FOOD && it.box.area > 0.2f } -> Mood.FOOD
+            main?.motif == Motif.FLOWER && main.box.area > 0.04f -> Mood.FLOWER
+            inside -> Mood.INDOOR
+            scene.skyWorth && sky > 0.1f -> Mood.GOLDEN
+            t.mood == Mood.NIGHT -> Mood.NIGHT
+            t.mood == Mood.GOLDEN -> Mood.GOLDEN
+            plants > 0.25f && t.orange > 0.10f && t.orange > t.plants * 0.28f && sky < 0.45f -> Mood.AUTUMN
+            share(SEA) > 0.15f && t.mood != Mood.GREY -> Mood.WATER
+            t.mood == Mood.SKY && sky > 0.2f -> Mood.SKY
+            plants > 0.45f && t.plants > 0.2f -> Mood.GREEN
+            t.mood == Mood.INDOOR || t.mood == Mood.PEOPLE -> Mood.CITY
+            else -> t.mood
+        }
     }
 
     /** Alles Erkannte bleibt ganz im Bild und klebt nicht am neuen Rand. Was schon vorher am Rand lag, sperrt den Zuschnitt dort. */
@@ -263,6 +291,11 @@ class Composer(private val models: Models) {
     private fun bell(d: Float, width: Float) = exp(-(d * d) / (2 * width * width))
 
     private companion object {
+        // Klassen aus ADE20K
+        val PLANTS = setOf(4, 9, 17, 29, 66, 72)
+        val SEA = setOf(21, 26, 60, 109, 128)
+        val ROOM = setOf(0, 3, 5, 7, 10, 14, 15, 18, 19, 22, 23, 24, 27, 28, 30, 31, 33, 35, 37, 44, 45, 47, 49, 50, 57, 64, 70, 71, 73, 85, 89, 107, 118, 124, 129)
+
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
         const val FINALISTS = 24
