@@ -56,6 +56,7 @@ import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.looksFor
+import app.blickwinkel.composer.withAuto
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
@@ -566,7 +567,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } catch (e: Exception) {
             Log.e(TAG, "Auffrischen", e)
             null
-        } ?: Look.traits(img).let { Fresh(looksFor(it.mood, it), null, it.mood) }
+        } ?: Look.traits(img).let { Fresh(withAuto(looksFor(it.mood, it)), null, it.mood) }
     }
 
     /** Das neueste Foto der Bibliothek als kleines Vorschaubild. */

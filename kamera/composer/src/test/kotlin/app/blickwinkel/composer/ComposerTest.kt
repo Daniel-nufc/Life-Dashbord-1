@@ -101,7 +101,7 @@ class ComposerTest {
         val c = Composer(m)
         for (img in listOf(cliff(), RgbImage(800, 600, IntArray(800 * 600)), RgbImage(300, 900, IntArray(300 * 900) { 0x808080 }))) {
             val f = c.freshen(img)
-            assertTrue(f.looks.size == 4 && f.looks.all { it.second in 0.3f..1f })
+            assertTrue(f.looks.size in 4..5 && f.looks.any { it.first == Look.AUTO } && f.looks.all { it.second in 0.3f..1f })
             f.crop?.let { k ->
                 assertTrue(k.zoom <= 1.3f && k.frame.left >= 0 && k.frame.top >= 0 && k.frame.right <= 1.0001f && k.frame.bottom <= 1.0001f)
                 val scene = Scene.analyse(img, m.saliency(img), m.segment(img), m.detect(img), m.spot(img))

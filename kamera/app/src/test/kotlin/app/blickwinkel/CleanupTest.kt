@@ -123,12 +123,14 @@ class CleanupTest {
     @Test
     fun originalNurAusdruecklichWeg() {
         val after = runBlocking { PhotoStore.applyLook(photo, Look.AUTO) }
-        val fresh = Fresh(listOf(Look.AUTO to 0.9f, Look.HERBST to 0.7f, Look.FILM to 0.8f), Fresh.Crop(0f, 0f, 1.2f, Frame.centered(0.5f, 0.5f, 1 / 1.2f)), Mood.SKY)
+        val fresh = Fresh(listOf(Look.HERBST to 0.7f, Look.FILM to 0.8f, Look.AUTO to 0.9f), Fresh.Crop(0f, 0f, 1.2f, Frame.centered(0.5f, 0.5f, 1 / 1.2f)), Mood.SKY)
         var ui by mutableStateOf(ReviseUi(media(1), photo, after, fresh, Edit(straight = false)))
         val decided = mutableListOf<Boolean>()
         rule.setContent { ReviseScreen(ui, ReviseActions(edit = { ui = ui.copy(edit = it) }, decide = { decided += it })) }
         shot("41_vergleich")
         rule.onNodeWithText("Passend für: Himmel").assertExists()
+        fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.left
+        assertTrue("Auto steht vorne", left("Auto") < left("Herbst"))
         rule.onNodeWithText("Noir").performScrollTo().performClick()
         assertEquals(Look.NOIR, ui.edit.look)
         rule.onNodeWithText("Zuschnitt ausprobieren").performClick()

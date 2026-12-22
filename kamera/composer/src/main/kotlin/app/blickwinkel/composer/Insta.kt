@@ -57,6 +57,9 @@ fun looksFor(mood: Mood, t: Traits): List<Pair<Look, Float>> {
     return looksFor(mood).sortedByDescending { it.first == first }
 }
 
+/** Dieselben Filter, aber Auto ist immer dabei; fehlt er, kommt er ans Ende. Die Empfehlung bleibt der erste. */
+fun withAuto(looks: List<Pair<Look, Float>>) = if (looks.any { it.first == Look.AUTO }) looks else looks + (Look.AUTO to 0.9f)
+
 /** Kleine Regieanweisung vor dem Foto. */
 enum class Tip(val text: String) {
     TURN_TO_LIGHT("Gegenlicht: Gesicht zum Licht drehen"),

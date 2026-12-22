@@ -42,6 +42,7 @@ import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.looksFor
+import app.blickwinkel.composer.withAuto
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Tilt
@@ -120,7 +121,7 @@ class ScreenshotTest {
         val room = Darkroom(photo, Tilt(3f, 2f, 0.541f, 0.721f), info)
         var edit by mutableStateOf(Edit())
         var shown by mutableStateOf(runBlocking { room.render(edit) })
-        val ready = looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
+        val ready = withAuto(looksFor(Mood.SKY)).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
             .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
         var plain by mutableStateOf(runBlocking { room.before(edit) })
@@ -137,9 +138,16 @@ class ScreenshotTest {
         rule.onNodeWithText("Nachher").assertExists()
         rule.onNodeWithContentDescription("Vorher und Nachher").performTouchInput { down(center); moveBy(Offset(-width * 0.3f, 0f)); moveBy(Offset(-width * 0.19f, 0f)); up() }
         rule.onNodeWithText("Vorher").assertDoesNotExist()
-        rule.onNodeWithText("Ich mache dir vier Versionen …").assertExists()
+        rule.onNodeWithText("Ich mache dir fertige Versionen …").assertExists()
         versions = ready
-        rule.onNodeWithText("Dia").performClick()
+        // Auto ganz vorne, die Empfehlung direkt daneben mit Markierung
+        fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.left
+        assertTrue(left("Auto") < left("Leuchtend") && left("Leuchtend") < left("Kino"))
+        assertTrue(left("Tipp") > left("Auto"))
+        shot("28_auto")
+        rule.onNodeWithText("Auto").performClick()
+        assertEquals(Look.AUTO, edit.look)
+        rule.onNodeWithText("Dia").performScrollTo().performClick()
         assertTrue(edit.matches(ready[3].first))
         next("30_fertig")
         assertEquals(Format.POST.ratio, shown.width.toFloat() / shown.height, 0.01f)

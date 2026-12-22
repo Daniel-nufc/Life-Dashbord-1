@@ -22,7 +22,9 @@ class InstaTest {
     fun `vier verschiedene Versionen im gewünschten Format`() = loadModels().use { m ->
         for ((w, h) in listOf(300 to 400, 400 to 300)) for (f in listOf(Format.POST, Format.STORY)) {
             val p = Composer(m).propose(image(w, h), f)
-            assertEquals(4, p.map { it.look }.distinct().size)
+            // Vier Vorschläge, und Auto ist immer dabei
+            assertTrue(Look.AUTO in p.map { it.look })
+            assertEquals(p.size, p.map { it.look }.distinct().size)
             for (x in p) {
                 assertEquals(f, x.format)
                 val c = f.cut(w, h, x.cropX, x.cropY, x.cropZoom)

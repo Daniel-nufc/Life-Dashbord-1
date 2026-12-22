@@ -100,6 +100,7 @@ Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aus
 - Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir` zeigt Original, Auto und die vier Filter nebeneinander. Immer mit gemischten Fotos ansehen (drinnen, Nacht, Schnee, Essen, Haut).
 
 ## Stand
+Version 1.0 (nach 0.9): Auto steht in beiden Filterlisten immer ganz vorne (Daniels Wunsch), auch wenn etwas anderes empfohlen ist (`withAuto`). Die Listen aus dem Composer beginnen weiter mit der Empfehlung, umsortiert wird erst in der Oberfläche.
 Version 0.9: Neue Aufnahmen bekommen in `ResultRoute` gleich den empfohlenen Filter (`Library.isNew`, nur Filter, nie der Ausschnitt; einmal je Foto). Vorher-Nachher-Strich (`Compare`) auch dort, deckungsgleich über `Darkroom.before`. Erkennung: Viele kleine Speisen zählen zusammen als Essen.
 Version 0.8: Filter passend zum Motiv statt immer warm. Aufräumen funktioniert laut Daniel auf dem Gerät.
 Version 0.7: Daniel sah beim Aufräumen nur Blickwinkel-Fotos. Ursache nicht sicher (Teilfreigabe oder Sortierung), darum: Anleitung zum vollen Zugriff bei Teilfreigabe, eigene Fotos stehen hinten, Album-Auswahl.

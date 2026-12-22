@@ -344,7 +344,8 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
-                f.looks.forEach { (look, amount) -> Chip(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
+                // Auto steht immer vorne, auch wenn etwas anderes empfohlen und schon gewählt ist
+                f.looks.sortedByDescending { it.first == Look.AUTO }.forEach { (look, amount) -> Chip(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
                 Chip("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.copy(look = Look.ORIGINAL)) }
                 // Dahinter alle übrigen Filter, falls keiner der vier gefällt
                 Look.entries.filter { l -> l != Look.ORIGINAL && f.looks.none { it.first == l } }.forEach { l ->

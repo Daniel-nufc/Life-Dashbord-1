@@ -81,7 +81,7 @@ class Composer(private val models: Models) {
     }
 
     /**
-     * Vier fertige, deutlich verschiedene Versionen eines Fotos: Ausschnitt nach denselben Regeln wie in der Kamera,
+     * Vier fertige, deutlich verschiedene Versionen eines Fotos, die beste zuerst, dazu immer Auto: Ausschnitt nach denselben Regeln wie in der Kamera,
      * Filter passend zu Licht und Motiv. Das Foto kann hochkant oder quer sein.
      */
     fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
@@ -102,7 +102,7 @@ class Composer(private val models: Models) {
         val close = cuts(1.4f, 1.6f, 1.85f).filter { it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull { it.score }?.takeIf { it.score > wide.score - 1.3f } ?: wide
         val traits = traitsOf(img)
         val mood = moodOf(traits, segments, scene)
-        return looksFor(mood, traits).mapIndexed { i, (look, amount) ->
+        return withAuto(looksFor(mood, traits)).mapIndexed { i, (look, amount) ->
             val c = if (i % 2 == 0) wide else close
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
         }
@@ -130,7 +130,7 @@ class Composer(private val models: Models) {
         val beauty0 = if (best.isEmpty()) 0f else models.beauty(img, Frame.FULL)
         val crop = best.map { (c, rule) -> c to BEAUTY_WEIGHT * (models.beauty(img, c.frame) - beauty0) + RULE_WEIGHT * (rule - rule0) }
             .maxByOrNull { it.second }?.takeIf { it.second > SURE_GAIN }?.first
-        return Fresh(looksFor(mood, traits), crop, mood)
+        return Fresh(withAuto(looksFor(mood, traits)), crop, mood)
     }
 
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))

@@ -196,22 +196,27 @@ private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Bo
     }
 }
 
-/** Vier Versionen nebeneinander: antippen, fertig. */
+/** Versionen nebeneinander: antippen, fertig. Auto steht immer vorne; [ready] beginnt mit der Empfehlung, die trägt „Tipp“. */
 @Composable
 private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edit) -> Unit) {
     when {
         ready == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = Yellow)
-            Text("Ich mache dir vier Versionen …", color = Dim, fontSize = 14.sp)
+            Text("Ich mache dir fertige Versionen …", color = Dim, fontSize = 14.sp)
         }
         ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center)
-        else -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-            ready.forEach { (p, image) ->
+        else -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+            val best = ready.first().first
+            ready.sortedByDescending { it.first.look == Look.AUTO }.forEach { (p, image) ->
                 val on = edit.matches(p)
                 val shape = RoundedCornerShape(12.dp)
-                Column(Modifier.weight(1f).clip(shape).clickable(onClickLabel = "Version wählen") { onEdit(edit.with(p)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(80.dp).clip(shape).clickable(onClickLabel = "Version wählen") { onEdit(edit.with(p)) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().height(116.dp).clip(shape).background(Panel).border(2.5.dp, if (on) Yellow else Color.Transparent, shape)) {
                         Image(image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (on) 4.dp else 0.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+                        if (p == best) Text(
+                            "Tipp", Modifier.align(Alignment.TopStart).padding(7.dp).background(Yellow, CircleShape).padding(horizontal = 7.dp, vertical = 1.dp),
+                            color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     Text(p.look.title, Modifier.padding(vertical = 6.dp), color = if (on) Yellow else Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
