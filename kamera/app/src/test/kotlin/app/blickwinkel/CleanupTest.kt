@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.exifinterface.media.ExifInterface
@@ -87,6 +88,27 @@ class CleanupTest {
         rule.onNodeWithText("Papierkorb leeren macht 1,3 GB frei").assertExists()
         ui = ui.copy(access = Gallery.Access.NONE)
         rule.onNodeWithText("Galerie erlauben").assertExists()
+    }
+
+    @Test
+    fun ganzeGalerie() {
+        val all = listOf(media(1), media(2, 9_000_000).copy(folder = "Pictures/Blickwinkel/"), media(3, 200_000).copy(folder = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"), media(4, 5_000_000))
+        assertEquals("Eigene Fotos zuletzt", listOf(4, 1, 3, 2), Gallery.sort(all, Order.BIG).map { it.name[5].digitToInt() })
+        val albums = Gallery.albums(all)
+        assertEquals(listOf(Album("Camera", 2, 9_100_000), Album("Blickwinkel", 1, 9_000_000), Album("WhatsApp Images", 1, 200_000)), albums)
+        var ui by mutableStateOf(SortUi(Gallery.Access.SOME, rest = all, albums = albums, total = 4))
+        var settings = 0
+        var picked: String? = null
+        rule.setContent { SortScreen(ui, { photo }, { false }, SortActions(settings = { settings++ }, album = { picked = it })) }
+        shot("43_teilfreigabe")
+        rule.onNodeWithText("Einstellungen öffnen").performClick()
+        assertEquals(1, settings)
+        rule.onNodeWithText("Mit diesen Fotos weitermachen").performClick()
+        rule.onNodeWithContentDescription("Wischkarte").assertExists()
+        ui = ui.copy(access = Gallery.Access.ALL)
+        rule.onNodeWithText("Alle Alben").performScrollTo().performClick()
+        rule.onNodeWithText("WhatsApp Images").performClick()
+        assertEquals("WhatsApp Images", picked)
     }
 
     private fun shotNow(name: String) {

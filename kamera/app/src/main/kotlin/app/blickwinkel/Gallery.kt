@@ -14,7 +14,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Ein Foto oder Video aus der Galerie des Handys. */
-data class Media(val uri: Uri, val name: String, val folder: String, val size: Long, val time: Long, val video: Boolean, val seconds: Int = 0, val favorite: Boolean = false)
+data class Media(val uri: Uri, val name: String, val folder: String, val size: Long, val time: Long, val video: Boolean, val seconds: Int = 0, val favorite: Boolean = false) {
+    /** Name des Albums, wie ihn die Galerie zeigt. */
+    val album get() = folder.trimEnd('/').substringAfterLast('/').ifEmpty { "Ohne Album" }
+    val own get() = folder.startsWith(PhotoStore.FOLDER)
+}
+
+data class Album(val name: String, val count: Int, val size: Long)
 
 enum class Pile(val title: String) { PHOTOS("Fotos"), SCREENSHOTS("Screenshots"), VIDEOS("Videos") }
 
@@ -65,11 +71,15 @@ object Gallery {
         sort(all(context, pile).filter { it.uri.toString() !in kept && it.uri !in queued }, order)
     }
 
+    /** Fotos aus dieser App sind groß und neu und würden sonst immer vorne stehen, darum kommen sie zuletzt. */
     fun sort(all: List<Media>, order: Order) = when (order) {
         Order.BIG -> all.sortedByDescending { it.size }
         Order.OLD -> all.sortedBy { it.time }
         Order.NEW -> all.sortedByDescending { it.time }
-    }
+    }.sortedBy { it.own }
+
+    /** Alben, das mit dem meisten Speicher zuerst. */
+    fun albums(all: List<Media>) = all.groupBy { it.album }.map { (name, m) -> Album(name, m.size, m.sumOf { it.size }) }.sortedByDescending { it.size }
 
     private fun all(context: Context, pile: Pile): List<Media> = buildList {
         val video = pile == Pile.VIDEOS

@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
 import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -41,7 +43,9 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
     var access by remember { mutableStateOf(Gallery.access(context)) }
     var pile by remember { mutableStateOf(Pile.PHOTOS) }
     var order by remember { mutableStateOf(Order.BIG) }
-    var rest by remember { mutableStateOf<List<Media>?>(null) }
+    /** Noch nicht Entschiedenes aus allen Alben. */
+    var open by remember { mutableStateOf<List<Media>?>(null) }
+    var album by remember { mutableStateOf<String?>(null) }
     val history = remember { mutableStateListOf<Media>() }
     var queue by remember { mutableStateOf(Gallery.queue(context)) }
     var trash by remember { mutableStateOf(Gallery.trash(context)) }
@@ -49,6 +53,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
     var revising by remember { mutableStateOf<Media?>(null) }
     var inTrash by remember { mutableStateOf(false) }
     val pictures = remember { LruCache<String, Bitmap>(6) }
+    val albums = remember(open) { Gallery.albums(open.orEmpty()) }
+    val rest = remember(open, album) { album.let { a -> if (a == null) open else open?.filter { it.album == a } } }
 
     fun refresh() {
         queue = Gallery.queue(context)
@@ -58,16 +64,16 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = Gallery.access(context)
         reload++
-        if (access == Gallery.Access.NONE) Toast.makeText(context, "Ohne Erlaubnis geht es nicht. Du kannst sie in den App-Einstellungen geben.", Toast.LENGTH_LONG).show()
+        if (access == Gallery.Access.NONE) Toast.makeText(context, "Ohne Erlaubnis geht es nicht. Du kannst sie unten über die Einstellungen geben.", Toast.LENGTH_LONG).show()
     }
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { Gallery.access(context).let { if (it != access) { access = it; reload++ } } } }
     LaunchedEffect(pile, order, reload) {
-        rest = null
+        open = null
         history.clear()
         if (access == Gallery.Access.NONE) return@LaunchedEffect
         Gallery.clean(context)
         refresh()
-        rest = runCatching { Gallery.open(context, pile, order) }.getOrDefault(emptyList())
+        open = runCatching { Gallery.open(context, pile, order) }.getOrDefault(emptyList())
     }
 
     // Android fragt selbst noch einmal nach; erst bei Ja wird die Merkliste geändert
@@ -90,7 +96,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
         if (rest?.firstOrNull() != m) return
         if (keep) Gallery.keep(context, m.uri) else Gallery.discard(context, m.uri, m.size)
         history += m
-        rest = rest?.drop(1)
+        open = open?.minus(m)
         refresh()
     }
 
@@ -112,18 +118,19 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
         else -> {
             BackHandler(onBack = onBack)
             SortScreen(
-                SortUi(access, pile, order, rest, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }),
+                SortUi(access, pile, order, rest, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0),
                 picture = { m ->
                     produceState(pictures[m.uri.toString()], m.uri) { if (value == null) value = Gallery.picture(context, m)?.also { pictures.put(m.uri.toString(), it) } }.value
                 },
                 motion = { m -> produceState(false, m.uri) { value = !m.video && Gallery.isMotionPhoto(context, m.uri) }.value },
                 SortActions(
-                    back = onBack, allow = { allow.launch(Gallery.permissions) }, pile = { pile = it }, order = { order = it },
+                    back = onBack, allow = { allow.launch(Gallery.permissions) }, pile = { pile = it; album = null }, order = { order = it },
                     keep = { decide(it, true) }, discard = { decide(it, false) },
                     undo = {
                         history.removeLastOrNull()?.let { m ->
                             Gallery.undo(context, m.uri)
-                            rest = listOf(m) + rest.orEmpty()
+                            open = listOf(m) + open.orEmpty()
+                            if (album != null && album != m.album) album = null
                             refresh()
                         }
                     },
@@ -144,6 +151,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
                         }
                     },
                     openTrash = { inTrash = true },
+                    album = { album = it },
+                    settings = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
                     startOver = {
                         Gallery.startOver(context)
                         reload++

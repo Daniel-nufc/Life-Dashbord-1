@@ -93,6 +93,7 @@ Daniels Handy ist voll. Bibliothek → „Galerie aufräumen“: `Gallery.kt` (G
 - Verloren gehen beim Überarbeiten: das Video in Bewegungsfotos (die App warnt), das Favoriten-Herz und Ultra-HDR.
 
 ## Stand
+Version 0.7: Daniel sah beim Aufräumen nur Blickwinkel-Fotos. Ursache nicht sicher (Teilfreigabe oder Sortierung), darum: Anleitung zum vollen Zugriff bei Teilfreigabe, eigene Fotos stehen hinten, Album-Auswahl.
 Version 0.6: Galerie aufräumen. Auf dem Gerät noch nicht geprüft, vor allem HEIC, Papierkorb-Rückfrage und Aufnahmeort (in Tests nicht nachstellbar).
 Version 0.5: Erkennung schöner Dinge mit Namen, zweiter Blick aus der Nähe, Rundumblick. Die APK ist durch das neue Modell deutlich größer; die Modelle werden eingeblendet statt kopiert (`noCompress`). Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und Speicher.
 Version 0.4: fertige Versionen, Insta-Größe, Serie, Tipps. Seit 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Serie, Selfie-Kamera, ISO/Zeit und RAW.

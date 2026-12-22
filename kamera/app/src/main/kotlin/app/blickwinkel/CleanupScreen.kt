@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +97,11 @@ data class SortUi(
     val queuedSize: Long = 0,
     val trashed: Int = 0,
     val trashedSize: Long = 0,
+    val albums: List<Album> = emptyList(),
+    /** null = alle Alben. */
+    val album: String? = null,
+    /** Alle Dateien dieses Stapels, auch die in anderen Alben. */
+    val total: Int = 0,
 )
 
 class SortActions(
@@ -111,6 +117,9 @@ class SortActions(
     val toTrash: () -> Unit = {},
     val openTrash: () -> Unit = {},
     val startOver: () -> Unit = {},
+    val album: (String?) -> Unit = {},
+    /** App-Einstellungen, dort lässt sich der volle Zugriff einschalten. */
+    val settings: () -> Unit = {},
 )
 
 @Composable
@@ -136,28 +145,40 @@ private fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boo
 /** Aufräumen: ein Bild nach dem anderen, links weg, rechts behalten. */
 @Composable
 fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions) {
+    var choosing by remember { mutableStateOf(false) }
+    var fewIsFine by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         TopBar("Aufräumen", actions.back) { RoundButton(Icons.Rounded.DeleteOutline, "Papierkorb", ui.trashed > 0, actions.openTrash) }
         if (ui.access == Gallery.Access.NONE) {
-            Notice("Darf ich deine Galerie sehen?", "Dann zeige ich dir Fotos und Videos zum Durchwischen. Alles bleibt auf deinem Handy, und gelöscht wird nur, was du bestätigst.") {
-                MainButton("Galerie erlauben", onClick = actions.allow)
+            Notice("Darf ich deine Galerie sehen?", "Dann zeige ich dir Fotos und Videos zum Durchwischen. Alles bleibt auf deinem Handy, und gelöscht wird nur, was du bestätigst.\n\nTippe im nächsten Fenster auf „Alle zulassen“.") {
+                MainButton("Galerie erlauben", Modifier.fillMaxWidth(), onClick = actions.allow)
+                TextButton(actions.settings, Modifier.padding(top = 6.dp)) { Text("Kein Fenster? Einstellungen öffnen", color = Color.White) }
+            }
+            return@Column
+        }
+        if (ui.access == Gallery.Access.SOME && !fewIsFine) {
+            Notice("Ich sehe nur einen Teil deiner Galerie", "Android zeigt mir gerade nur einzelne Fotos. So gibst du alle frei:\n\n1. Einstellungen öffnen\n2. „Berechtigungen“ antippen\n3. „Fotos und Videos“ antippen\n4. „Immer alle zulassen“ wählen") {
+                MainButton("Einstellungen öffnen", Modifier.fillMaxWidth(), onClick = actions.settings)
+                TextButton({ fewIsFine = true }, Modifier.padding(top = 6.dp)) { Text("Mit diesen Fotos weitermachen", color = Color.White) }
             }
             return@Column
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
             Pile.entries.forEach { p -> Chip(p.title, p == ui.pile) { actions.pile(p) } }
+            if (ui.albums.size > 1) Chip(ui.album ?: "Alle Alben", ui.album != null) { choosing = true }
             Chip(ui.order.title, false) { actions.order(Order.entries[(ui.order.ordinal + 1) % Order.entries.size]) }
         }
         if (ui.access == Gallery.Access.SOME) Text(
-            "Ich sehe nur die Fotos, die du freigegeben hast. Tippe hier für alle.",
-            Modifier.clickable(onClick = actions.allow).padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, fontSize = 14.sp, textAlign = TextAlign.Center,
+            "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
+            Modifier.clickable { fewIsFine = false }.padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, fontSize = 14.sp, textAlign = TextAlign.Center,
         )
         val rest = ui.rest
         val now = rest?.firstOrNull()
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), Alignment.Center) {
             when {
                 rest == null -> CircularProgressIndicator(color = Yellow)
-                now == null -> Notice("Hier bist du durch", "Alles in „${ui.pile.title}“ ist entschieden.") {
+                now == null -> Notice("Hier bist du durch", if (ui.album != null) "Alles in „${ui.album}“ ist entschieden." else "Alles in „${ui.pile.title}“ ist entschieden.") {
+                    if (ui.album != null && ui.total > 0) MainButton("Alle Alben zeigen", Modifier.padding(bottom = 10.dp)) { actions.album(null) }
                     MainButton("Behaltene noch mal zeigen", color = Panel, onClick = actions.startOver)
                 }
                 else -> {
@@ -186,7 +207,31 @@ fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Com
             Text("Papierkorb leeren macht ${sizeText(ui.trashedSize)} frei", color = Yellow, fontSize = 15.sp)
         }
     }
+    if (choosing) AlbumDialog(ui, { choosing = false }, actions.album)
 }
+
+@Composable
+private fun AlbumDialog(ui: SortUi, onClose: () -> Unit, onPick: (String?) -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = { TextButton(onClose) { Text("Schließen", color = Color.White) } },
+    title = { Text("Welches Album?") },
+    text = {
+        LazyColumn {
+            fun row(name: String?, count: Int, size: Long) = item(name ?: "*") {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClose(); onPick(name) }.padding(horizontal = 8.dp, vertical = 13.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Text(name ?: "Alle Alben", Modifier.weight(1f), color = if (name == ui.album) Yellow else Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$count  ·  ${sizeText(size)}", color = Soft, fontSize = 14.sp)
+                }
+            }
+            row(null, ui.albums.sumOf { it.count }, ui.albums.sumOf { it.size })
+            ui.albums.forEach { row(it.name, it.count, it.size) }
+        }
+    },
+    containerColor = Panel,
+)
 
 @Composable
 private fun Notice(title: String, text: String, action: @Composable () -> Unit) =
