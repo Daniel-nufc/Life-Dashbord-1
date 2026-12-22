@@ -19,6 +19,8 @@ object Library {
 
     fun isOriginal(name: String) = ORIGINAL.matches(name)
 
+    fun rawName(name: String) = name.substringBeforeLast('.') + ".dng"
+
     suspend fun all(context: Context): List<Shot> = withContext(Dispatchers.IO) {
         val taken = buildList {
             val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED)
@@ -44,7 +46,15 @@ object Library {
     /** Eigene Aufnahmen werden wirklich gelöscht, importierte Fotos nur aus der Bibliothek genommen. */
     suspend fun remove(context: Context, shot: Shot) = withContext(Dispatchers.IO) {
         if (shot.imported) runCatching { context.contentResolver.releasePersistableUriPermission(shot.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        else context.contentResolver.delete(shot.uri, null, null)
+        else {
+            val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val name = context.contentResolver.query(shot.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            context.contentResolver.delete(shot.uri, null, null)
+            // Die RAW-Datei derselben Aufnahme ist groß und in der Bibliothek nicht zu sehen
+            if (name != null && isOriginal(name)) context.contentResolver.delete(
+                images, "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(rawName(name), PhotoStore.FOLDER + "%"),
+            )
+        }
         prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).apply()
         PhotoStore.forgetTilt(context, shot.uri)
     }

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import android.widget.Toast
@@ -185,10 +186,7 @@ private fun CameraRoute() {
                 openLibrary = { library = true },
                 adjust = engine::adjust,
                 format = engine::changeFormat,
-                flipCamera = {
-                    engine.flipCamera()
-                    rebind++
-                },
+                flipCamera = { if (engine.flipCamera()) rebind++ },
                 pro = { if (engine.changePro(it)) rebind++ },
             )
         },
@@ -198,6 +196,9 @@ private fun CameraRoute() {
         LaunchedEffect(pv, rebind) { engine.bind(owner, pv) }
     }
 }
+
+/** Fertige Vorschaubilder der Bibliothek, je knapp 1 MB. */
+private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
 private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
@@ -216,7 +217,11 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
     }
     LibraryScreen(
         shots,
-        thumb = { s -> runCatching { Darkroom.open(context, s.uri, 420).render(Library.edit(context, s.uri), border = false) }.getOrNull() },
+        thumb = { s ->
+            val e = Library.edit(context, s.uri)
+            val key = "${s.uri} ${e.encode()}"
+            thumbs[key] ?: runCatching { Darkroom.open(context, s.uri, 420).render(e, border = false) }.getOrNull()?.also { thumbs.put(key, it) }
+        },
         onOpen = { onOpen(it.uri) },
         onDelete = { s ->
             scope.launch {
@@ -276,6 +281,8 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, onBack: () -> Unit) {
                 then(export())
             } catch (e: Exception) {
                 Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
+            } catch (e: OutOfMemoryError) {
+                Toast.makeText(context, "Das Foto ist zu groß für den Arbeitsspeicher.", Toast.LENGTH_LONG).show()
             } finally {
                 busy = false
             }

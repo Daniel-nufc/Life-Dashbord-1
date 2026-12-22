@@ -238,6 +238,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Neue Werte aus dem Profi-Feld. Liefert true, wenn die Kamera dafür neu starten muss. */
     fun changePro(p: Pro): Boolean {
         val restart = p.raw != pro.raw
+        // Ein Neustart mitten in der Aufnahme würde das Foto verlieren
+        if (restart && capturing) return false
         pro = p
         applyManual()
         exposure(0f)
@@ -263,11 +265,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (suggestions.isNotEmpty()) restart()
     }
 
-    /** Zwischen Haupt- und Selfie-Kamera wechseln; danach [bind] aufrufen. */
-    fun flipCamera() {
+    /** Zwischen Haupt- und Selfie-Kamera wechseln. Liefert true, wenn danach [bind] nötig ist. */
+    fun flipCamera(): Boolean {
+        if (capturing) return false
         front = !front
         pro = Pro()
         zoomTo(1f)
+        // Bis die neue Kamera läuft, sucht und fotografiert die alte nicht mehr
+        wantFrame.set(false)
+        camera = null
+        capture = null
+        return true
     }
 
     /** Lage der Kamera. Die Selfie-Kamera blickt aus dem Bildschirm heraus, und ihre Vorschau ist gespiegelt. */
@@ -598,7 +606,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
             override fun onError(e: ImageCaptureException) {
                 Log.e(TAG, "Foto", e)
-                if (shot != shotId) return
+                // Bei RAW kann die zweite Datei scheitern, wenn das Foto selbst schon da ist
+                if (shot != shotId || !capturing) return
                 finish()
                 restart()
                 message = "Das Foto hat nicht geklappt. Drück noch mal ab."

@@ -88,7 +88,7 @@ fun LibraryScreen(
             },
             dismissButton = { TextButton({ asked = null }) { Text("Behalten", color = Color.White) } },
             title = { Text(if (s.imported) "Foto entfernen?" else "Foto löschen?") },
-            text = { Text(if (s.imported) "Es bleibt in deiner Galerie, nur die Bearbeitung hier ist weg." else "Das Original wird auch aus deiner Galerie gelöscht. Schon gespeicherte Bearbeitungen bleiben.") },
+            text = { Text(if (s.imported) "Es bleibt in deiner Galerie, nur die Bearbeitung hier ist weg." else "Das Original und eine RAW-Datei dazu werden auch aus deiner Galerie gelöscht. Schon gespeicherte Bearbeitungen bleiben.") },
             containerColor = Color(0xFF1E1E22),
         )
     }

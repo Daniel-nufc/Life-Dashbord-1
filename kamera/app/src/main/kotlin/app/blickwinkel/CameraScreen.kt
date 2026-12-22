@@ -289,7 +289,7 @@ private fun PoseSheet(pose: Pose?, mirrored: Boolean, onPose: (Pose?) -> Unit, o
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PoseIcon(p, mirrored, if (on) Yellow else Color.White, Modifier.size(58.dp, 66.dp))
-                    Text(p.title, color = if (on) Yellow else Color.White, fontSize = 11.sp, maxLines = 1)
+                    Text(p.title, color = if (on) Yellow else Color.White, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }

@@ -309,6 +309,7 @@ class ScreenshotTest {
         assertTrue(Library.isOriginal("Blickwinkel_20261222_101500.jpg"))
         assertFalse(Library.isOriginal("Blickwinkel_Edit_1790000000000.jpg"))
         assertFalse(Library.isOriginal("Blickwinkel_20261222_101500.dng"))
+        assertEquals("Blickwinkel_20261222_101500.dng", Library.rawName("Blickwinkel_20261222_101500.jpg"))
         val uri = android.net.Uri.parse("content://media/picker/1")
         val e = Edit(look = Look.KINO, tune = Tune().with(Knob.GRAIN, 0.3f), format = Format.POST)
         Library.import(context, uri)
