@@ -111,6 +111,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var scouted: Found? = null
     private var scoutCount = 0
     private var widened = false
+
+    /** Ein ferner Vorschlag, bei dem sich am Ziel ein zweiter Blick lohnt. */
+    private var distant = false
+    @Volatile
+    private var closer = false
     private var tour: Tour<Found>? = null
 
     @Volatile
@@ -349,6 +354,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (composer != null && camera != null && guide.wantsSearch(now)) search(now)
         val before = view.phase
         view = guide.update(r, now)
+        if (distant && !wantFrame.get() && guide.settled(now)) {
+            distant = false
+            closer = true
+            wantFrame.set(true)
+        }
         // Nach der Zoomfahrt schaut eine andere Linse: in der Mitte neu scharfstellen
         if (view.phase == Phase.READY && before != Phase.READY) focus(0.5f, 0.5f)
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
@@ -364,6 +374,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun search(now: Long) {
         searchId++
         motif = null
+        closer = false
         guide.searchStarted(now)
         wantFrame.set(true)
     }
@@ -384,8 +395,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS) ?: UPRIGHT
         val mirrored = front
         val img = proxy.use { it.toRgb(mirrored) }
+        if (closer) {
+            closer = false
+            lookCloser(img, id, r, zoom)
+            return
+        }
         val found = try {
-            composer?.suggest(img, (minOf(10f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 6f), format = format).orEmpty()
+            // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
+            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format).orEmpty()
         } catch (e: Exception) {
             Log.e(TAG, "Suche", e)
             emptyList()
@@ -399,6 +416,25 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 return@launch
             }
             present(Found(found, r, zoom))
+        }
+    }
+
+    /** Zweiter Blick am Ziel. Man kann jederzeit abdrücken; nur wenn sich wirklich etwas Neues zeigt, geht es noch ein Stück weiter. */
+    private fun lookCloser(img: RgbImage, id: Int, r: FloatArray, zoom: Float) {
+        val s = try {
+            composer?.closer(img, minOf(MAX_SHARP, zoomRange.endInclusive) / zoom, format)
+        } catch (e: Exception) {
+            Log.e(TAG, "Zweiter Blick", e)
+            null
+        } ?: return
+        scope.launch(Dispatchers.Main) {
+            if (id != searchId || capturing || guide.phase != Phase.READY || guide.zoom != zoom) return@launch
+            motif = s.motif
+            motifName = s.name
+            tip = Tip.HIDDEN
+            guide.refine(s.frame, r, zoomRange.endInclusive, SystemClock.uptimeMillis())
+            focus(s.frame.centerX, s.frame.centerY)
+            exposure(s.exposure)
         }
     }
 
@@ -476,6 +512,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
         tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f)
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
+        distant = s.frame.zoom > DISTANT && !front
         focus(s.frame.centerX, s.frame.centerY)
         // Heller Himmel: etwas dunkler, sonst wird er weiß
         exposure(s.exposure)
@@ -494,6 +531,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         searchId++
         stopTour()
         suggestions = emptyList()
+        distant = false
         motif = null
         motifName = null
         tip = null
@@ -503,7 +541,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         focus(frame.centerX, frame.centerY)
     }
 
-    fun adjust(dx: Float, dy: Float, scale: Float) = guide.adjust(dx, dy, scale, zoomRange.endInclusive)
+    fun adjust(dx: Float, dy: Float, scale: Float) {
+        // Wer selbst Hand anlegt, will nicht mehr umgelenkt werden: auch ein laufender zweiter Blick zählt nicht mehr
+        distant = false
+        searchId++
+        guide.adjust(dx, dy, scale, zoomRange.endInclusive)
+    }
 
     fun toggleAi() {
         val now = SystemClock.uptimeMillis()
@@ -539,6 +582,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scouted = null
         scoutCount = 0
         widened = false
+        distant = false
         motif = null
         motifName = null
         tip = null
@@ -830,6 +874,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val TAG = "Blickwinkel"
         const val MIN_SEARCH_MS = 1100L
         const val MAX_SCOUTS = 3
+
+        /** Ab dieser Vergrößerung zeigt ein zweiter Blick mehr als der erste. */
+        const val DISTANT = 2.2f
+
+        /** Darüber wird auch das Teleobjektiv matschig. */
+        const val MAX_SHARP = 8f
         const val MAX_SETTLE_MS = 700L
         const val SHOT_TIMEOUT_MS = 8000L
         const val SERIES = 3

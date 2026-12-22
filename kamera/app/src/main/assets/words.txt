@@ -172,4 +172,36 @@ grass|||0
 bush|||0
 tree|||0
 sky|||0
-building|||0
+palm trees|Palmen|TREE|0.85
+pier over the sea|Steg|BRIDGE|0.95
+wooden jetty on a lake|Steg|BRIDGE|0.95
+lighthouse|Leuchtturm|TOWER|1
+windmill|Windmühle|TOWER|1
+clock tower|Uhrturm|TOWER|0.95
+church tower|Kirchturm|TOWER|0.95
+ruins|Ruine|BUILDING|0.95
+stone archway|Torbogen|BUILDING|0.85
+small wooden cabin|Hütte|BUILDING|0.9
+ocean wave|Welle|FOUNTAIN|0.75
+waterfall in the mountains|Wasserfall|FOUNTAIN|1
+street musician playing guitar|Musiker|PERSON|1
+person sitting on a bench|Person|PERSON|1
+cyclist|Radfahrer|PERSON|0.9
+surfer|Surfer|PERSON|1
+sailboat|Segelboot|BOAT|1
+hot air balloon|Heißluftballon|DECOR|1
+kite in the sky|Drachen|DECOR|0.9
+duck|Ente|ANIMAL|0.95
+swan|Schwan|ANIMAL|1
+heron|Reiher|ANIMAL|1
+squirrel|Eichhörnchen|ANIMAL|1
+deer|Reh|ANIMAL|1
+cow|Kuh|ANIMAL|1
+sheep|Schaf|ANIMAL|1
+old steam locomotive|Lok|VEHICLE|1
+tram|Straßenbahn|VEHICLE|0.85
+beach chair|Strandkorb|DECOR|0.9
+parasol on the beach|Sonnenschirm|DECOR|0.85
+swing|Schaukel|DECOR|0.8
+hay bale|Strohballen|DECOR|0.85
+snow covered mountain peak|Gipfel|DECOR|0.8

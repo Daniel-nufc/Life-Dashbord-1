@@ -150,6 +150,16 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
                 found += d.copy(score = d.score * 0.95f, box = Frame(tile.left + b.left / 2, tile.top + b.top / 2, b.width / 2, b.height / 2))
             }
         }
+        // Nichts Deutliches dabei: noch genauer hinsehen, vielleicht versteckt sich hinten etwas
+        if (found.none { it.score > 0.5f && it.box.area > 0.015f }) for (ty in 0..3) for (tx in 0..3) {
+            val tile = Frame(tx * 0.24f, ty * 0.24f, 0.28f, 0.28f)
+            for (d in detectOnce(img.resample(tile, 312, 416))) {
+                val b = d.box
+                val cut = (b.left < 0.01f && tx > 0) || (b.right > 0.99f && tx < 3) || (b.top < 0.01f && ty > 0) || (b.bottom > 0.99f && ty < 3)
+                if (cut || d.score < 0.6f) continue
+                found += d.copy(score = d.score * 0.9f, box = Frame(tile.left + b.left * 0.28f, tile.top + b.top * 0.28f, b.width * 0.28f, b.height * 0.28f))
+            }
+        }
         return distinct(found)
     }
 

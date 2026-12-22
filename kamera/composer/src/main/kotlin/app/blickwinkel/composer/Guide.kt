@@ -110,6 +110,13 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         go(Phase.GUIDING, nowMs)
     }
 
+    /** Am Ziel aus der Nähe etwas Besseres gesehen: dorthin weiterführen. Zum Suchen geht es später wieder an den alten Ausgangspunkt. */
+    fun refine(frame: Frame, r: FloatArray, maxZoom: Float, nowMs: Long) {
+        val base = baseZoom
+        lock(frame, r, zoom, maxZoom, nowMs)
+        baseZoom = base
+    }
+
     /**
      * Rahmen von Hand anpassen: um [dx]/[dy] verschieben (halbe Bildbreiten bzw. -höhen)
      * und um [scale] vergrößern. Danach führt die App zum neuen Ziel.
@@ -123,6 +130,9 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         nearSince = -1
         phase = Phase.GUIDING
     }
+
+    /** Lange genug ruhig am Ziel, um dort noch einmal genauer hinzuschauen? Die Linse braucht nach dem Zoomen einen Moment. */
+    fun settled(nowMs: Long) = phase == Phase.READY && nowMs - phaseSince > SETTLE_MS && steadySince >= 0
 
     /** Soll jetzt ein Bild ausgewertet werden? */
     fun wantsSearch(nowMs: Long): Boolean {
@@ -249,6 +259,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     companion object {
         const val APPEAR_MS = 550L
         const val STEADY_MS = 650L
+        const val SETTLE_MS = 450L
         const val MAX_STEADY_SPEED = 7f
         const val SCOUT_DEGREES = 18f
         const val SCOUT_MS = 4000L

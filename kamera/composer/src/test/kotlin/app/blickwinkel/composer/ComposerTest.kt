@@ -56,6 +56,8 @@ class ComposerTest {
         assertTrue(cutAt(0.62f) > cutAt(0.50f) + 1f, "Oberschenkel besser als Hüfte")
     }
 
+    private fun Frame.contains(b: Frame) = b.left >= left && b.right <= right && b.top >= top && b.bottom <= bottom
+
     /** Einfarbige Szene mit Klassenkarte: [cls] bekommt die Lage (0..1) und liefert die Klasse. */
     private fun scene(vararg found: Detection, cls: (Float, Float) -> Int): Scene {
         val n = Models.SEGMENT_SIZE
@@ -88,6 +90,27 @@ class ComposerTest {
         // Mehr als anderthalb Körperlängen Abstand: zwei einzelne Tiere
         val apart = scene(horse(0.1f), horse(0.75f)) { _, _ -> 9 }
         assertTrue(apart.subjects.filter { it.motif == Motif.ANIMAL }.all { it.box.width < 0.2f })
+    }
+
+    @Test
+    fun `an ein kleines Tier in der Ferne geht es nah ran`() {
+        val s = scene(Detection(Motif.ANIMAL, 0.8f, Frame(0.3f, 0.6f, 0.08f, 0.05f))) { _, y -> if (y < 0.5f) 2 else 9 }
+        val deer = s.subjects.first()
+        assertEquals(Motif.ANIMAL, deer.motif)
+        loadModels().use { m ->
+            val c = Composer(m)
+            fun at(size: Float) = c.rate(Frame.centered(deer.box.centerX, deer.box.centerY, size), s, deer)
+            // Ohne die Nähe-Regel gewinnt hier der weite Rahmen
+            assertTrue(at(0.2f) > at(0.6f) + 0.4f, "${at(0.2f)} / ${at(0.6f)}")
+            val best = c.suggest(cliff(), s, 6f, 3).first { it.motif == Motif.ANIMAL }
+            assertTrue(best.frame.width < 0.35f && best.frame.contains(deer.box), "$best")
+        }
+    }
+
+    @Test
+    fun `der zweite Blick bleibt, wenn nichts Neues da ist`() = loadModels().use { m ->
+        assertEquals(null, Composer(m).closer(cliff(), 2f))
+        assertEquals(null, Composer(m).closer(cliff(), 1f), "Kein Zoom mehr übrig")
     }
 
     @Test

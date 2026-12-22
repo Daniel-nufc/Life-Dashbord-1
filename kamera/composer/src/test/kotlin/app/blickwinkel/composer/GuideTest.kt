@@ -73,6 +73,28 @@ class GuideTest {
     }
 
     @Test
+    fun `am fernen Ziel noch einmal hinschauen und weiterführen`() {
+        val g = Guide()
+        val still = pose(0f, 0f)
+        g.lock(Frame.centered(0.5f, 0.5f, 0.25f), still, 1f, 10f, 0)
+        var ready = -1L
+        var settled = -1L
+        for (t in 0L..6000L step 16) {
+            g.update(still, t)
+            if (ready < 0 && g.phase == Phase.READY) ready = t
+            if (settled < 0 && g.settled(t)) settled = t
+        }
+        assertTrue(ready > 0 && settled - ready in Guide.SETTLE_MS..Guide.SETTLE_MS + 50, "$ready $settled")
+        // Aus der Nähe zeigt sich links unten etwas
+        g.refine(Frame(0.1f, 0.4f, 0.6f, 0.6f), still, 10f, 6001)
+        assertEquals(Phase.GUIDING, g.phase)
+        assertEquals(4f / 0.6f, g.targetZoom, 0.01f)
+        assertEquals(1f, g.baseZoom, "Die nächste Suche beginnt wieder weit")
+        assertTrue(g.update(still, 6017).let { it.x < 0 && it.y > 0 })
+        assertFalse(g.settled(7000), "Erst wieder am Ziel")
+    }
+
+    @Test
     fun `Motiv verloren zoomt wieder raus`() {
         val g = Guide()
         g.lock(Frame.centered(0.5f, 0.5f, 0.25f), pose(0f, 0f), 1f, 10f, 0)

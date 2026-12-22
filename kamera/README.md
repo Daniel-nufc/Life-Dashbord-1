@@ -100,6 +100,9 @@ Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aus
 - Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir` zeigt Original, Auto und die vier Filter nebeneinander. Immer mit gemischten Fotos ansehen (drinnen, Nacht, Schnee, Essen, Haut).
 
 ## Stand
+Version 1.1: Versteckte Motive (Daniels Wunsch nach einem Video, in dem im Weitwinkel nur Palmen und Pier zu ahnen sind und erst aus der Nähe ein Musiker auftaucht). Auf dem Gerät noch nicht geprüft, vor allem der zweite Blick und die Dauer der Suche.
+- Suche: Kleines in der Ferne bekommt einen engen Rahmen (`CLOSER`, `NEAR`), feine Umrisse vor hellem Himmel zählen als interessant (`outline`), die Dinge-Erkennung sieht in 16 kleine Kacheln, wenn sonst nichts Deutliches da ist, und 33 neue Wörter für draußen.
+- Zweiter Blick: Führt ein Vorschlag um mehr als das 2,2-Fache heran, wertet `CameraEngine.lookCloser` am Ziel noch einmal aus (`Composer.closer`). Weitergeführt wird nur zu Mensch, Tier, Statue, Boot usw. und nur bei klarem Gewinn (`Guide.refine`). Abdrücken geht jederzeit, von Hand verschoben wird nichts mehr umgelenkt.
 Version 1.0 (nach 0.9): Auto steht in beiden Filterlisten immer ganz vorne (Daniels Wunsch), auch wenn etwas anderes empfohlen ist (`withAuto`). Die Listen aus dem Composer beginnen weiter mit der Empfehlung, umsortiert wird erst in der Oberfläche.
 Version 0.9: Neue Aufnahmen bekommen in `ResultRoute` gleich den empfohlenen Filter (`Library.isNew`, nur Filter, nie der Ausschnitt; einmal je Foto). Vorher-Nachher-Strich (`Compare`) auch dort, deckungsgleich über `Darkroom.before`. Erkennung: Viele kleine Speisen zählen zusammen als Essen.
 Version 0.8: Filter passend zum Motiv statt immer warm. Aufräumen funktioniert laut Daniel auf dem Gerät.

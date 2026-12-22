@@ -42,6 +42,23 @@ class Composer(private val models: Models) {
         return suggest(img, scene, maxZoom, count, format)
     }
 
+    /**
+     * Zweiter Blick: [img] ist schon herangezoomt. Aus der Nähe zeigt sich, was vorher nur ein Punkt war – ein Musiker
+     * unter den Palmen, ein Reh am Waldrand. Null, wenn das Bild so bleiben soll, wie es ist.
+     */
+    fun closer(img: RgbImage, maxZoom: Float, format: Format = Format.CLASSIC): Suggestion? =
+        closer(img, Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img)), maxZoom, format)
+
+    internal fun closer(img: RgbImage, scene: Scene, maxZoom: Float, format: Format): Suggestion? {
+        if (maxZoom < MIN_ZOOM) return null
+        val best = suggest(img, scene, min(CLOSER_ZOOM, maxZoom), 1, format).firstOrNull() ?: return null
+        // Nur für etwas Besonderes noch mal losschicken, nicht für eine Laterne oder etwas mehr Himmel
+        val found = scene.subjects.take(MAX_SUBJECTS).filter { it.motif == best.motif && it.name == best.name && inside(best.frame, it.box) > 0.6f }.maxByOrNull { it.strength } ?: return null
+        if (found.strength < 0.3f || found.motif !in CLOSER) return null
+        val now = BEAUTY_WEIGHT * models.beauty(img, format.crop(Frame.FULL)) + RULE_WEIGHT * rate(format.crop(Frame.FULL), scene, found)
+        return best.takeIf { it.score > now + CLOSER_GAIN }
+    }
+
     internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC): List<Suggestion> {
         val finalists = mutableListOf<Candidate>()
         fun pick(all: List<Candidate>, n: Int, maxOverlap: Float) {
@@ -64,7 +81,7 @@ class Composer(private val models: Models) {
         val best = finalists.map { c ->
             val beauty = models.beauty(img, format.crop(c.frame))
             Suggestion(
-                c.frame, BEAUTY_WEIGHT * beauty + RULE_WEIGHT * c.rule - missed(c.subject),
+                c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name,
             ) to c.subject
@@ -188,14 +205,17 @@ class Composer(private val models: Models) {
     /** Ausschnitte rund um ein Motiv: verschiedene Größen, mittig oder auf den Dritteln. */
     private fun around(b: Frame, maxZoom: Float): List<Frame> = buildList {
         val extent = max(b.width, b.height)
-        for (share in floatArrayOf(0.42f, 0.52f, 0.62f, 0.72f, 0.82f)) {
-            val size = min(extent / share, 1f / 1.15f)
-            if (size < 1f / maxZoom) continue
+        val sizes = floatArrayOf(0.42f, 0.52f, 0.62f, 0.72f, 0.82f).map { min(extent / it, 1f / 1.15f) }.filter { it >= 1f / maxZoom }
+        // Weit weg: so nah ran, wie es eben geht
+        for (size in sizes.ifEmpty { listOf(1f / maxZoom) }) {
             for (px in floatArrayOf(0.36f, 0.5f, 0.64f)) for (py in floatArrayOf(0.45f, 0.52f, 0.6f)) {
                 add(Frame((b.centerX - px * size).coerceIn(0f, 1f - size), (b.centerY - py * size).coerceIn(0f, 1f - size), size, size))
             }
         }
     }
+
+    /** Stark vergrößert ist das Suchbild unscharf, das drückt die Note. Das echte Foto macht dann das Teleobjektiv. */
+    private fun soft(f: Frame) = SOFT * (f.zoom - 1.6f).coerceIn(0f, 3.4f)
 
     /** Fotoregeln als Punkte. [subject] = Motiv, um das es in diesem Ausschnitt gehen soll. */
     internal fun rate(f: Frame, s: Scene, subject: Subject?): Float {
@@ -243,7 +263,7 @@ class Composer(private val models: Models) {
             val inside = inside(f, d.box)
             if (inside > 0.03f && inside < 0.9f && !d.cutOff) score -= 1.2f * d.strength
         }
-        score -= 0.35f * max(0f, f.zoom - 4f)
+        score -= 0.2f * max(0f, f.zoom - 4.5f)
         return score
     }
 
@@ -265,6 +285,8 @@ class Composer(private val models: Models) {
             else 1.0f * bell(rel - (if (m.motif == Motif.BUILDING) 0.75f else 0.60f), 0.17f)
             // Ein Kranz auf dem Tisch wirkt erst, wenn man wirklich hinzoomt
             if (m.name != null && m.motif != Motif.PERSON) score -= 5f * max(0f, 0.42f - rel)
+            // Alles andere Kleine geht sonst in der Weite unter; ganz Fernes lässt sich nicht beliebig heranholen
+            else if (m.motif in CLOSER) score -= NEAR * max(0f, min(0.40f, 5f * max(b.width, b.height)) - rel)
         }
         val sx = (b.centerX - f.left) / f.width
         score += 0.5f * bell(min(abs(sx - 0.5f), min(abs(sx - 0.36f), abs(sx - 0.64f))), 0.07f)
@@ -300,6 +322,16 @@ class Composer(private val models: Models) {
         val MEAL = setOf(120)
         val SEA = setOf(21, 26, 60, 109, 128)
         val ROOM = setOf(0, 3, 5, 7, 10, 14, 15, 18, 19, 22, 23, 24, 27, 28, 30, 31, 33, 35, 37, 44, 45, 47, 49, 50, 57, 64, 70, 71, 73, 85, 89, 107, 118, 124, 129)
+
+        /** Wirkt erst aus der Nähe. Häuser, Bäume und die Sonne brauchen Umgebung. */
+        val CLOSER = setOf(Motif.PERSON, Motif.ANIMAL, Motif.STATUE, Motif.VEHICLE, Motif.BOAT, Motif.TOWER, Motif.FOUNTAIN, Motif.FLOWER)
+        const val NEAR = 5f
+
+        const val SOFT = 0.02f
+
+        /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
+        const val CLOSER_ZOOM = 2.4f
+        const val CLOSER_GAIN = 0.8f
 
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
@@ -423,6 +455,7 @@ class Scene(
     companion object {
         const val W = 96
         const val H = 128
+        private const val OUTLINE = 0.5f
 
         // Klassen aus ADE20K
         private const val SKY = 2
@@ -487,6 +520,16 @@ class Scene(
             val sal = resize(saliency, Models.SALIENCY_SIZE)
             val calm = blur(detail, 1)
 
+            // Feine Umrisse vor hellem Himmel: Palmen, ein Pier, Türme. Dunkel, aber genau das macht das Bild
+            val outline = FloatArray(n) { i ->
+                val x = i % W
+                val y = i / W
+                if (cls[i] == SKY && detail[i] < 0.03f) return@FloatArray 0f
+                var above = 0
+                for (dy in 1..5) for (dx in -2..2) if (y >= dy && x + dx in 0 until W && cls[i - dy * W + dx] == SKY && l[i - dy * W + dx] > 0.3f) above++
+                if (above < 6) 0f else min(1f, calm[i] / 0.09f) * (if (cls[i] in DISTRACTING) 0.3f else 1f)
+            }
+
             /** Wie sehr es sich lohnt, dorthin zu schauen – nach Art der Sache. */
             fun worth(i: Int) = when {
                 warm[i] > 0f -> 1f
@@ -500,7 +543,7 @@ class Scene(
                 val vivid = min(1f, sqrt(u[i] * u[i] + v[i] * v[i]) * 3f)
                 val lit = min(1f, l[i] / 0.25f) // Im Dunkeln sieht man nichts
                 val known = if ((MOTIFS[cls[i]]?.weight ?: 0f) > 0.65f) 0.5f else 0f
-                worth(i) * lit * (0.9f * sal[i] + 0.7f * rare[i] * rare[i] * (0.4f + 0.6f * vivid) + 0.6f * warm[i] + known)
+                worth(i) * lit * (0.9f * sal[i] + 0.7f * rare[i] * rare[i] * (0.4f + 0.6f * vivid) + 0.6f * warm[i] + known) + OUTLINE * outline[i]
             }
 
             val subjects = findSubjects(cls, sal, l, detections, spots)

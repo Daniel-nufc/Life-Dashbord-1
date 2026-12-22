@@ -62,6 +62,7 @@ fun withAuto(looks: List<Pair<Look, Float>>) = if (looks.any { it.first == Look.
 
 /** Kleine Regieanweisung vor dem Foto. */
 enum class Tip(val text: String) {
+    HIDDEN("Da versteckt sich noch was. Ein Stück näher ran"),
     TURN_TO_LIGHT("Gegenlicht: Gesicht zum Licht drehen"),
     GO_LOW("Geh tiefer, auf Augenhöhe"),
     CLOSER("Geh ein paar Schritte näher ran"),
