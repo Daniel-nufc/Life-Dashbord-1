@@ -95,4 +95,18 @@ class ComposerTest {
         val s = scene(Detection(Motif.VEHICLE, 0.9f, Frame(0.5f, 0.4f, 0.5f, 0.3f))) { _, _ -> 6 }
         assertTrue(s.subjects.first().cutOff)
     }
+
+    @Test
+    fun `Auffrischen schneidet nichts Erkanntes an und behält das Seitenverhältnis`() = loadModels().use { m ->
+        val c = Composer(m)
+        for (img in listOf(cliff(), RgbImage(800, 600, IntArray(800 * 600)), RgbImage(300, 900, IntArray(300 * 900) { 0x808080 }))) {
+            val f = c.freshen(img)
+            assertTrue(f.looks.size == 4 && f.looks.all { it.second in 0.3f..1f })
+            f.crop?.let { k ->
+                assertTrue(k.zoom <= 1.3f && k.frame.left >= 0 && k.frame.top >= 0 && k.frame.right <= 1.0001f && k.frame.bottom <= 1.0001f)
+                val scene = Scene.analyse(img, m.saliency(img), m.segment(img), m.detect(img), m.spot(img))
+                for (s in scene.subjects) assertTrue(s.box.left >= k.frame.left && s.box.right <= k.frame.right && s.box.top >= k.frame.top && s.box.bottom <= k.frame.bottom)
+            }
+        }
+    }
 }

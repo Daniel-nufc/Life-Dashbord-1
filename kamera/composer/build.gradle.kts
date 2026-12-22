@@ -25,7 +25,7 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("models.dir", rootProject.file("app/src/main/assets").absolutePath)
     // Optional: eigene Fotos auswerten und das Ergebnis als Bild ansehen
-    listOf("photos.dir", "photos.out", "looks.dir", "insta.dir", "find.dir", "find.debug").forEach { key ->
+    listOf("photos.dir", "photos.out", "looks.dir", "insta.dir", "find.dir", "find.debug", "fresh.dir").forEach { key ->
         providers.gradleProperty(key).orNull?.let { systemProperty(key, it); outputs.upToDateWhen { false } }
     }
     testLogging.showStandardStreams = true

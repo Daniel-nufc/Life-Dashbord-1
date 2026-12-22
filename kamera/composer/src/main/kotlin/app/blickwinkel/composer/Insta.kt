@@ -8,6 +8,12 @@ import kotlin.math.min
 /** Eine fertige Version zum Antippen. Lage und Zoom des Ausschnitts wie bei [Format.cut]. */
 data class Proposal(val look: Look, val amount: Float, val format: Format, val cropX: Float, val cropY: Float, val cropZoom: Float)
 
+/** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */
+data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?) {
+    /** Lage und Zoom wie bei [Format.cut], aber im Seitenverhältnis des Fotos. */
+    data class Crop(val x: Float, val y: Float, val zoom: Float, val frame: Frame)
+}
+
 /** Vier Filter, die zu dieser Art Foto passen und sich klar unterscheiden: natürlich, Stimmung, weich, mutig. */
 fun looksFor(mood: Mood): List<Pair<Look, Float>> = when (mood) {
     Mood.NIGHT -> listOf(Look.AUTO to 0.9f, Look.NACHT to 0.7f, Look.KINO to 0.85f, Look.NOIR to 0.85f)

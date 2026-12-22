@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -52,6 +53,8 @@ object PhotoStore {
     suspend fun load(context: Context, uri: Uri, maxSide: Int): Bitmap = withContext(Dispatchers.IO) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            // Handyfotos sind oft in Display P3; ohne Umrechnung werden sie nach dem Speichern blass
+            d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
             val side = max(info.size.width, info.size.height)
             if (side > maxSide) {
                 val s = maxSide.toFloat() / side

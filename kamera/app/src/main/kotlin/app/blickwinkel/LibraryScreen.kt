@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +21,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +54,7 @@ fun LibraryScreen(
     onDelete: (Shot) -> Unit,
     onImport: () -> Unit,
     onBack: () -> Unit,
+    onCleanup: () -> Unit = {},
 ) {
     var asked by remember { mutableStateOf<Shot?>(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -58,6 +62,17 @@ fun LibraryScreen(
             RoundButton(Icons.Rounded.PhotoCamera, "Zur Kamera", false, onBack)
             Text("Deine Fotos", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
             RoundButton(Icons.Rounded.AddPhotoAlternate, "Foto aus der Galerie holen", false, onImport)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1E1E22))
+                .clickable(onClickLabel = "Galerie aufräumen", onClick = onCleanup).padding(16.dp),
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.CleaningServices, null, tint = Yellow)
+            Column {
+                Text("Galerie aufräumen", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("Durchwischen, Platz schaffen, alte Fotos auffrischen", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+            }
         }
         if (shots != null && shots.isEmpty()) Text(
             "Noch keine Fotos. Mach eins oder hol dir oben rechts ein Bild aus der Galerie.",

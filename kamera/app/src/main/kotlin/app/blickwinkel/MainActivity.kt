@@ -147,6 +147,7 @@ private fun CameraRoute() {
     }
 
     var library by remember { mutableStateOf(false) }
+    var cleanup by remember { mutableStateOf(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
@@ -156,8 +157,12 @@ private fun CameraRoute() {
         }
         return
     }
+    if (cleanup) {
+        CleanupRoute(engine::freshen) { cleanup = false }
+        return
+    }
     if (library) {
-        LibraryRoute({ open = it }) {
+        LibraryRoute({ open = it }, { cleanup = true }) {
             library = false
             scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
             engine.restart()
@@ -204,7 +209,7 @@ private fun CameraRoute() {
 private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
-private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
+private fun LibraryRoute(onOpen: (Uri) -> Unit, onCleanup: () -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -234,6 +239,7 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, onBack: () -> Unit) {
         },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onBack = onBack,
+        onCleanup = onCleanup,
     )
 }
 

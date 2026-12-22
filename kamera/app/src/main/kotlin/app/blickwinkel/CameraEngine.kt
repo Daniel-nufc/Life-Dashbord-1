@@ -45,6 +45,7 @@ import androidx.lifecycle.LifecycleOwner
 import app.blickwinkel.composer.Composer
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Fresh
 import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
@@ -54,6 +55,8 @@ import app.blickwinkel.composer.LightLevel
 import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
+import app.blickwinkel.composer.looksFor
+import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
@@ -553,6 +556,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             Log.e(TAG, "Versionen", e)
             emptyList()
         }
+    }
+
+    /** Filter und Zuschnitt für ein altes Foto; ohne KI nur die Filter. */
+    suspend fun freshen(photo: Bitmap): Fresh = withContext(Dispatchers.Default) {
+        val img = PhotoStore.rgb(photo)
+        try {
+            composer?.freshen(img)
+        } catch (e: Exception) {
+            Log.e(TAG, "Auffrischen", e)
+            null
+        } ?: Fresh(looksFor(Look.traits(img).mood), null)
     }
 
     /** Das neueste Foto der Bibliothek als kleines Vorschaubild. */

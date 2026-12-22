@@ -84,7 +84,16 @@ Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
 - **Tipps** (`tipFor`): Gegenlicht, tiefer gehen, näher ran, zurück, ruhig halten. Immer nur einer, bei gewählter Pose keiner.
 - Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
 
+## Galerie aufräumen (seit 0.6)
+Daniels Handy ist voll. Bibliothek → „Galerie aufräumen“: `Gallery.kt` (Galerie lesen, Merkliste, Papierkorb), `Refresher.kt` (klein speichern), `CleanupScreen.kt` (Oberfläche), `CleanupRoute.kt` (Ablauf).
+- Links wischen = vormerken, rechts = behalten (kommt nicht wieder). Fotos, Screenshots, Videos; größte zuerst. Vorgemerktes geht gesammelt per `createTrashRequest` in den Papierkorb, **frei wird der Platz erst durch „Endgültig löschen“** oder nach 30 Tagen.
+- „Überarbeiten“: `Composer.freshen` schlägt vier Filter vor und selten einen Zuschnitt (höchstens 1,3-fach, nichts Erkanntes darf angeschnitten werden, aus, bis man ihn antippt). Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir`.
+- Gespeichert wird als HEIC (sonst JPEG), höchstens 4096 Punkte lang, mit Datum, Ort und Kameradaten, möglichst im selben Album. Die Datei wird wieder eingelesen und verglichen (`Refresher.same`).
+- **Feste Regel von Daniel:** Ein Original darf nur weg, wenn er es ausdrücklich bestätigt (Haken im Dialog, danach die Rückfrage von Android). Die App löscht nie selbst fremde Dateien. Nicht `MANAGE_MEDIA` beantragen, das würde die Rückfrage abschalten.
+- Verloren gehen beim Überarbeiten: das Video in Bewegungsfotos (die App warnt), das Favoriten-Herz und Ultra-HDR.
+
 ## Stand
+Version 0.6: Galerie aufräumen. Auf dem Gerät noch nicht geprüft, vor allem HEIC, Papierkorb-Rückfrage und Aufnahmeort (in Tests nicht nachstellbar).
 Version 0.5: Erkennung schöner Dinge mit Namen, zweiter Blick aus der Nähe, Rundumblick. Die APK ist durch das neue Modell deutlich größer; die Modelle werden eingeblendet statt kopiert (`noCompress`). Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und Speicher.
 Version 0.4: fertige Versionen, Insta-Größe, Serie, Tipps. Seit 0.3: Editor, Bibliothek, Posen, Selfie-Kamera, Formate, Profi-Regler. Auf dem Gerät noch nicht geprüft, vor allem Serie, Selfie-Kamera, ISO/Zeit und RAW.
 Version 0.2.1: Schutz vor Überbelichtung (Daniel hatte mit 0.2 einmal ein massiv überbelichtetes Foto). Auf dem Gerät noch nicht bestätigt.

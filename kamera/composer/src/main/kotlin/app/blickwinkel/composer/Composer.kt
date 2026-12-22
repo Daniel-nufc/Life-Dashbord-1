@@ -106,6 +106,40 @@ class Composer(private val models: Models) {
         }
     }
 
+    /**
+     * Ein altes Foto auffrischen: Filter nach Stimmung und, nur wenn es sicher besser wird, ein vorsichtiger Zuschnitt
+     * im selben Seitenverhältnis. Das Original kann danach gelöscht werden, darum lieber keinen Vorschlag als einen falschen.
+     */
+    fun freshen(img: RgbImage): Fresh {
+        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
+        val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
+        val people = scene.subjects.any { it.motif == Motif.PERSON && it.box.height > 0.2f }
+        // Der natürlichste Filter zuerst
+        val looks = looksFor(if (people) Mood.PEOPLE else Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width))).mood)
+            .sortedByDescending { it.first == Look.AUTO }
+
+        val rule0 = rate(Frame.FULL, scene, subject)
+        val best = floatArrayOf(1.12f, 1.2f, 1.3f).flatMap { z ->
+            val size = 1 / z
+            val steps = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
+            steps.flatMap { x -> steps.map { y -> Fresh.Crop(x, y, z, Frame((1 - size) * (x + 1) / 2, (1 - size) * (y + 1) / 2, size, size)) } }
+        }.filter { c -> scene.subjects.all { safe(c.frame, it) } }
+            .map { it to rate(it.frame, scene, subject) }.sortedByDescending { it.second }.take(5)
+            .filter { it.second > rule0 }
+        val beauty0 = if (best.isEmpty()) 0f else models.beauty(img, Frame.FULL)
+        val crop = best.map { (c, rule) -> c to BEAUTY_WEIGHT * (models.beauty(img, c.frame) - beauty0) + RULE_WEIGHT * (rule - rule0) }
+            .maxByOrNull { it.second }?.takeIf { it.second > SURE_GAIN }?.first
+        return Fresh(looks, crop)
+    }
+
+    /** Alles Erkannte bleibt ganz im Bild und klebt nicht am neuen Rand. Was schon vorher am Rand lag, sperrt den Zuschnitt dort. */
+    private fun safe(f: Frame, s: Subject): Boolean {
+        val air = 0.02f
+        val b = s.box
+        return b.left >= f.left + (if (f.left > 0.001f) air else 0f) && b.top >= f.top + (if (f.top > 0.001f) air else 0f) &&
+            b.right <= f.right - (if (f.right < 0.999f) air else 0f) && b.bottom <= f.bottom - (if (f.bottom < 0.999f) air else 0f)
+    }
+
     private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float)
 
     private fun grid(maxZoom: Float): Sequence<Frame> = sequence {
@@ -234,6 +268,9 @@ class Composer(private val models: Models) {
         const val FINALISTS = 24
         const val BEAUTY_WEIGHT = 9f
         const val RULE_WEIGHT = 1f
+
+        /** So viel besser muss ein Zuschnitt beim Auffrischen mindestens sein. */
+        const val SURE_GAIN = 0.7f
     }
 }
 

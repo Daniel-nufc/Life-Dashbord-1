@@ -127,4 +127,31 @@ class PhotoLab {
             File(System.getProperty("photos.out")).writeText(lines.joinToString("\n"))
         }
     }
+
+    /** Auffrischen: Original neben erstem Filter, vorgeschlagener Zuschnitt gelb; -Pfresh.dir. */
+    @Test
+    fun fresh() {
+        val dir = System.getProperty("fresh.dir") ?: return
+        val out = File(System.getProperty("photos.out")).apply { mkdirs() }
+        loadModels(1).use { m ->
+            File(dir).listFiles()!!.filter { it.isFile }.parallelStream().forEach { file ->
+                val img = ImageIO.read(file).toRgb()
+                val f = Composer(m).freshen(img)
+                val w = 300 * img.width / maxOf(img.width, img.height)
+                val h = 300 * img.height / maxOf(img.width, img.height)
+                val small = img.resample(Frame.FULL, w, h)
+                val sheet = BufferedImage(600, 300, BufferedImage.TYPE_INT_RGB)
+                sheet.setRGB(0, 0, w, h, small.pixels, 0, w)
+                val (look, amount) = f.looks.first()
+                val px = small.pixels.copyOf()
+                Developer(look, small, w, h).apply(px, 0, amount)
+                sheet.setRGB(300, 0, w, h, px, 0, w)
+                val g = sheet.createGraphics()
+                g.color = Color(255, 214, 10)
+                f.crop?.frame?.let { g.stroke = BasicStroke(3f); g.drawRect((it.left * w).toInt(), (it.top * h).toInt(), (it.width * w).toInt(), (it.height * h).toInt()) }
+                g.drawString(look.title, 306, 14)
+                ImageIO.write(sheet, "jpg", File(out, file.nameWithoutExtension + ".jpg"))
+            }
+        }
+    }
 }
