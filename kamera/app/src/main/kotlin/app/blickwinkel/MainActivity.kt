@@ -2,6 +2,7 @@ package app.blickwinkel
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -60,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
@@ -131,6 +133,7 @@ private fun CameraRoute() {
                 awaitCancellation()
             } finally {
                 engine.pose.stop()
+                engine.forgetShots()
             }
         }
     }
@@ -146,6 +149,8 @@ private fun CameraRoute() {
         }
     }
 
+    val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
+    var grid by remember { mutableStateOf(Grid.entries.find { it.name == prefs.getString("grid", null) } ?: Grid.GOLDEN) }
     var library by remember { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
@@ -177,7 +182,7 @@ private fun CameraRoute() {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid),
         remember(engine) {
             CameraActions(
                 shoot = {
@@ -196,6 +201,10 @@ private fun CameraRoute() {
                 flipCamera = { if (engine.flipCamera()) rebind++ },
                 pro = { if (engine.changePro(it)) rebind++ },
                 tour = engine::toggleTour,
+                grid = {
+                    grid = grid.next()
+                    prefs.edit().putString("grid", grid.name).apply()
+                },
             )
         },
     ) {
@@ -303,17 +312,20 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     LaunchedEffect(uri) { snapshotFlow { edit }.drop(1).collect { Library.saveEdit(context, uri, it) } }
 
     /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
-    suspend fun export(insta: Boolean): Uri {
+    suspend fun export(insta: Boolean, share: Boolean): Uri {
         val e = edit
         if (!insta && e.copy(straight = e.straight && canStraighten) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
-        return PhotoStore.save(context, Darkroom.open(context, uri, 6000, insta).render(e))
+        if (share) return PhotoStore.share(context, Darkroom.open(context, uri, 6000, insta).render(e))
+        // Zweimal auf Speichern getippt: eine Kopie genügt
+        if (Library.isSaved(context, uri, e)) return uri
+        return PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e)).also { Library.saved(context, uri, e, it) }
     }
 
-    fun run(insta: Boolean = false, then: (Uri) -> Unit) {
+    fun run(insta: Boolean = false, share: Boolean = false, then: (Uri) -> Unit) {
         busy = true
         scope.launch {
             try {
-                then(export(insta))
+                then(export(insta, share))
             } catch (e: Exception) {
                 Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
             } catch (e: OutOfMemoryError) {
@@ -341,9 +353,9 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         onEdit = { edit = it },
         actions = ResultActions(
             back = onBack,
-            save = { run { Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
-            share = { run { send(it, null) } },
-            instagram = { run(insta = true) { send(it, "com.instagram.android") } },
+            save = { run { Toast.makeText(context, if (it == uri) "Ist schon in deiner Galerie" else "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
+            share = { run(share = true) { send(it, null) } },
+            instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
         ),
     )
 }

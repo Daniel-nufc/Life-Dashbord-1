@@ -19,6 +19,7 @@ import android.provider.MediaStore
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Leveling
+import androidx.core.content.FileProvider
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
@@ -314,6 +315,16 @@ object PhotoStore {
         c.drawText(device, x + light.measureText(pre), y, bold)
         val small = Paint(light).apply { alpha = 130; textSize = 2.3f * u; textAlign = Paint.Align.CENTER }
         c.drawText(details, cx, y + 4 * u, small)
+    }
+
+    /** Zum Teilen reicht eine Datei im Zwischenspeicher: In der Galerie landet dadurch kein zweites Foto. */
+    suspend fun share(context: Context, bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "teilen").apply { mkdirs() }
+        // Eine Stunde aufheben, denn die andere App liest vielleicht noch
+        folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
+        val file = File(folder, "Blickwinkel_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        FileProvider.getUriForFile(context, context.packageName + ".teilen", file)
     }
 
     suspend fun save(context: Context, bitmap: Bitmap): Uri =

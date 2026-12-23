@@ -43,6 +43,16 @@ object Library {
 
     fun chosen(context: Context, uri: Uri) = prefs(context).edit().putBoolean(CHOSEN + uri, true).apply()
 
+    /** Diese Fassung liegt jetzt als fertiges Foto in der Galerie. */
+    fun saved(context: Context, uri: Uri, edit: Edit, file: Uri) = prefs(context).edit().putString(SAVED + uri, "$file\n${edit.encode()}").apply()
+
+    /** Liegt genau diese Fassung schon in der Galerie? */
+    suspend fun isSaved(context: Context, uri: Uri, edit: Edit): Boolean = withContext(Dispatchers.IO) {
+        val (file, old) = prefs(context).getString(SAVED + uri, null)?.split("\n", limit = 2)?.takeIf { it.size == 2 } ?: return@withContext false
+        // In den Papierkorb geschoben oder gelöscht zählt nicht mehr
+        old == edit.encode() && runCatching { context.contentResolver.query(Uri.parse(file), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } }.getOrNull() == true
+    }
+
     /** Foto aus der Galerie dazunehmen; die Leseerlaubnis bleibt auch nach einem Neustart. */
     fun import(context: Context, uri: Uri) {
         runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -61,11 +71,12 @@ object Library {
                 images, "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(rawName(name), PhotoStore.FOLDER + "%"),
             )
         }
-        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).apply()
+        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).apply()
         PhotoStore.forgetTilt(context, shot.uri)
     }
 
     private const val EDIT = "edit:"
     private const val CHOSEN = "chosen:"
+    private const val SAVED = "saved:"
     private const val IMPORT = "import:"
 }

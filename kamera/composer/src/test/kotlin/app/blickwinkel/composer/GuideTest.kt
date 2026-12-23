@@ -230,4 +230,48 @@ class GuideTest {
         assertEquals("Kranz", t.best)
         assertEquals(listOf("Adventskranz", "Starkes Detail", "Lampe"), t.names)
     }
+
+    @Test
+    fun `ein gerade gemachtes Foto kommt nicht noch mal, egal aus welchem Abstand`() {
+        val g = Guide()
+        val here = pose(0f, 0f)
+        fun s(f: Frame, m: Motif) = Suggestion(f, 9f, m)
+        val flower = Frame.centered(0.5f, 0.5f, 0.4f)
+        assertFalse(g.taken(s(flower, Motif.FLOWER), here, 1f, 0))
+        g.remember(here, 2.5f, Motif.FLOWER, 0)
+        for (size in listOf(0.2f, 0.4f, 0.7f, 0.87f)) assertTrue(g.taken(s(Frame.centered(0.5f, 0.5f, size), Motif.FLOWER), here, 1f, 1000), "Größe $size")
+        assertTrue(g.taken(s(Frame.centered(0.5f, 0.5f, 0.85f), Motif.HORIZON), here, 1f, 1000), "dieselbe Stelle von weiter weg")
+        assertTrue(g.taken(s(flower, Motif.FLOWER), pose(3f, 0f), 1f, 1000), "Hand etwas bewegt")
+        assertFalse(g.taken(s(flower, Motif.FLOWER), pose(40f, 0f), 1f, 1000), "andere Richtung")
+        assertFalse(g.taken(s(flower, Motif.FLOWER), here, 1f, Guide.MEMORY_MS + 1), "lange her")
+        g.remember(here, 1f, null, 0)
+        g.forget()
+        assertFalse(g.taken(s(flower, Motif.FLOWER), here, 1f, 1000), "selbst neu gesucht")
+    }
+
+    @Test
+    fun `ein verstecktes Motiv in einer fotografierten Landschaft ist neu`() {
+        val g = Guide()
+        val here = pose(0f, 0f)
+        g.remember(here, 1.2f, Motif.HORIZON, 0)
+        assertFalse(g.taken(Suggestion(Frame.centered(0.45f, 0.5f, 0.2f), 9f, Motif.ANIMAL), here, 1f, 10))
+        assertTrue(g.taken(Suggestion(Frame.centered(0.45f, 0.5f, 0.2f), 9f, Motif.DETAIL), here, 1f, 10), "nur ein Stück Landschaft")
+    }
+
+    @Test
+    fun `nach dem Foto erst weiterdrehen, dann neu suchen`() {
+        val g = Guide()
+        var t = 0L
+        fun hold(yaw: Float, ms: Long): GuideView {
+            var v = g.update(pose(yaw, 0f), t)
+            repeat((ms / 16).toInt()) { t += 16; v = g.update(pose(yaw, 0f), t) }
+            return v
+        }
+        hold(0f, 1000)
+        g.lookAround(t, taken = true)
+        assertEquals(Hint.TAKEN, hold(0f, 8000).hint)
+        assertFalse(g.wantsSearch(t), "gleiche Richtung: Das Foto gibt es schon")
+        hold(25f, 1500)
+        assertTrue(g.wantsSearch(t))
+    }
 }

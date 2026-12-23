@@ -19,6 +19,13 @@ data class Frame(val left: Float, val top: Float, val width: Float, val height: 
         return inter / (area + o.area - inter)
     }
 
+    /** Wie viel vom kleineren der beiden Ausschnitte im anderen steckt (0..1): 1 = dieselbe Stelle, nur anderer Abstand. */
+    fun nested(o: Frame): Float {
+        val w = minOf(right, o.right) - maxOf(left, o.left)
+        val h = minOf(bottom, o.bottom) - maxOf(top, o.top)
+        return if (w <= 0 || h <= 0) 0f else w * h / minOf(area, o.area)
+    }
+
     companion object {
         val FULL = Frame(0f, 0f, 1f, 1f)
 

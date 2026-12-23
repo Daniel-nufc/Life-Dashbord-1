@@ -23,7 +23,14 @@ data class Suggestion(
     val backlit: Boolean = false,
     /** Genauer Name des Motivs, z. B. „Adventskranz“. */
     val name: String? = null,
+    /** Horizont und Linien, die ins Bild führen; Punkte bezogen auf [frame]. */
+    val lines: List<Line> = emptyList(),
+    /** Wo das Motiv im [frame] sitzt (0..1), falls es eins gibt. */
+    val heart: Pair<Float, Float>? = null,
 ) {
+    /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
+    val open get() = motif in setOf(Motif.SUNSET, Motif.HORIZON, Motif.DETAIL, Motif.TREE, Motif.BRIDGE, Motif.BUILDING, Motif.LIGHT)
+
     /** Zu schwach zum Posten: Weiterschwenken lohnt sich mehr. */
     val weak get() = score < 6.6f || beauty < (if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) 0.5f else 0.61f)
 }
@@ -87,14 +94,48 @@ class Composer(private val models: Models) {
             ) to c.subject
         }.sortedByDescending { it.first.score }
 
-        // Weitere Vorschläge sollen wirklich etwas anderes zeigen
+        // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
         for (b in best) {
-            val same = out.any { (s, subject) -> s.frame.overlap(b.first.frame) > (if (subject != null && subject === b.second) 0.15f else 0.4f) }
-            if (!same) out += b
+            if (out.any { same(it, b) }) continue
+            val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
+            // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
+            out += if (out.any { same(it, fine) }) b else fine
             if (out.size == count) break
         }
-        return out.map { it.first }
+        return out.map { (s, subject) ->
+            val f = s.frame
+            s.copy(
+                lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
+                heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
+            )
+        }
+    }
+
+    /** Wäre [b] nach [a] dasselbe Foto noch einmal? Nur ein kleines Motiv, das in einer weiten Landschaft untergeht, ist etwas Eigenes. */
+    private fun same(a: Pair<Suggestion, Subject?>, b: Pair<Suggestion, Subject?>): Boolean {
+        if (b.second != null && a.second === b.second) return true
+        if (a.first.frame.nested(b.first.frame) < SAME_PLACE) return false
+        val hidden = a.second == null && b.second != null && b.first.motif in CLOSER && b.first.motif != a.first.motif && b.first.frame.width < 0.5f * a.first.frame.width
+        return !hidden
+    }
+
+    /** Feinschliff: Rahmen leicht verschieben, enger oder weiter machen. Das Netz entscheidet, die Fotoregeln passen auf. */
+    private fun polish(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
+        val size = min(1f, f.width * 1.6f)
+        val window = Frame.centered(f.centerX, f.centerY, size)
+        val all = floatArrayOf(0.82f, 0.9f, 1f, 1.12f, 1.25f).flatMap { k ->
+            // Nicht so weit aufmachen, dass sich gegenüber dem Sucherbild kaum noch etwas ändert
+            val s = (f.width * k).coerceIn(1f / maxZoom, max(f.width, 0.78f))
+            (-2..2).flatMap { x -> (-2..2).map { y ->
+                Frame(
+                    (f.centerX - s / 2 + x * 0.08f * f.width).coerceIn(window.left, max(window.left, window.right - s)),
+                    (f.centerY - s / 2 + y * 0.08f * f.height).coerceIn(window.top, max(window.top, window.bottom - s)), s, s,
+                )
+            } }
+        }.distinct()
+        val marks = models.crops(img, window, all.map(format::crop))
+        return all.indices.maxByOrNull { CROP_WEIGHT * marks[it] + RULE_WEIGHT * rate(format.crop(all[it]), scene, subject) }?.let(all::get) ?: f
     }
 
     /**
@@ -108,15 +149,14 @@ class Composer(private val models: Models) {
         class Cut(val x: Float, val y: Float, val zoom: Float) {
             val frame = format.cut(img.width, img.height, x, y, zoom)
             val rule = rate(frame, scene, subject) - 1.5f * (zoom - 1)
-            val score by lazy { BEAUTY_WEIGHT * models.beauty(img, frame) + RULE_WEIGHT * rule }
         }
         val steps = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
-        fun cuts(vararg zooms: Float) = zooms.flatMap { z -> steps.flatMap { x -> steps.map { y -> Cut(x, y, z) } } }
-            .distinctBy { it.frame }.sortedByDescending { it.rule }.take(6)
-
-        val wide = cuts(1f, 1.12f, 1.25f).maxBy { it.score }
+        val all = floatArrayOf(1f, 1.12f, 1.25f, 1.4f, 1.6f, 1.85f).flatMap { z -> steps.flatMap { x -> steps.map { y -> Cut(x, y, z) } } }.distinctBy { it.frame }
+        val marks = models.crops(img, Frame.FULL, all.map { it.frame })
+        val scores = all.indices.associate { all[it] to CROP_WEIGHT * marks[it] + RULE_WEIGHT * all[it].rule }
+        val wide = all.filter { it.zoom < 1.3f }.maxBy(scores::getValue)
         // Näher dran nur, wenn das Bild dabei nicht schlechter wird
-        val close = cuts(1.4f, 1.6f, 1.85f).filter { it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull { it.score }?.takeIf { it.score > wide.score - 1.3f } ?: wide
+        val close = all.filter { it.zoom > 1.3f && it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull(scores::getValue)?.takeIf { scores.getValue(it) > scores.getValue(wide) - 1.8f } ?: wide
         val traits = traitsOf(img)
         val mood = moodOf(traits, segments, scene)
         return withAuto(looksFor(mood, traits)).mapIndexed { i, (look, amount) ->
@@ -142,11 +182,12 @@ class Composer(private val models: Models) {
             val steps = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
             steps.flatMap { x -> steps.map { y -> Fresh.Crop(x, y, z, Frame((1 - size) * (x + 1) / 2, (1 - size) * (y + 1) / 2, size, size)) } }
         }.filter { c -> scene.subjects.all { safe(c.frame, it) } }
-            .map { it to rate(it.frame, scene, subject) }.sortedByDescending { it.second }.take(5)
-            .filter { it.second > rule0 }
-        val beauty0 = if (best.isEmpty()) 0f else models.beauty(img, Frame.FULL)
-        val crop = best.map { (c, rule) -> c to BEAUTY_WEIGHT * (models.beauty(img, c.frame) - beauty0) + RULE_WEIGHT * (rule - rule0) }
-            .maxByOrNull { it.second }?.takeIf { it.second > SURE_GAIN }?.first
+            .map { it to rate(it.frame, scene, subject) }.filter { it.second > rule0 }
+        val marks = if (best.isEmpty()) FloatArray(1) else models.crops(img, Frame.FULL, listOf(Frame.FULL) + best.map { it.first.frame })
+        // Drei Meinungen müssen passen: die Fotoregeln, das Ausschnitt-Netz und die Gestaltungsnote
+        val crop = best.mapIndexed { i, (c, rule) -> c to CROP_WEIGHT * (marks[i + 1] - marks[0]) + RULE_WEIGHT * (rule - rule0) }
+            .filterIndexed { i, (_, gain) -> marks[i + 1] > marks[0] && gain > SURE_GAIN }.maxByOrNull { it.second }?.first
+            ?.takeIf { models.beauty(img, it.frame) > models.beauty(img, Frame.FULL) - 0.01f }
         return Fresh(withAuto(looksFor(mood, traits)), crop, mood)
     }
 
@@ -225,13 +266,14 @@ class Composer(private val models: Models) {
 
         val strongest = s.subjects.firstOrNull()?.strength ?: 0f
         if (subject != null) score += subjectScore(f, subject) - 2f * (strongest - subject.strength) else {
-            // Viel Interessantes auf wenig Fläche, Schwerpunkt auf Drittel oder Mitte
+            // Viel Interessantes auf wenig Fläche, Schwerpunkt auf dem Goldenen Schnitt oder in der Mitte.
+            // Gemessen an 17 000 von Menschen benoteten Ausschnitten passt Gold klar besser als die Drittelregel
             score += 0.8f * sqrt(captured) + 1.0f * min(density, 6f) / 6f + 0.4f * min(1f, (f.zoom - 1f) / 1.6f)
             val (cx, cy) = s.interest.centroid(f)
             val px = (cx - f.left) / f.width
             val py = (cy - f.top) / f.height
-            score += 0.35f * bell(min(abs(px - 0.5f), min(abs(px - 1 / 3f), abs(px - 2 / 3f))), 0.09f)
-            score += 0.25f * bell(min(abs(py - 0.55f), abs(py - 2 / 3f)), 0.12f)
+            score += 0.35f * bell(min(abs(px - 0.5f), min(abs(px - Grid.GOLD), abs(px - 1 + Grid.GOLD))), 0.09f)
+            score += 0.25f * bell(min(abs(py - 0.52f), abs(py - 1 + Grid.GOLD)), 0.12f)
             score += 0.15f * s.depth(f)
             // Steht ein klares Motiv im Bild, dann gehört die Aufmerksamkeit ihm
             score -= 2.2f * strongest
@@ -241,14 +283,18 @@ class Composer(private val models: Models) {
             val y = (h.y - f.top) / f.height
             if (y in 0f..1f) {
                 // Spannender Himmel bekommt zwei Drittel, langweiliger nur eins
-                val best = if (s.skyWorth) abs(y - 0.64f) else min(abs(y - 1 / 3f), abs(y - 0.45f) + 0.03f)
+                val best = if (s.skyWorth) abs(y - 1 + Grid.GOLD) else min(abs(y - Grid.GOLD), abs(y - 0.48f) + 0.03f)
                 score += (if (subject == null) 0.6f else 0.25f) * h.strength * bell(best, 0.08f)
                 if (y < 0.12f || y > 0.88f) score -= 0.4f * h.strength
             }
         }
 
-        // Ruhiger Rand; oben abgeschnittene Dächer und Gipfel fallen am stärksten auf
-        score -= 0.3f * min(s.interest.edgeShare(f), 1.5f)
+        // Linien, die vom Rand ins Bild führen: ein kleiner Bonus, denn allein machen sie noch kein gutes Foto
+        val lead = s.lines.maxOfOrNull { l -> l.within(f)?.leading()?.let { it.strength * min(1f, it.length / 0.6f) } ?: 0f } ?: 0f
+        score += (if (subject == null) 0.5f else 0.2f) * lead
+
+        // Ruhiger Rand: laut den Noten das Wichtigste überhaupt; oben abgeschnittene Dächer und Gipfel fallen am stärksten auf
+        score -= EDGE * min(s.interest.edgeShare(f), 1.5f)
         if (subject == null) score -= 0.7f * min(s.interest.cutAtTop(f), 1f)
         score -= 1.5f * max(0f, s.flat.mean(f) - 0.40f)
         // Eine halbe Wiese oder Straße im Bild macht jedes Foto langweilig
@@ -289,7 +335,7 @@ class Composer(private val models: Models) {
             else if (m.motif in CLOSER) score -= NEAR * max(0f, min(0.40f, 5f * max(b.width, b.height)) - rel)
         }
         val sx = (b.centerX - f.left) / f.width
-        score += 0.5f * bell(min(abs(sx - 0.5f), min(abs(sx - 0.36f), abs(sx - 0.64f))), 0.07f)
+        score += 0.5f * bell(min(abs(sx - 0.5f), min(abs(sx - Grid.GOLD), abs(sx - 1 + Grid.GOLD))), 0.07f)
         return score
     }
 
@@ -333,14 +379,23 @@ class Composer(private val models: Models) {
         const val CLOSER_ZOOM = 2.4f
         const val CLOSER_GAIN = 0.8f
 
+        /** Abzug für Unruhe am Bildrand. */
+        const val EDGE = 0.7f
+
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
         const val FINALISTS = 24
         const val BEAUTY_WEIGHT = 9f
         const val RULE_WEIGHT = 1f
 
+        /** Gewicht des Ausschnitt-Netzes gegen die Regeln; gemessen an Fotos mit Noten von Menschen. */
+        const val CROP_WEIGHT = 2.5f
+
+        /** Ab hier zeigen zwei Rahmen dieselbe Stelle. */
+        const val SAME_PLACE = 0.45f
+
         /** So viel besser muss ein Zuschnitt beim Auffrischen mindestens sein. */
-        const val SURE_GAIN = 0.7f
+        const val SURE_GAIN = 1f
     }
 }
 
@@ -419,6 +474,7 @@ class Scene(
     private val clipped: HeatMap,
     val horizon: Horizon?,
     val subjects: List<Subject>,
+    val lines: List<Line> = emptyList(),
 ) {
     val interestTotal = max(interest.total(), 1e-3f)
 
@@ -560,7 +616,7 @@ class Scene(
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] < 0.14f) 1f else 0f }),
                 HeatMap(W, H, clutter), HeatMap(W, H, FloatArray(n) { i -> if (cls[i] in GROUND) 1f else 0f }), HeatMap(W, H, blocked(cls, calm)), HeatMap(W, H, warm), HeatMap(W, H, l),
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] > 0.97f) 1f else 0f }),
-                findHorizon(l, u, v), subjects,
+                findHorizon(l, u, v), subjects, Lines.find(img),
             )
         }
 

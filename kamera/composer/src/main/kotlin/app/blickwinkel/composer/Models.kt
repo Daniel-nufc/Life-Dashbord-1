@@ -29,12 +29,13 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /**
- * Die fünf KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
+ * Die sechs KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
  * - U²-Net-p: Wo schaut man zuerst hin?
  * - YOLOX-nano: Menschen, Tiere, Autos, Gegenstände
  * - PP-MobileSeg: Was ist was? (Baum, Haus, Himmel, Statue … 150 Klassen)
  * - OWL-ViT: findet frei beschriebene Dinge, die in keiner festen Liste stehen (Adventskranz, Torte, Gitarre …)
- * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto?
+ * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto? Gut, um verschiedene Stellen zu vergleichen
+ * - GAIC (MobileNetV2): Welcher Ausschnitt derselben Stelle ist der beste? Gelernt aus Noten von Menschen
  */
 class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
@@ -46,6 +47,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val detector = env.createSession(files.read("yolox.onnx"), options)
     private val segmenter = env.createSession(files.read("segment.onnx"), options)
     private val beauty = env.createSession(files.read("beauty.onnx"), options)
+    private val cropper = env.createSession(files.read("crop.onnx"), options)
     private val positions = floats(files.read("beauty_pos.bin"))
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
@@ -242,7 +244,35 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         }
     }
 
+    /**
+     * Noten für viele Ausschnitte derselben Stelle auf einmal, etwa 1 bis 5. Vergleichbar nur innerhalb eines Aufrufs.
+     * Das Netz sieht [window] und kennt nur Ausschnitte, die davon ein gutes Stück füllen.
+     */
+    fun crops(img: RgbImage, window: Frame, frames: List<Frame>): FloatArray {
+        val pw = window.width * img.width
+        val ph = window.height * img.height
+        val k = CROP_SIZE / minOf(pw, ph)
+        val w = maxOf(1, Math.round(pw * k / 32)) * 32
+        val h = maxOf(1, Math.round(ph * k / 32)) * 32
+        val boxes = FloatArray(frames.size * 4)
+        frames.forEachIndexed { i, f ->
+            boxes[i * 4] = (f.left - window.left) / window.width * w
+            boxes[i * 4 + 1] = (f.top - window.top) / window.height * h
+            boxes[i * 4 + 2] = (f.right - window.left) / window.width * w
+            boxes[i * 4 + 3] = (f.bottom - window.top) / window.height * h
+        }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(planes(img.resample(window, w, h))), longArrayOf(1, 3, h.toLong(), w.toLong())).use { image ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(boxes), longArrayOf(frames.size.toLong(), 4)).use { b ->
+                cropper.run(mapOf("image" to image, "boxes" to b)).use { r ->
+                    val buf = (r[0] as OnnxTensor).floatBuffer
+                    return FloatArray(buf.remaining()).also { buf.get(it) }
+                }
+            }
+        }
+    }
+
     override fun close() {
+        cropper.close()
         spotter.close()
         saliency.close()
         detector.close()
@@ -254,6 +284,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         const val SALIENCY_SIZE = 320
         const val SEGMENT_SIZE = 128
         private const val SPOT_SIZE = 768
+        private const val CROP_SIZE = 256f
         private const val PATCH = 14
         private const val GRID_W = 18
         private const val GRID_H = 24

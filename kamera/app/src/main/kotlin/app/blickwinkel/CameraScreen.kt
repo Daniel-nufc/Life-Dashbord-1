@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -87,8 +88,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Tip
@@ -97,6 +100,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
+import kotlinx.coroutines.delay
 
 val Yellow = Color(0xFFFFD60A)
 val Green = Color(0xFF4ADE5B)
@@ -120,6 +124,11 @@ data class CameraUi(
     /** Genauer Name des Motivs, z. B. „Adventskranz“. */
     val name: String? = null,
     val tour: TourView? = null,
+    /** Horizont und Linien, die ins Bild führen, bezogen auf den Rahmen. */
+    val lines: List<Line> = emptyList(),
+    /** Wo das Motiv im Rahmen sitzt; danach dreht sich die Goldene Spirale. */
+    val heart: Pair<Float, Float>? = null,
+    val grid: Grid = Grid.GOLDEN,
 )
 
 /** Laufender Rundumblick: wie viele Richtungen schon angeschaut und was dort zu finden war, das Schönste zuerst. */
@@ -148,6 +157,7 @@ class CameraActions(
     val flipCamera: () -> Unit = {},
     val pro: (Pro) -> Unit = {},
     val tour: () -> Unit = {},
+    val grid: () -> Unit = {},
 )
 
 private enum class Sheet { NONE, POSES, PRO }
@@ -163,6 +173,7 @@ fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
     Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
     Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"
+    Hint.TAKEN -> "Das hast du schon. Dreh dich weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
 
@@ -191,7 +202,11 @@ fun motifText(m: Motif?) = when (m) {
 
 @Composable
 fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -> Unit) {
-    var grid by remember { mutableStateOf(true) }
+    var gridName by remember { mutableStateOf(false) }
+    LaunchedEffect(gridName, ui.grid) {
+        if (gridName) delay(1400)
+        gridName = false
+    }
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     var pose by remember { mutableStateOf<Pose?>(null) }
     var mirrored by remember { mutableStateOf(false) }
@@ -203,7 +218,10 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
             if (ui.front) Spacer(Modifier.size(48.dp))
             else RoundButton(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, "Blitz", ui.flash, actions.flash)
             Text("Blickwinkel", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            RoundButton(Icons.Rounded.Grid3x3, "Raster", grid, { grid = !grid })
+            RoundButton(Icons.Rounded.Grid3x3, "Hilfslinien", ui.grid != Grid.OFF, {
+                gridName = true
+                actions.grid()
+            })
         }
         // Vorschau genau im Fotoformat 3:4, damit Rahmen und Foto übereinstimmen
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.TopCenter) {
@@ -214,7 +232,11 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -
                     ui.frozen?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     ShutterFlash()
                 } else {
-                    Overlay(ui, grid, pose, mirrored, actions)
+                    Overlay(ui, pose, mirrored, actions)
+                    if (gridName) Text(
+                        ui.grid.title, Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
+                        color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    )
                     // Bei einer Pose steht dort schon ihr eigener Rat
                     if (pose == null && ui.tip != null && ui.view.phase in setOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY)) Text(
                         ui.tip.text,
@@ -420,12 +442,15 @@ private fun ZoomBar(ui: CameraUi, onZoom: (Float) -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun Overlay(ui: CameraUi, grid: Boolean, pose: Pose?, mirrored: Boolean, actions: CameraActions) {
+private fun Overlay(ui: CameraUi, pose: Pose?, mirrored: Boolean, actions: CameraActions) {
     val measurer = rememberTextMeasurer()
     val loop = rememberInfiniteTransition(label = "loop")
     val dash by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(700, easing = LinearEasing)), label = "dash")
     val sweep by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "sweep")
     var own by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
+    // Sitzt der Ausschnitt, wachsen die gefundenen Linien nacheinander ins Bild
+    val shown = ui.view.phase == Phase.READY && ui.lines.isNotEmpty()
+    val grow by animateFloatAsState(if (shown) 1f else 0f, if (shown) tween(1500) else tween(150), label = "linien")
     val act by rememberUpdatedState(actions)
     val view by rememberUpdatedState(ui)
 
@@ -473,7 +498,9 @@ private fun Overlay(ui: CameraUi, grid: Boolean, pose: Pose?, mirrored: Boolean,
             val h = size.height * ui.format.keepHeight
             val inside = Rect(Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h))
             outside(inside)
-            if (grid) grid(inside)
+            // Beim Suchen und Führen dezent, damit der gelbe Rahmen auffällt
+            grid(inside, ui.grid, ui.heart, if (ui.view.phase == Phase.READY) 0.5f else 0.3f)
+            if (grow > 0f && ui.grid != Grid.OFF) leading(ui, grow, dash)
             pose?.let { p ->
                 val box = if (p.group == PoseGroup.CLOSE) Rect(inside.left, inside.top + h * 0.12f, inside.right, inside.bottom)
                 else Rect(inside.left + w * 0.05f, inside.top + h * 0.14f, inside.right - w * 0.05f, inside.bottom - h * 0.06f)
@@ -530,13 +557,38 @@ private fun DrawScope.outside(r: Rect) {
     }
 }
 
-private fun DrawScope.grid(r: Rect) {
-    val c = Color.White.copy(alpha = 0.28f)
-    for (i in 1..2) {
-        val x = r.left + r.width * i / 3
-        val y = r.top + r.height * i / 3
-        drawLine(c, Offset(x, r.top), Offset(x, r.bottom), 1.dp.toPx())
-        drawLine(c, Offset(r.left, y), Offset(r.right, y), 1.dp.toPx())
+private fun DrawScope.grid(r: Rect, grid: Grid, heart: Pair<Float, Float>?, alpha: Float) {
+    // Dunkler Saum, damit die Linien auch vor hellem Himmel zu sehen sind
+    for (l in grid.lines(r.width / r.height, heart)) {
+        val path = Path().apply {
+            l.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(r.left + x * r.width, r.top + y * r.height) else lineTo(r.left + x * r.width, r.top + y * r.height) }
+        }
+        drawPath(path, Color.Black.copy(alpha = alpha * 0.35f), style = Stroke(2.5.dp.toPx()))
+        drawPath(path, Color.White.copy(alpha = alpha), style = Stroke(1.dp.toPx()))
+    }
+}
+
+/** Gestrichelte Linien, die das Auge ins Bild führen, mit Pfeil nach innen; der Horizont ohne Pfeil. Sie wandern mit dem Bild mit. */
+private fun DrawScope.leading(ui: CameraUi, grow: Float, dash: Float) {
+    val v = ui.view
+    fun at(x: Float, y: Float) = Offset(center.x * (1 + v.x) + (x - 0.5f) * size.width * v.size, center.y * (1 + v.y) + (y - 0.5f) * size.height * v.size)
+    val seg = 7.dp.toPx()
+    ui.lines.forEachIndexed { i, l ->
+        val part = (grow * ui.lines.size - i).coerceIn(0f, 1f)
+        if (part == 0f) return@forEachIndexed
+        val a = at(l.x1, l.y1)
+        val b = a + (at(l.x2, l.y2) - a) * part
+        val effect = PathEffect.dashPathEffect(floatArrayOf(seg, seg), if (l.level) 0f else -dash * 2 * seg)
+        drawLine(Color.Black.copy(alpha = 0.35f), a, b, 4.5.dp.toPx(), StrokeCap.Round, effect)
+        drawLine(Color.White, a, b, 2.5.dp.toPx(), StrokeCap.Round, effect)
+        if (!l.level && (b - a).getDistance() > 1f) {
+            val back = (a - b) / (b - a).getDistance() * 13.dp.toPx()
+            for (side in floatArrayOf(-0.5f, 0.5f)) {
+                val tip = b + Offset(back.x - side * 1.2f * back.y, back.y + side * 1.2f * back.x)
+                drawLine(Color.Black.copy(alpha = 0.35f), b, tip, 4.5.dp.toPx(), StrokeCap.Round)
+                drawLine(Color.White, b, tip, 2.5.dp.toPx(), StrokeCap.Round)
+            }
+        }
     }
 }
 

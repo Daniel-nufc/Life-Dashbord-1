@@ -132,4 +132,30 @@ class ComposerTest {
             }
         }
     }
+
+    @Test
+    fun `jeder Vorschlag zeigt eine andere Stelle`() = loadModels().use { m ->
+        val s = scene(Detection(Motif.ANIMAL, 0.9f, Frame(0.2f, 0.55f, 0.12f, 0.14f)), Detection(Motif.FLOWER, 0.7f, Frame(0.7f, 0.6f, 0.12f, 0.12f))) { _, y -> if (y < 0.5f) 2 else 9 }
+        val all = Composer(m).suggest(RgbImage(300, 400, IntArray(300 * 400) { if (it / 300 < 200) 0xFF90B0E0.toInt() else 0xFF50803C.toInt() }), s, 6f, 4)
+        assertTrue(all.isNotEmpty())
+        for (i in all.indices) for (j in 0 until i) assertTrue(all[i].frame.nested(all[j].frame) < 0.5f, "${all[i].frame} steckt in ${all[j].frame}")
+        assertEquals(all.count { it.motif == Motif.ANIMAL }.coerceAtMost(1), all.count { it.motif == Motif.ANIMAL })
+    }
+
+    @Test
+    fun `das Ausschnitt-Netz mag das Motiv ganz im Bild`() = loadModels().use { m ->
+        val img = RgbImage(300, 400, IntArray(300 * 400) { i ->
+            val x = i % 300 - 150
+            val y = i / 300 - 210
+            if (x * x + y * y < 45 * 45) 0xFFD03020.toInt() else if (i / 300 < 240) 0xFF9CC4EC.toInt() else 0xFF4E7A3A.toInt()
+        })
+        val (whole, cut) = m.crops(img, Frame.FULL, listOf(Frame.centered(0.5f, 0.52f, 0.75f), Frame(0.5f, 0f, 0.5f, 0.5f))).toList()
+        assertTrue(whole > cut + 0.3f, "$whole / $cut")
+    }
+
+    @Test
+    fun `nested erkennt dieselbe Stelle aus anderem Abstand`() {
+        assertEquals(1f, Frame.centered(0.5f, 0.5f, 0.8f).nested(Frame.centered(0.5f, 0.5f, 0.2f)), 0.001f)
+        assertEquals(0f, Frame(0f, 0f, 0.3f, 0.3f).nested(Frame(0.5f, 0.5f, 0.3f, 0.3f)), 0.001f)
+    }
 }

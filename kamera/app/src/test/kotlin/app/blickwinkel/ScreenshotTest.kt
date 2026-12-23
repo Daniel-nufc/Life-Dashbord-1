@@ -33,6 +33,8 @@ import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Grid
+import app.blickwinkel.composer.Lines
 import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
@@ -113,6 +115,49 @@ class ScreenshotTest {
         rule.onNodeWithText("Adventskranz · Lampe · Pflanze").assertExists()
         ui = ui.copy(tour = null, name = "Adventskranz", motif = Motif.DECOR, view = v)
         shot("9_kranz")
+    }
+
+    @Test
+    fun hilfslinien() {
+        rule.mainClock.autoAdvance = false
+        val lines = Lines.guiding(Lines.find(PhotoStore.rgb(Bitmap.createScaledBitmap(photo, 300, 400, true))))
+        var ui by mutableStateOf(CameraUi(GuideView(Phase.GUIDING, Hint.LEFT, 1f, 0f, 0f, 0.9f, 1f), lines = lines, heart = 0.7f to 0.7f))
+        rule.setContent {
+            CameraScreen(ui, CameraActions(grid = { ui = ui.copy(grid = ui.grid.next()) })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        rule.mainClock.advanceTimeBy(200)
+        ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 1f, 0f, 0f, 1f, 1f))
+        rule.mainClock.advanceTimeBy(1800)
+        for (g in Grid.entries) {
+            assertEquals(g, ui.grid)
+            shot("50_linien_${g.name.lowercase()}")
+            rule.onNodeWithContentDescription("Hilfslinien").performClick()
+            rule.mainClock.advanceTimeBy(100)
+            rule.onNodeWithText(g.next().title).assertExists()
+            rule.mainClock.advanceTimeBy(1700)
+            rule.onNodeWithText(g.next().title).assertDoesNotExist()
+        }
+        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.TAKEN, 1f), lines = emptyList())
+        shot("51_schon_gemacht")
+        rule.onNodeWithText("Das hast du schon. Dreh dich weiter").assertExists()
+    }
+
+    @Test
+    fun `Teilen legt kein zweites Foto in die Galerie`() = runBlocking {
+        val context = rule.activity
+        val uri = PhotoStore.share(context, Bitmap.createBitmap(40, 50, Bitmap.Config.ARGB_8888))
+        assertEquals(context.packageName + ".teilen", uri.authority)
+        val folder = File(context.cacheDir, "teilen")
+        assertEquals(1, folder.listFiles()!!.size)
+        // Alte Dateien verschwinden beim nächsten Teilen
+        folder.listFiles()!!.single().setLastModified(System.currentTimeMillis() - 7_200_000)
+        val next = PhotoStore.share(context, Bitmap.createBitmap(40, 50, Bitmap.Config.ARGB_8888))
+        assertEquals(listOf(next.lastPathSegment!!.substringAfterLast('/')), folder.listFiles()!!.map { it.name })
+        assertNotNull(context.contentResolver.openInputStream(next).use { BitmapFactory.decodeStream(it) })
+        val original = android.net.Uri.parse("content://media/external/images/media/1")
+        assertFalse("noch nie gespeichert", Library.isSaved(context, original, Edit()))
+        Library.saved(context, original, Edit(), android.net.Uri.parse("content://media/external/images/media/999"))
+        assertFalse("Datei ist gelöscht", Library.isSaved(context, original, Edit()))
     }
 
     @Test

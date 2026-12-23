@@ -13,6 +13,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | KI-Modelle ansprechen (ONNX Runtime) | `composer/…/Models.kt` |
 | Führung: Rahmen klebt per Bewegungssensor in der Welt, Zoomfahrt, Hinweise | `composer/…/Guide.kt` |
 | Filter: `Grade` (Rezept), `Look` (Auswahl und Auto), `Developer` (Berechnung) | `composer/…/Look.kt` |
+| Linien im Bild finden (Horizont, Wege, Hänge) und Hilfslinien im Sucher | `composer/…/Lines.kt`, `Grid.kt` |
 | Schutz vor Überbelichtung | `composer/…/LightGuard.kt` |
 | Geradestellen aus der Handylage | `composer/…/Level.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
@@ -36,7 +37,7 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
-3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Drittel oder Mitte, Horizont; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`).
+3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand.
 4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
 5. **Motiv ragt aus dem Bild?** (`cutOff`) → automatisch mit dem Weitwinkel noch mal suchen.
 
@@ -57,6 +58,8 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
 | `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
+
+| `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
 Android SDK wie in der `CLAUDE.md` im Hauptordner einrichten, `sdk.dir` in `kamera/local.properties`.
@@ -99,7 +102,19 @@ Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aus
 - `Grade.neutral` rechnet den Farbstich des Lichts heraus (gelbe Lampen, blauer Schatten). Neue Filter: Klar, Frisch, Wald, Lecker.
 - Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir` zeigt Original, Auto und die vier Filter nebeneinander. Immer mit gemischten Fotos ansehen (drinnen, Nacht, Schnee, Essen, Haut).
 
+## Was ein Foto schön macht (seit 1.2, gemessen)
+Geprüft an 200 Fotos mit 17 000 Ausschnitten, die Menschen benotet haben (GAIC-Datensatz, nur zum Messen, nicht in der App). Zusammenhang mit der Note, 1 = perfekt:
+Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 · Goldener Schnitt 0,34 · Drittelpunkt 0,18 · Linien allein etwa 0.
+- Darum: Gold statt Drittel in `rate`, Abzug für unruhigen Rand mehr als verdoppelt (`EDGE`), Linien nur als kleiner Bonus. Die Gestaltungs-KI (`beauty`) vergleicht verschiedene Stellen, für den genauen Rahmen taugt sie kaum (0,17).
+- Hilfslinien (Knopf oben rechts, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, wachsen die gefundenen Linien als gestrichelte Pfeile ins Bild. Keine Texte daran, das will Daniel nicht.
+
 ## Stand
+Version 1.2: Daniel bekam fast jedes Foto zweimal. Auf dem Gerät noch nicht geprüft. Vier Ursachen, alle behoben:
+- Naher und weiter Rahmen derselben Stelle galten als zwei Vorschläge (`Composer.same`; in Testsuchen 104 von 148, jetzt 2 von 93 beim zweiten Vorschlag).
+- Der zweite Blick lief auch, wenn das Motiv schon klar war (jetzt nur bei `Suggestion.open`).
+- Nach dem Foto schlug die Suche dieselbe Stelle wieder vor. Jetzt merkt sich `Guide.remember` die Richtung für zwei Minuten: „Das hast du schon. Dreh dich weiter“. Stern, Zoom, Format und Rundum löschen das Gedächtnis.
+- Teilen und Insta legten jedes Mal eine Kopie in die Galerie. Jetzt geht das über den Zwischenspeicher (`PhotoStore.share`, FileProvider), und zweimal Speichern derselben Fassung ergibt nur eine Datei (`Library.isSaved`). Original und gespeicherte Fassung liegen weiter beide in der Galerie.
+- Erkennung: erster Vorschlag trifft 39 statt 34 von 79 Alltagsfotos.
 Version 1.1: Versteckte Motive (Daniels Wunsch nach einem Video, in dem im Weitwinkel nur Palmen und Pier zu ahnen sind und erst aus der Nähe ein Musiker auftaucht). Auf dem Gerät noch nicht geprüft, vor allem der zweite Blick und die Dauer der Suche.
 - Suche: Kleines in der Ferne bekommt einen engen Rahmen (`CLOSER`, `NEAR`), feine Umrisse vor hellem Himmel zählen als interessant (`outline`), die Dinge-Erkennung sieht in 16 kleine Kacheln, wenn sonst nichts Deutliches da ist, und 33 neue Wörter für draußen.
 - Zweiter Blick: Führt ein Vorschlag um mehr als das 2,2-Fache heran, wertet `CameraEngine.lookCloser` am Ziel noch einmal aus (`Composer.closer`). Weitergeführt wird nur zu Mensch, Tier, Statue, Boot usw. und nur bei klarem Gewinn (`Guide.refine`). Abdrücken geht jederzeit, von Hand verschoben wird nichts mehr umgelenkt.

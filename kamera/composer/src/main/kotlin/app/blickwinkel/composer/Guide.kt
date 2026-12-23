@@ -19,7 +19,7 @@ data class Lens(val tanX: Float, val tanY: Float) {
 
 enum class Phase { IDLE, STEADY, SEARCHING, GUIDING, ZOOMING, READY }
 
-enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, STRAIGHTEN, LOOK_AROUND, READY }
+enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, STRAIGHTEN, LOOK_AROUND, TAKEN, READY }
 
 /** Was gerade gezeichnet wird. Positionen in halben Bildschirmen: 0 = Mitte, -1/1 = Rand (y nach unten). */
 data class GuideView(
@@ -72,6 +72,11 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var seen = false
     private var scoutFrom: FloatArray? = null
     private var scoutSince = 0L
+    private var patient = false
+
+    /** Schon fotografiert: Richtung im Raum, halbe Bildbreite (Tangens), Motiv und Zeit. */
+    private class Shot(val ray: FloatArray, val half: Float, val motif: Motif?, val at: Long)
+    private val shots = ArrayDeque<Shot>()
 
     fun reset(nowMs: Long, zoomTo: Float = baseZoom) {
         baseZoom = zoomTo
@@ -93,10 +98,34 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     }
 
     /** Hier gibt es nichts Starkes: weiterschwenken lassen und in einer neuen Richtung wieder suchen. */
-    fun lookAround(nowMs: Long) {
+    fun lookAround(nowMs: Long, taken: Boolean = false) {
         go(Phase.IDLE, nowMs)
+        patient = taken
         scoutFrom = lastR?.copyOf()
         scoutSince = nowMs
+    }
+
+    /** Dieses Foto ist im Kasten, die Suche soll dieselbe Stelle nicht gleich wieder zeigen. */
+    fun remember(r: FloatArray, atZoom: Float, motif: Motif?, nowMs: Long) {
+        shots += Shot(toWorld(r, ray(0f, 0f, atZoom)), lens.tanX / atZoom, motif, nowMs)
+        if (shots.size > 12) shots.removeFirst()
+    }
+
+    fun forget() = shots.clear()
+
+    /** Zeigt [s] (im Bild bei Lage [r] und Zoom [atZoom]) etwas, das gerade erst fotografiert wurde, egal ob näher oder weiter? */
+    fun taken(s: Suggestion, r: FloatArray, atZoom: Float, nowMs: Long): Boolean {
+        val frame = s.frame
+        shots.removeAll { nowMs - it.at > MEMORY_MS }
+        val d = toWorld(r, ray(frame.centerX * 2 - 1, frame.centerY * 2 - 1, atZoom))
+        val half = lens.tanX / atZoom * frame.width
+        return shots.any { old ->
+            val dot = (d[0] * old.ray[0] + d[1] * old.ray[1] + d[2] * old.ray[2]).coerceIn(-1f, 1f)
+            val off = Math.tan(acos(dot.toDouble()).coerceAtMost(1.5)).toFloat()
+            // Nur ein kleines anderes Motiv, das vorher in der weiten Ansicht unterging, ist ein neues Foto
+            val hidden = !s.open && s.motif != old.motif && half < old.half / 2.2f
+            off < 0.7f * max(half, old.half) && !hidden
+        }
     }
 
     /** [frame] bezieht sich auf das Bild bei Lage [r] und Zoom [atZoom]. */
@@ -139,7 +168,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         val waiting = phase == Phase.STEADY || (phase == Phase.IDLE && auto)
         val from = scoutFrom
         val now = lastR
-        if (from != null && now != null && angle(from, now) < SCOUT_DEGREES && nowMs - scoutSince < SCOUT_MS) return false
+        if (from != null && now != null && angle(from, now) < SCOUT_DEGREES && nowMs - scoutSince < (if (patient) PATIENT_MS else SCOUT_MS)) return false
         return waiting && steadySince >= 0 && nowMs - steadySince > STEADY_MS
     }
 
@@ -159,7 +188,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         if (phase == Phase.IDLE || phase == Phase.STEADY || phase == Phase.SEARCHING) {
             val hint = when {
                 phase == Phase.SEARCHING -> Hint.SEARCHING
-                scoutFrom != null -> Hint.LOOK_AROUND
+                scoutFrom != null -> if (patient) Hint.TAKEN else Hint.LOOK_AROUND
                 phase == Phase.STEADY || auto -> Hint.HOLD_STILL
                 else -> Hint.POINT
             }
@@ -263,5 +292,11 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         const val MAX_STEADY_SPEED = 7f
         const val SCOUT_DEGREES = 18f
         const val SCOUT_MS = 4000L
+
+        /** Alles hier ist schon fotografiert: so lange aufs Weiterdrehen warten. */
+        const val PATIENT_MS = 20_000L
+
+        /** So lange gilt ein Foto als schon gemacht. */
+        const val MEMORY_MS = 120_000L
     }
 }

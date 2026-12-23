@@ -57,6 +57,7 @@ import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.withAuto
+import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
@@ -164,6 +165,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var pro by mutableStateOf(Pro())
         private set
     var limits by mutableStateOf(ProLimits())
+        private set
+
+    /** Horizont und Linien, die ins Bild führen, bezogen auf den Rahmen. */
+    var lines by mutableStateOf<List<Line>>(emptyList())
+        private set
+    /** Wo das Motiv im Rahmen sitzt. */
+    var heart by mutableStateOf<Pair<Float, Float>?>(null)
         private set
 
     /** Kleiner Rat zum aktuellen Vorschlag. */
@@ -300,6 +308,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     fun changeFormat(f: Format) {
         format = f
+        guide.forget()
         // Ein neues Format braucht einen neuen Vorschlag, ein selbst gezogener Rahmen bleibt
         if (suggestions.isNotEmpty()) restart()
     }
@@ -429,6 +438,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } ?: return
         scope.launch(Dispatchers.Main) {
             if (id != searchId || capturing || guide.phase != Phase.READY || guide.zoom != zoom) return@launch
+            if (guide.taken(s, r, zoom, SystemClock.uptimeMillis())) return@launch
+            lines = s.lines
+            heart = s.heart
             motif = s.motif
             motifName = s.name
             tip = Tip.HIDDEN
@@ -443,8 +455,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** Zeigt den besten Vorschlag – oder schaut weiter, wenn hier noch nichts Gutes ist. */
-    private fun present(f: Found) {
+    private fun present(all: Found) {
         val now = SystemClock.uptimeMillis()
+        // Was gerade erst fotografiert wurde, kommt nicht gleich noch mal, auch nicht näher oder weiter weg
+        val fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
+        if (fresh.isEmpty()) {
+            if (widened) guide.reset(now, 1f)
+            guide.lookAround(now, taken = true)
+            return
+        }
+        val f = Found(fresh, all.pose, all.zoom)
         val wide = zoomRange.start
         tour?.let { t ->
             t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
@@ -485,6 +505,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (tour != null) return finishTour()
         if (capturing || composer == null) return
         searchId++
+        guide.forget()
         guide.reset(SystemClock.uptimeMillis(), 1f)
         clearTarget()
         tour = Tour()
@@ -509,10 +530,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
         motif = s.motif
         motifName = s.name
+        lines = s.lines
+        heart = s.heart
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
         tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f)
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
-        distant = s.frame.zoom > DISTANT && !front
+        // Ist das Motiv schon klar, wäre ein zweiter Blick nur dasselbe Foto von näher dran
+        distant = s.frame.zoom > DISTANT && s.open && !front
         focus(s.frame.centerX, s.frame.centerY)
         // Heller Himmel: etwas dunkler, sonst wird er weiß
         exposure(s.exposure)
@@ -532,6 +556,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         stopTour()
         suggestions = emptyList()
         distant = false
+        lines = emptyList()
+        heart = null
         motif = null
         motifName = null
         tip = null
@@ -544,6 +570,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun adjust(dx: Float, dy: Float, scale: Float) {
         // Wer selbst Hand anlegt, will nicht mehr umgelenkt werden: auch ein laufender zweiter Blick zählt nicht mehr
         distant = false
+        lines = emptyList()
         searchId++
         guide.adjust(dx, dy, scale, zoomRange.endInclusive)
     }
@@ -551,6 +578,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun toggleAi() {
         val now = SystemClock.uptimeMillis()
         searchId++
+        // Wer selbst tippt, will hier wirklich noch mal suchen
+        guide.forget()
         if (guide.phase == Phase.IDLE && !auto) {
             auto = true
             guide.auto = true
@@ -564,10 +593,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     fun zoomTo(ratio: Float) {
+        guide.forget()
         searchId++
         guide.reset(SystemClock.uptimeMillis(), ratio.coerceIn(zoomRange))
         clearTarget()
     }
+
+    /** Nach einer Pause stimmen die gemerkten Richtungen nicht mehr. */
+    fun forgetShots() = guide.forget()
 
     /** Nach dem Foto wieder von vorn. */
     fun restart() {
@@ -583,6 +616,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scoutCount = 0
         widened = false
         distant = false
+        lines = emptyList()
+        heart = null
         motif = null
         motifName = null
         tip = null
@@ -719,12 +754,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = front }
         val format = format
         val lens = guide.lens
+        val subject = motif
 
         fun done(uri: Uri, r: FloatArray?) {
             val current = shot == shotId
             finish()
             r?.let { Tilt.of(it, lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
             if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
+            r?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
             lastPhoto = uri
             // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
             if (current) onSaved(uri)
