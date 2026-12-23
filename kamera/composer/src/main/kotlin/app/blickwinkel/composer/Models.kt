@@ -239,25 +239,36 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     /** Note für die Gestaltung eines Ausschnitts, etwa 0,3 (schwach) bis 0,9 (stark). */
-    fun beauty(img: RgbImage, frame: Frame): Float {
+    fun beauty(img: RgbImage, frame: Frame): Float = beauty(img, listOf(frame))[0]
+
+    /** Dasselbe für mehrere Ausschnitte. Vier auf einmal sind ein Drittel schneller als einzeln. */
+    fun beauty(img: RgbImage, frames: List<Frame>): FloatArray = frames.chunked(4).flatMap { beautyOf(img, it).asIterable() }.toFloatArray()
+
+    private fun beautyOf(img: RgbImage, frames: List<Frame>): FloatArray {
         val p = PATCH
-        val small = img.resample(frame, GRID_W * p, GRID_H * p)
         val tokens = 1 + GRID_W * GRID_H
-        // Das Bild in Kacheln zerlegt; Kachel 0 ist ein leerer Platzhalter
-        val data = FloatArray(tokens * 3 * p * p)
-        for (i in small.pixels.indices) {
-            val x = i % small.width
-            val y = i / small.width
-            val token = 1 + (y / p) * GRID_W + x / p
-            val inTile = (y % p) * p + x % p
-            for (c in 0..2) data[(token * 3 + c) * p * p + inTile] = normal(small.pixels[i], c)
+        // Jedes Bild in Kacheln zerlegt; Kachel 0 ist ein leerer Platzhalter
+        val each = tokens * 3 * p * p
+        val data = FloatArray(frames.size * each)
+        frames.forEachIndexed { f, frame ->
+            val small = img.resample(frame, GRID_W * p, GRID_H * p)
+            for (i in small.pixels.indices) {
+                val x = i % small.width
+                val y = i / small.width
+                val token = 1 + (y / p) * GRID_W + x / p
+                val inTile = (y % p) * p + x % p
+                for (c in 0..2) data[f * each + (token * 3 + c) * p * p + inTile] = normal(small.pixels[i], c)
+            }
         }
+        val b = frames.size.toLong()
         val n = tokens.toLong()
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, n, 3, p.toLong(), p.toLong())).use { patches ->
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(positions), longArrayOf(1, n, positions.size / n)).use { pos ->
-                OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(tokens)), longArrayOf(1, n)).use { scale ->
+        val places = FloatArray(positions.size * frames.size) { positions[it % positions.size] }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(b, n, 3, p.toLong(), p.toLong())).use { patches ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(places), longArrayOf(b, n, positions.size / n)).use { pos ->
+                OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(tokens * frames.size)), longArrayOf(b, n)).use { scale ->
                     beauty.run(mapOf("patches" to patches, "pos_embed" to pos, "scale_ids" to scale), setOf("score")).use { r ->
-                        return (r[0] as OnnxTensor).floatBuffer.get(0)
+                        val out = (r[0] as OnnxTensor).floatBuffer
+                        return FloatArray(frames.size) { out.get(it) }
                     }
                 }
             }

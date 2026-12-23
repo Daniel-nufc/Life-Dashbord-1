@@ -69,6 +69,7 @@ enum class Tip(val text: String) {
     HIDDEN("Da versteckt sich noch was. Ein Stück näher ran"),
     TURN_TO_LIGHT("Gegenlicht: Gesicht zum Licht drehen"),
     GO_LOW("Geh tiefer, auf Augenhöhe"),
+    FRAMED("Lass das Nahe am Rand drin, es rahmt dein Motiv ein"),
     CLOSER("Geh ein paar Schritte näher ran"),
     STEP_BACK("Geh etwas zurück, dann kippt es nicht"),
     HOLD("Wenig Licht: ganz ruhig halten"),
@@ -81,6 +82,8 @@ enum class Tip(val text: String) {
 fun tipFor(s: Suggestion, zoom: Float, pitch: Float, seconds: Float): Tip? = when {
     s.backlit -> Tip.TURN_TO_LIGHT
     pitch < -15f && s.motif in setOf(Motif.PERSON, Motif.ANIMAL, Motif.FLOWER) -> Tip.GO_LOW
+    // Näher ran hieße, den Rahmen zu verlieren
+    s.framed -> Tip.FRAMED
     zoom > 5f -> Tip.CLOSER
     pitch > 22f && s.motif in setOf(Motif.BUILDING, Motif.TOWER) -> Tip.STEP_BACK
     seconds > 1 / 18f -> Tip.HOLD

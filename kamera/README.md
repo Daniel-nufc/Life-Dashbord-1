@@ -18,6 +18,10 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Geradestellen aus der Handylage | `composer/…/Level.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
 | Eigene Regler, Farbmischer, Kurve, Effekte | `composer/…/Retouch.kt` (`Tune`, `Retoucher`), gemeinsame Bausteine in `Pixels.kt` |
+| Nah und fern, Unschärfe wie von einer großen Linse | `composer/…/Depth.kt` (`Layers`, `LensBlur`), `app/…/DepthStore.kt` |
+| Aussehen: Farben, Schrift, Stiftstrich, Menü, Knöpfe | `app/…/Design.kt` |
+| Einstellungen, Erklärung, Lizenzen | `app/…/Setup.kt` |
+| Tagebuch auf dem Handy (Suchdauer, Fehler), zum Teilen von Hand | `app/…/Journal.kt` |
 | Oberfläche Kamera, Posen, Profi-Regler | `app/…/CameraScreen.kt`, `Poses.kt` |
 | Editor, Einstellungen eines Fotos, Berechnung mit Zwischenständen | `app/…/ResultScreen.kt`, `Edit.kt`, `Darkroom.kt` |
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
@@ -58,7 +62,7 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
 | `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
-
+| `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
@@ -81,14 +85,14 @@ Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder
 
 ## Für Instagram (seit 0.4)
 Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
-- **Reiter „Fertig“**: vier Versionen zum Antippen. `Composer.propose` sucht einen weiten und einen nahen Ausschnitt (4:5, außer beim Fotografieren war 1:1 oder 9:16 gewählt), `looksFor` wählt vier Filter passend zur Stimmung (`Look.traits`: Nacht, goldenes Licht, Himmel, Grün, Menschen, Stadt).
+- **Reiter „Ideen“**: vier Versionen zum Antippen. `Composer.propose` sucht einen weiten und einen nahen Ausschnitt (4:5, außer beim Fotografieren war 1:1 oder 9:16 gewählt), `looksFor` wählt vier Filter passend zur Stimmung (`Look.traits`: Nacht, goldenes Licht, Himmel, Grün, Menschen, Stadt).
 - **Insta-Knopf**: `PhotoStore.forInstagram` verkleinert auf 1080 Punkte Breite und schärft leicht nach (`sharpen`). „Speichern“ und „Teilen“ behalten die volle Größe.
 - **Serie**: Beim Auslösen entstehen bis zu drei Bilder in höchstens 0,9 s, `bestShot` nimmt das schärfste, dessen Ausschnitt noch stimmt. Nur ein Bild bei Blitz, RAW und langer Belichtung. Geschlossene Augen erkennt die App nicht (bräuchte ein weiteres Modell).
 - **Tipps** (`tipFor`): Gegenlicht, tiefer gehen, näher ran, zurück, ruhig halten. Immer nur einer, bei gewählter Pose keiner.
 - Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
 
 ## Galerie aufräumen (seit 0.6)
-Daniels Handy ist voll. Bibliothek → „Galerie aufräumen“: `Gallery.kt` (Galerie lesen, Merkliste, Papierkorb), `Refresher.kt` (klein speichern), `CleanupScreen.kt` (Oberfläche), `CleanupRoute.kt` (Ablauf).
+Daniels Handy ist voll. Unten „Aufräumen“: `Gallery.kt` (Galerie lesen, Merkliste, Papierkorb), `Refresher.kt` (klein speichern), `CleanupScreen.kt` (Oberfläche), `CleanupRoute.kt` (Ablauf).
 - Links wischen = vormerken, rechts = behalten (kommt nicht wieder). Fotos, Screenshots, Videos; größte zuerst. Vorgemerktes geht gesammelt per `createTrashRequest` in den Papierkorb, **frei wird der Platz erst durch „Endgültig löschen“** oder nach 30 Tagen.
 - „Überarbeiten“: `Composer.freshen` schlägt vier Filter vor und selten einen Zuschnitt (höchstens 1,3-fach, nichts Erkanntes darf angeschnitten werden, aus, bis man ihn antippt). Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir`.
 - Gespeichert wird als HEIC (sonst JPEG), höchstens 4096 Punkte lang, mit Datum, Ort und Kameradaten, möglichst im selben Album. Die Datei wird wieder eingelesen und verglichen (`Refresher.same`).
@@ -106,9 +110,23 @@ Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aus
 Geprüft an 200 Fotos mit 17 000 Ausschnitten, die Menschen benotet haben (GAIC-Datensatz, nur zum Messen, nicht in der App). Zusammenhang mit der Note, 1 = perfekt:
 Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 · Goldener Schnitt 0,34 · Drittelpunkt 0,18 · Linien allein etwa 0.
 - Darum: Gold statt Drittel in `rate`, Abzug für unruhigen Rand mehr als verdoppelt (`EDGE`), Linien nur als kleiner Bonus. Die Gestaltungs-KI (`beauty`) vergleicht verschiedene Stellen, für den genauen Rahmen taugt sie kaum (0,17).
-- Hilfslinien (Knopf oben rechts, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, wachsen die gefundenen Linien als gestrichelte Pfeile ins Bild. Keine Texte daran, das will Daniel nicht.
+- Hilfslinien (Werkzeuge, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, wachsen die gefundenen Linien als gestrichelte Pfeile ins Bild. Keine Texte daran, das will Daniel nicht.
+
+## Aussehen (seit 1.3)
+Daniel: Knöpfe waren schwer zu finden, es fehlten Menü und Struktur, und es soll „menschlich“ aussehen, nicht nach KI.
+- Idee **Kontaktbogen**: Fotografen umranden auf dem Abzug mit dem Fettstift das eine gute Bild. Darum ist alles neutral dunkel und fast eckig, und die Auswahl ist ein gelber, von Hand gezogener Strich (`handFrame`, `marked`, `underlined`). Gelb = gewählt oder hier tippen, Rot = weg, Grün = passt. Schrift Barlow. Keine Funkel-Symbole, keine Verläufe, keine Emojis.
+- Unten immer drei Orte: **Fotos · Kamera · Aufräumen** (`Place`, `NavBar`). Suchen ist ein eigener Knopf neben dem Auslöser. Jeder Knopf hat ein Wort. Seltenes liegt unter „Werkzeuge“.
+- Neue Seiten nur mit den Bausteinen aus `Design.kt` bauen.
+
+## Tiefe (seit 1.3)
+Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, davor unscharfe Blätter.
+- **Zweimal hinsehen** (`Models.confirm`): Ein schwacher Verdacht auf Mensch, Tier, Auto oder Boot zählt nur, wenn zwei verschiedene Netze ihn aus der Nähe bestätigen.
+- **Rahmen aus Nahem** (`Scene.look`, `Composer.framed`): Was viel näher ist als das Motiv, darf am Rand stehen und gibt dort einen Bonus; mitten davor kostet es. Der Fokus geht auf das Motiv, nicht auf die Bildmitte (`CameraEngine.aim`).
+- **Unschärfe** im Editor (Effekte, antippen = dort scharf) und als fertige Version „Tiefe“, wenn sich das Motiv klar abhebt (`Layers.clear`). Hintergrund und Vordergrund werden getrennt gerechnet, sonst bekommt das Motiv einen Schein.
+- Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.3: neues Aussehen mit Menü, Tiefe, Unschärfe, eigenes Symbol. Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und der Unschärfe. Alltagsfotos: erster Vorschlag trifft 38 von 79 (1.2: 39), irgendeiner 59 (57), Doppelte 0 von 63. Die Gestaltungs-KI rechnet vier Rahmen auf einmal, das ist ein Drittel schneller.
 Version 1.2: Daniel bekam fast jedes Foto zweimal. Auf dem Gerät noch nicht geprüft. Vier Ursachen, alle behoben:
 - Naher und weiter Rahmen derselben Stelle galten als zwei Vorschläge (`Composer.same`; in Testsuchen 104 von 148, jetzt 2 von 93 beim zweiten Vorschlag).
 - Der zweite Blick lief auch, wenn das Motiv schon klar war (jetzt nur bei `Suggestion.open`).

@@ -27,6 +27,8 @@ data class Suggestion(
     val lines: List<Line> = emptyList(),
     /** Wo das Motiv im [frame] sitzt (0..1), falls es eins gibt. */
     val heart: Pair<Float, Float>? = null,
+    /** Etwas Nahes am Rand rahmt das Motiv ein. */
+    val framed: Boolean = false,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in setOf(Motif.SUNSET, Motif.HORIZON, Motif.DETAIL, Motif.TREE, Motif.BRIDGE, Motif.BUILDING, Motif.LIGHT)
@@ -73,7 +75,7 @@ class Composer(private val models: Models) {
         val finalists = mutableListOf<Candidate>()
         fun pick(all: List<Candidate>, n: Int, maxOverlap: Float) {
             var taken = 0
-            for (c in all.sortedByDescending { it.rule }) {
+            if (n > 0) for (c in all.sortedByDescending { it.rule }) {
                 if (finalists.any { it.frame.overlap(c.frame) > maxOverlap }) continue
                 finalists += c
                 if (++taken == n) break
@@ -88,8 +90,9 @@ class Composer(private val models: Models) {
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
         fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else 4f * max(0f, star.strength - (s?.strength ?: 0.3f))
-        val best = finalists.map { c ->
-            val beauty = models.beauty(img, format.crop(c.frame))
+        val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
+        val best = finalists.mapIndexed { i, c ->
+            val beauty = marks[i]
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
@@ -111,6 +114,7 @@ class Composer(private val models: Models) {
             s.copy(
                 lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
                 heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
+                framed = framed(format.crop(f), subject?.view) > 0.5f,
             )
         }
     }
@@ -305,15 +309,8 @@ class Composer(private val models: Models) {
 
         // Unscharfes Nahes am Rand rahmt das ferne Motiv ein: Blätter, ein Zaun, eine Tür. Mitten davor steht es im Weg
         val view = subject?.view
-        var framed = 0f
-        if (view != null) {
-            val m = 0.2f
-            val inner = Frame(f.left + m * f.width, f.top + m * f.height, (1 - 2 * m) * f.width, (1 - 2 * m) * f.height)
-            val core = view.front.mean(inner)
-            val ring = (view.front.sum(f) - view.front.sum(inner)) / ((f.area - inner.area) * Scene.W * Scene.H)
-            framed = smooth(ring / 0.16f) * smooth((0.75f - ring) / 0.2f) * smooth((0.22f - core) / 0.14f)
-            score += FRAMED * framed - 2f * max(0f, core - 0.15f)
-        }
+        val framed = framed(f, view)
+        if (view != null) score += FRAMED * framed - 2f * max(0f, view.front.mean(core(f)) - 0.15f)
         // Was als Rahmen dient, zählt nicht als Unruhe
         fun calm(plain: HeatMap, free: (Scene.View) -> HeatMap, of: (HeatMap) -> Float) =
             of(plain).let { a -> if (framed > 0f) a + framed * (min(a, of(free(view!!))) - a) else a }
@@ -350,6 +347,16 @@ class Composer(private val models: Models) {
         }
         score -= 0.2f * max(0f, f.zoom - 4.5f)
         return score
+    }
+
+    private fun core(f: Frame) = Frame(f.left + 0.2f * f.width, f.top + 0.2f * f.height, 0.6f * f.width, 0.6f * f.height)
+
+    /** 0..1: Liegt am Rand etwas viel Näheres, das den Blick aufs Motiv frei lässt? */
+    private fun framed(f: Frame, view: Scene.View?): Float {
+        if (view == null) return 0f
+        val inner = core(f)
+        val ring = (view.front.sum(f) - view.front.sum(inner)) / ((f.area - inner.area) * Scene.W * Scene.H)
+        return smooth(ring / 0.16f) * smooth((0.75f - ring) / 0.2f) * smooth((0.22f - view.front.mean(inner)) / 0.14f)
     }
 
     private fun subjectScore(f: Frame, m: Subject): Float {

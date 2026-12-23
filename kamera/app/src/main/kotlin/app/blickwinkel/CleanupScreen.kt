@@ -433,7 +433,7 @@ fun TrashScreen(all: List<Gallery.Gone>, onRestore: () -> Unit, onEmpty: () -> U
             if (all.size == 1) "1 Datei, $size" else "${all.size} Dateien, $size",
             "Der Platz wird erst frei, wenn du den Papierkorb leerst. Sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.",
         ) {
-            ActionButton("Endgültig löschen, $size frei", Modifier.fillMaxWidth(), strong = true, onClick = onEmpty)
+            ActionButton("Endgültig löschen, $size frei", Modifier.fillMaxWidth(), danger = true, onClick = onEmpty)
             ActionButton("Alles wiederherstellen", Modifier.fillMaxWidth().padding(top = 10.dp), onClick = onRestore)
         }
     }

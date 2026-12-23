@@ -189,10 +189,10 @@ fun WordButton(icon: ImageVector, text: String, on: Boolean = false, onClick: ()
 
 /** [strong]: der eine wichtigste Knopf der Seite. */
 @Composable
-fun ActionButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = Box(
-    modifier.heightIn(min = 50.dp).clip(Corner).background(if (strong) Yellow else Panel).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+fun ActionButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) = Box(
+    modifier.heightIn(min = 50.dp).clip(Corner).background(if (danger) Red else if (strong) Yellow else Panel).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
     Alignment.Center,
-) { Text(text, style = Label, fontSize = 16.sp, color = (if (strong) Ink else Paper).copy(alpha = if (enabled) 1f else 0.38f), textAlign = TextAlign.Center) }
+) { Text(text, style = Label, fontSize = 16.sp, color = (if (strong || danger) Ink else Paper).copy(alpha = if (enabled) 1f else 0.38f), textAlign = TextAlign.Center) }
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Paper, onClick: () -> Unit) =

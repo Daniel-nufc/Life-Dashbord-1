@@ -232,13 +232,13 @@ private fun Effects(canBlur: Boolean, lens: Boolean, onLens: (Boolean) -> Unit, 
 private fun Chips(content: @Composable () -> Unit) = OptionRow(Modifier.padding(vertical = 5.dp), content)
 
 @Composable
-private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, onChange: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, flat: Boolean = false, onChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(if (flat) 27.dp else 44.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Text(label, Modifier.width(80.dp), style = Label, maxLines = 1, softWrap = false)
         Scale(value, onChange, label, Modifier.weight(1f), if (signed) -1f..1f else 0f..1f, if (signed) 0.5f else 0f, enabled)
         // Antippen setzt zurück
         Text(
-            percentText(value, signed), Modifier.width(44.dp).clip(Corner).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }.padding(vertical = 10.dp, horizontal = 4.dp), style = Label, textAlign = TextAlign.End,
+            percentText(value, signed), Modifier.width(44.dp).clip(Corner).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }.padding(vertical = if (flat) 2.dp else 10.dp, horizontal = 4.dp), style = Label, textAlign = TextAlign.End,
         )
     }
 }
@@ -375,11 +375,10 @@ private fun Mixer(t: Tune, set: (Tune) -> Unit) {
             ) { if (c in t.mix) Box(Modifier.size(6.dp).background(Color.Black, CircleShape)) }
         }
     }
-    val small = Modifier.height(27.dp)
     Column {
-        Box(small) { KnobSlider("Farbton", m.hue, true) { set(t.with(color, m.copy(hue = it))) } }
-        Box(small) { KnobSlider("Sättigung", m.saturation, true) { set(t.with(color, m.copy(saturation = it))) } }
-        Box(small) { KnobSlider("Helligkeit", m.light, true) { set(t.with(color, m.copy(light = it))) } }
+        KnobSlider("Farbton", m.hue, true, flat = true) { set(t.with(color, m.copy(hue = it))) }
+        KnobSlider("Sättigung", m.saturation, true, flat = true) { set(t.with(color, m.copy(saturation = it))) }
+        KnobSlider("Helligkeit", m.light, true, flat = true) { set(t.with(color, m.copy(light = it))) }
     }
 }
 

@@ -79,6 +79,7 @@ class InstaTest {
         assertEquals(Tip.TURN_TO_LIGHT, tipFor(s(Motif.PERSON, true), 1f, -30f, 0.01f))
         assertEquals(Tip.GO_LOW, tipFor(s(Motif.ANIMAL), 1f, -30f, 0.01f))
         assertEquals(Tip.CLOSER, tipFor(s(Motif.STATUE), 6f, 0f, 0.01f))
+        assertEquals(Tip.FRAMED, tipFor(s(Motif.VEHICLE).copy(framed = true), 6f, 0f, 0.01f))
         assertEquals(Tip.STEP_BACK, tipFor(s(Motif.BUILDING), 1f, 30f, 0.01f))
         assertEquals(Tip.HOLD, tipFor(s(Motif.LIGHT), 1f, 0f, 0.1f))
         assertNull(tipFor(s(Motif.VEHICLE), 1f, -30f, 0.01f))
