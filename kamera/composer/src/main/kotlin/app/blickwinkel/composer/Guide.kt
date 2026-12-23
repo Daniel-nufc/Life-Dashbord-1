@@ -73,6 +73,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var scoutFrom: FloatArray? = null
     private var scoutSince = 0L
     private var patient = false
+    private var sideways: Boolean? = null
 
     /** Schon fotografiert: Richtung im Raum, halbe Bildbreite (Tangens), Motiv und Zeit. */
     private class Shot(val ray: FloatArray, val half: Float, val motif: Motif?, val at: Long)
@@ -147,6 +148,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         baseZoom = atZoom
         lockedAt = nowMs
         seen = false
+        sideways = null
         scoutFrom = null
         go(Phase.GUIDING, nowMs)
     }
@@ -239,11 +241,17 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
             phase == Phase.READY -> Hint.READY
             phase == Phase.ZOOMING -> Hint.ZOOMING
             atTarget && off < 0.2f && needsStraightening(roll) -> Hint.STRAIGHTEN
-            abs(x) * lens.tanX > abs(y) * lens.tanY -> if (x > 0) Hint.RIGHT else Hint.LEFT
+            sideways(abs(x) * lens.tanX, abs(y) * lens.tanY) -> if (x > 0) Hint.RIGHT else Hint.LEFT
             else -> if (y > 0) Hint.DOWN else Hint.UP
         }
         val a = min(1f, (nowMs - lockedAt) / APPEAR_MS.toFloat())
         return GuideView(phase, hint, zoom, x, y, zoom / targetZoom, 1 - (1 - a) * (1 - a) * (1 - a), roll)
+    }
+
+    /** Liegt das Ziel schräg, bleibt die Ansage bei einer Richtung, statt zwischen „links“ und „oben“ zu springen. */
+    private fun sideways(dx: Float, dy: Float): Boolean {
+        val lead = when (sideways) { null -> dx; true -> dx * STICKY; false -> dx / STICKY }
+        return (lead > dy).also { sideways = it }
     }
 
     private fun startZoom(to: Float, nowMs: Long) {
@@ -301,6 +309,9 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         const val APPEAR_MS = 550L
         const val STEADY_MS = 650L
         const val SETTLE_MS = 450L
+
+        /** So viel weiter muss es in die andere Richtung sein, bis die Ansage wechselt. */
+        const val STICKY = 1.4f
         const val MAX_STEADY_SPEED = 7f
         const val SCOUT_DEGREES = 18f
         const val SCOUT_MS = 4000L

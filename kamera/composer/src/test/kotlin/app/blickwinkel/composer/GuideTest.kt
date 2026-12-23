@@ -40,6 +40,18 @@ class GuideTest {
     }
 
     @Test
+    fun `schräges Ziel - die Ansage springt beim Zittern nicht hin und her`() {
+        val g = Guide()
+        // Gleich weit rechts wie unten, und die Hand wackelt um ein Grad
+        g.lock(Frame.centered(0.5f + 0.35f * 0.721f / 0.541f * 0.9f, 0.5f + 0.35f * 0.9f, 0.2f), pose(0f, 0f), 1f, 10f, 0)
+        val rng = java.util.Random(4)
+        val hints = (1..200).map { g.update(pose(rng.nextGaussian().toFloat() * 0.6f, rng.nextGaussian().toFloat() * 0.6f), it * 16L).hint }
+        assertEquals(1, hints.distinct().size, "$hints")
+        // Ist es zur Seite geschafft, kommt die andere Richtung
+        assertEquals(Hint.DOWN, g.update(pose(13f, 0f), 4000).hint)
+    }
+
+    @Test
     fun `Handy nach rechts drehen schiebt den Rahmen nach links`() {
         val g = Guide()
         g.lock(Frame(0.6f, 0.375f, 0.25f, 0.25f), pose(0f, 0f), 1f, 10f, 0)

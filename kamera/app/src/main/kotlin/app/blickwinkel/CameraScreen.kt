@@ -41,12 +41,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -80,13 +76,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,6 +115,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 
 data class CameraUi(
     val view: GuideView,
@@ -261,6 +260,12 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         // Vorschau genau im Fotoformat 3:4, damit Rahmen und Foto übereinstimmen
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val w = minOf(maxWidth, maxHeight * 3 / 4)
+            // Auf dem Weg zum Rahmen bleibt das Bild frei: keine Zoomleiste, und der Tipp steht darunter, wenn dort Platz ist
+            val leading = ghost == null && (ui.view.phase == Phase.GUIDING || ui.view.phase == Phase.ZOOMING)
+            val tip = ui.tip?.takeIf { ghost == null && sheet == Sheet.NONE && !ui.capturing && (leading || ui.view.phase == Phase.READY) }
+            val free = maxHeight - w * 4 / 3
+            val below = free >= 44.dp
+            if (tip != null && below) OnPhoto(tip.text, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = (free - 34.dp) / 2))
             Box(Modifier.size(w, w * 4 / 3).clipToBounds().background(Panel)) {
                 preview()
                 if (ui.capturing) {
@@ -273,13 +278,11 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                         GhostBar(ghost, { sheet = if (sheet == Sheet.GHOST) Sheet.NONE else Sheet.GHOST }, { sheet = Sheet.NONE; actions.ghost(null) }, Modifier.align(Alignment.TopCenter))
                         // Solange noch niemand dasteht, zählt der Ort
                         if (ui.coach == null && sheet == Sheet.NONE) OnPhoto(ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp))
-                    } else if (ui.tip != null && sheet == Sheet.NONE && ui.view.phase in setOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY)) OnPhoto(
-                        ui.tip.text, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp),
-                    )
+                    } else if (tip != null && !below) OnPhoto(tip.text, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
                     ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
-                        Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 12.dp))
+                        Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
                         Sheet.TOOLS -> ToolSheet(
                             ui, bottom, { sheet = it },
                             { sheet = Sheet.NONE; actions.tour() }, { sheet = Sheet.NONE; actions.motion() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() },
@@ -297,11 +300,11 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         else AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
-                arrow(hint)?.let { Icon(it, null, tint = color, modifier = Modifier.size(24.dp)) }
-                Text(hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", style = Heading, color = color, textAlign = TextAlign.Center)
-            }
+            val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
+            Text(
+                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                style = Heading, color = color, textAlign = TextAlign.Center,
+            )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail) { actions.go(Place.PHOTOS) } }
@@ -310,14 +313,6 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         }
         NavBar(Place.CAMERA, actions.go)
     }
-}
-
-private fun arrow(hint: Hint?) = when (hint) {
-    Hint.LEFT -> Icons.AutoMirrored.Rounded.ArrowBack
-    Hint.RIGHT -> Icons.AutoMirrored.Rounded.ArrowForward
-    Hint.UP -> Icons.Rounded.ArrowUpward
-    Hint.DOWN -> Icons.Rounded.ArrowDownward
-    else -> null
 }
 
 @Composable
@@ -598,7 +593,9 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
     var own by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
     // Sitzt der Ausschnitt, wachsen die gefundenen Linien nacheinander ins Bild
     val shown = ui.view.phase == Phase.READY && ui.lines.isNotEmpty()
-    val grow by animateFloatAsState(if (shown) 1f else 0f, if (shown) tween(1500) else tween(150), label = "linien")
+    val grow by animateFloatAsState(if (shown) 1f else 0f, if (shown) tween(1200) else tween(150), label = "linien")
+    // und treten danach zurück, damit das Bild frei ist
+    val quiet by animateFloatAsState(if (shown) 0f else 1f, if (shown) tween(900, 2600) else tween(150), label = "linien weg")
     val act by rememberUpdatedState(actions)
     val view by rememberUpdatedState(ui)
 
@@ -646,11 +643,12 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
             val h = size.height * ui.format.keepHeight
             val inside = Rect(Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h))
             outside(inside)
-            // Beim Suchen und Führen dezent, damit der gelbe Rahmen auffällt
-            if (ui.ghost == null) grid(inside, ui.grid, ui.heart, if (ui.view.phase == Phase.READY) 0.5f else 0.3f)
-            if (grow > 0f && ui.grid != Grid.OFF) leading(ui, grow, dash)
-            // Über einem Vorbild nur, wenn wirklich etwas schief ist
-            if (ui.ghost == null || abs(ui.view.rollDegrees) > 1.5f) level(ui.view.rollDegrees)
+            val v = ui.view
+            val guiding = v.phase == Phase.GUIDING || v.phase == Phase.ZOOMING
+            // Beim Führen liegen die Hilfslinien im Rahmen und wachsen beim Zoomen mit ihm auf volle Größe
+            if (ui.ghost == null) if (guiding) grid(target(ui, inside), ui.grid, ui.heart, 0.4f * v.appear) else grid(inside, ui.grid, ui.heart, 0.3f)
+            if (grow > 0f && quiet > 0f && ui.grid != Grid.OFF) leading(ui, grow, quiet)
+            if (levelShown(ui)) level(v.rollDegrees)
             val drag = own
             if (drag != null) {
                 drawnFrame(drag.first, drag.second, size.width, size.height)?.let { f ->
@@ -658,7 +656,7 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                     drawCircle(Yellow, 9.dp.toPx(), Offset(f.right * size.width, f.bottom * size.height))
                 }
             } else {
-                guide(ui, measurer, dash, sweep)
+                guide(ui, inside, measurer, dash, sweep)
             }
         }
         if (ui.hasMore && ui.view.phase == Phase.GUIDING) Row(
@@ -704,28 +702,26 @@ private fun DrawScope.grid(r: Rect, grid: Grid, heart: Pair<Float, Float>?, alph
     }
 }
 
-/** Gestrichelte Linien, die das Auge ins Bild führen, mit Pfeil nach innen; der Horizont ohne Pfeil. Sie wandern mit dem Bild mit. */
-private fun DrawScope.leading(ui: CameraUi, grow: Float, dash: Float) {
+/** Horizont und Linien, die das Auge ins Bild führen: zeichnen sich kurz ein und verschwinden wieder. Sie wandern mit dem Bild mit. */
+private fun DrawScope.leading(ui: CameraUi, grow: Float, alpha: Float) {
     val v = ui.view
     fun at(x: Float, y: Float) = Offset(center.x * (1 + v.x) + (x - 0.5f) * size.width * v.size, center.y * (1 + v.y) + (y - 0.5f) * size.height * v.size)
-    val seg = 7.dp.toPx()
     ui.lines.forEachIndexed { i, l ->
         val part = (grow * ui.lines.size - i).coerceIn(0f, 1f)
         if (part == 0f) return@forEachIndexed
         val a = at(l.x1, l.y1)
         val b = a + (at(l.x2, l.y2) - a) * part
-        val effect = PathEffect.dashPathEffect(floatArrayOf(seg, seg), if (l.level) 0f else -dash * 2 * seg)
-        drawLine(Color.Black.copy(alpha = 0.35f), a, b, 4.5.dp.toPx(), StrokeCap.Round, effect)
-        drawLine(Paper, a, b, 2.5.dp.toPx(), StrokeCap.Round, effect)
-        if (!l.level && (b - a).getDistance() > 1f) {
-            val back = (a - b) / (b - a).getDistance() * 13.dp.toPx()
-            for (side in floatArrayOf(-0.5f, 0.5f)) {
-                val tip = b + Offset(back.x - side * 1.2f * back.y, back.y + side * 1.2f * back.x)
-                drawLine(Color.Black.copy(alpha = 0.35f), b, tip, 4.5.dp.toPx(), StrokeCap.Round)
-                drawLine(Paper, b, tip, 2.5.dp.toPx(), StrokeCap.Round)
-            }
-        }
+        drawLine(Color.Black.copy(alpha = 0.3f * alpha), a, b, 4.dp.toPx(), StrokeCap.Round)
+        drawLine(Paper.copy(alpha = 0.9f * alpha), a, b, 2.dp.toPx(), StrokeCap.Round)
     }
+}
+
+/** Die Wasserwaage kommt nur, wenn sie etwas zu sagen hat. Beim Führen stünde sie dem Weg zum Rahmen im Weg. */
+internal fun levelShown(ui: CameraUi) = when {
+    ui.ghost != null -> abs(ui.view.rollDegrees) > 1.5f
+    ui.view.phase == Phase.IDLE || ui.view.phase == Phase.STEADY -> true
+    ui.view.phase == Phase.READY -> abs(ui.view.rollDegrees) > 1f
+    else -> ui.view.hint == Hint.STRAIGHTEN
 }
 
 /** Wasserwaage: Linie folgt dem Horizont und wird grün, wenn das Handy gerade ist. */
@@ -740,21 +736,33 @@ private fun DrawScope.level(roll: Float) {
     }
 }
 
-private fun DrawScope.frameBox(topLeft: Offset, s: Size, alpha: Float, color: Color) {
-    val r = CornerRadius(4.dp.toPx())
-    // Leichter Schein, damit der Rahmen auch vor hellem Himmel sichtbar ist
-    drawRoundRect(color.copy(alpha = 0.16f * alpha), topLeft, s, r, Stroke(12.dp.toPx()))
-    drawRoundRect(Color.Black.copy(alpha = 0.25f * alpha), topLeft, s, r, Stroke(5.dp.toPx()))
-    drawRoundRect(color.copy(alpha = alpha), topLeft, s, r, Stroke(3.dp.toPx()))
+/** Wo der Ausschnitt gerade liegt, schon im gewählten Format. */
+private fun DrawScope.target(ui: CameraUi, inside: Rect): Rect {
+    val v = ui.view
+    val c = Offset(center.x * (1 + v.x), center.y * (1 + v.y))
+    // Beim Erscheinen gleitet der Rahmen von etwas größer auf seine Größe
+    val s = v.size * (1f + 0.35f * (1 - v.appear))
+    return Rect(c - Offset(inside.width * s / 2, inside.height * s / 2), Size(inside.width * s, inside.height * s))
 }
 
-private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, sweep: Float) {
-    val v = ui.view
-    val arm = 9.dp.toPx()
-    val cross = if (v.phase == Phase.READY) Green else Yellow
-    drawLine(cross, center - Offset(0f, arm), center + Offset(0f, arm), 2.dp.toPx(), StrokeCap.Round)
-    drawLine(cross, center - Offset(arm, 0f), center + Offset(arm, 0f), 2.dp.toPx(), StrokeCap.Round)
+/** Feine Linie rundum, kräftige Ecken: gut zu sehen, ohne viel vom Bild zu verdecken. */
+private fun DrawScope.frameBox(topLeft: Offset, s: Size, alpha: Float, color: Color) {
+    val r = CornerRadius(4.dp.toPx())
+    drawRoundRect(Color.Black.copy(alpha = 0.3f * alpha), topLeft, s, r, Stroke(4.dp.toPx()))
+    drawRoundRect(color.copy(alpha = alpha), topLeft, s, r, Stroke(1.5.dp.toPx()))
+    val arm = min(24.dp.toPx(), min(s.width, s.height) * 0.28f)
+    val b = Rect(topLeft, s)
+    val corners = Path().apply {
+        for ((x, dx) in listOf(b.left to arm, b.right to -arm)) for ((y, dy) in listOf(b.top to arm, b.bottom to -arm)) {
+            moveTo(x + dx, y); lineTo(x, y); lineTo(x, y + dy)
+        }
+    }
+    drawPath(corners, color.copy(alpha = alpha), style = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
 
+/** Ein Zeichen für jede Lage: suchen = Lichtstreifen, führen = Punkt in den Ring bringen, fertig = grüner Rahmen und sonst nichts. */
+private fun DrawScope.guide(ui: CameraUi, inside: Rect, measurer: TextMeasurer, dash: Float, sweep: Float) {
+    val v = ui.view
     if (v.phase == Phase.SEARCHING) {
         val y = size.height * sweep
         val band = size.height * 0.16f
@@ -766,46 +774,52 @@ private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, s
         return
     }
     if (v.phase == Phase.IDLE || v.phase == Phase.STEADY) return
+    if (v.phase == Phase.READY) {
+        val i = 6.dp.toPx()
+        val r = Rect(inside.left + i, inside.top + i, inside.right - i, inside.bottom - i)
+        handStroke(handFrame(r, 5.dp.toPx()), 1f, Green, 4.5.dp)
+        return
+    }
 
-    val target = Offset(center.x * (1 + v.x), center.y * (1 + v.y))
-    val label = ui.name ?: motifText(ui.motif)
-    fun text(at: Offset, color: Color, centered: Boolean) {
-        val t = measurer.measure(label, Label.copy(color = color))
-        val x = if (centered) at.x - t.size.width / 2 else at.x
-        val p = Offset(x.coerceIn(8f, max(8f, size.width - t.size.width - 8f)), at.y)
-        val pad = 6.dp.toPx()
-        drawRoundRect(Ink.copy(alpha = 0.78f * color.alpha), p - Offset(pad, pad / 2), Size(t.size.width + 2 * pad, t.size.height + pad), CornerRadius(pad))
-        drawText(t, topLeft = p)
-    }
-    // Kurz bevor der Rahmen das Bild füllt, wird er zum Punkt
-    val fill = ((v.size - 0.75f) / 0.2f).coerceIn(0f, 1f)
-    if (fill < 1f) {
-        val grow = 1f + 0.35f * (1 - v.appear)
-        val s = Size(size.width * v.size * grow, size.height * v.size * grow)
-        val a = v.appear * (1 - fill)
-        frameBox(target - Offset(s.width / 2, s.height / 2), s, a, Yellow)
-        // Unter dem Rahmen, außer dort liegt die Zoom-Leiste
-        val below = target.y + s.height / 2 + 8.dp.toPx()
-        val labelY = if (below > size.height - 92.dp.toPx()) target.y - s.height / 2 - 30.dp.toPx() else below
-        text(Offset(target.x, labelY), Yellow.copy(alpha = a), true)
-        if ((target - center).getDistance() > 16.dp.toPx()) {
-            val seg = 9.dp.toPx()
-            drawLine(
-                Yellow.copy(alpha = a), center, center + (target - center) * v.appear, 3.dp.toPx(), StrokeCap.Round,
-                PathEffect.dashPathEffect(floatArrayOf(seg, seg), -dash * 2 * seg),
-            )
+    val box = target(ui, inside)
+    // Kurz bevor der Rahmen das Bild füllt, tritt er zurück; Punkt und Ring bleiben bis zum Schluss
+    val a = v.appear * (1 - ((v.size - 0.8f) / 0.18f).coerceIn(0f, 1f))
+    if (a > 0f) {
+        // Alles außerhalb etwas dunkler: So sieht man das spätere Foto schon jetzt
+        clipRect(box.left, box.top, box.right, box.bottom, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.38f * a), inside.topLeft, inside.size) }
+        frameBox(box.topLeft, box.size, a, Yellow)
+        if (box.center in inside) {
+            val t = measurer.measure(ui.name ?: motifText(ui.motif), Label.copy(color = Yellow.copy(alpha = a)))
+            val pad = 6.dp.toPx()
+            // Unter dem Rahmen, wenn dort noch Platz ist
+            val below = box.bottom + 8.dp.toPx()
+            val y = if (below > size.height - 34.dp.toPx()) max(pad, box.top - 30.dp.toPx()) else below
+            val p = Offset((box.center.x - t.size.width / 2).coerceIn(2 * pad, max(2 * pad, size.width - t.size.width - 2 * pad)), y)
+            drawRoundRect(Ink.copy(alpha = 0.78f * a), p - Offset(pad, pad / 2), Size(t.size.width + 2 * pad, t.size.height + pad), CornerRadius(pad))
+            drawText(t, topLeft = p)
         }
     }
-    if (fill > 0f) {
-        val c = (if (v.phase == Phase.READY) Green else Yellow).copy(alpha = fill)
-        drawCircle(Color.Black.copy(alpha = 0.35f * fill), 9.dp.toPx(), target)
-        drawCircle(c, 6.dp.toPx(), target)
-        if (v.phase != Phase.READY) drawLine(c, center, target, 2.dp.toPx(), StrokeCap.Round)
-        text(target + Offset(16.dp.toPx(), -9.dp.toPx()), c, false)
-        // Volltreffer: das ganze Bild wird mit dem Stift umrandet
-        if (v.phase == Phase.READY) {
-            val i = 6.dp.toPx()
-            handStroke(handFrame(Rect(i, i, size.width - i, size.height - i), 5.dp.toPx()), fill, Green, 4.5.dp)
-        }
+
+    // Der weiße Punkt in der Mitte muss in den Ring. Liegt das Ziel außerhalb, wartet der Ring am Bildrand
+    val edge = 22.dp.toPx()
+    val ring = Offset(box.center.x.coerceIn(edge, size.width - edge), box.center.y.coerceIn(edge, size.height - edge))
+    val way = ring - center
+    val far = way.getDistance()
+    val radius = 11.dp.toPx()
+    drawCircle(Color.Black.copy(alpha = 0.35f * v.appear), radius, ring, style = Stroke(4.5.dp.toPx()))
+    drawCircle(Yellow.copy(alpha = v.appear), radius, ring, style = Stroke(2.5.dp.toPx()))
+    val gap = 13.dp.toPx()
+    val from = 12.dp.toPx()
+    val to = far - radius - 5.dp.toPx()
+    var d = from + dash * gap
+    while (d < to) {
+        // An beiden Enden sanft ein- und ausblenden, dann ruckelt nichts
+        val soft = min(1f, min(d - from, to - d) / gap)
+        val p = center + way / far * d
+        drawCircle(Color.Black.copy(alpha = 0.3f * soft * v.appear), 3.5.dp.toPx(), p)
+        drawCircle(Yellow.copy(alpha = soft * v.appear), 2.2.dp.toPx(), p)
+        d += gap
     }
+    drawCircle(Color.Black.copy(alpha = 0.35f * v.appear), 6.5.dp.toPx(), center)
+    drawCircle(Paper.copy(alpha = v.appear), 5.dp.toPx(), center)
 }

@@ -109,6 +109,13 @@ class ScreenshotTest {
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
         ui = ui.copy(view = v, motif = Motif.HORIZON, hasMore = true, tip = Tip.TURN_TO_LIGHT)
         shot("3_fuehren")
+        // Ziel außerhalb: Der Ring wartet am Rand
+        ui = ui.copy(view = v.copy(x = 1.5f, y = 0.7f, hint = Hint.RIGHT))
+        shot("3_fuehren_rand")
+        // Kurz vor dem Ziel und mitten in der Zoomfahrt
+        ui = ui.copy(view = v.copy(x = -0.12f, y = 0.05f, size = 0.62f, phase = Phase.ZOOMING, hint = Hint.ZOOMING), format = Format.STORY)
+        shot("3_zoomfahrt")
+        ui = ui.copy(view = v, format = Format.CLASSIC)
         shown = crop(target)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 2.8f, 0.02f, 0.03f, 1f, 1f, 0.3f))
         shot("4_bereit")
