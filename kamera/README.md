@@ -200,7 +200,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
-Version 2.1: Schätze aus der Galerie, Galeriefotos werden gerade gerückt. Auf dem Gerät noch nicht geprüft.
+Version 2.1: Schätze aus der Galerie, Galeriefotos werden gerade gerückt. Alle 186 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.0: 3D-Bewegung als zweites Video, keine schwachen Lückenfüller mehr bei den Vorschlägen. Auf dem Gerät noch nicht geprüft.
 Version 1.9: Als Video, Leute im Hintergrund antippen, ausgewogenere Suche, 16 neue Wörter für kleine Tiere. Auf dem Gerät noch nicht geprüft, vor allem ob das Video auf dem S25 sauber läuft (Farben, Dauer) und wie lange das Finden der Leute dauert.
 Version 1.8: Putzen, Im Foto suchen, Shooting, Collage. Auf dem Gerät noch nicht geprüft, vor allem wie lange Putzen und „Im Foto suchen“ dauern, ob das Shooting die Person sicher sieht und ob die Ansagen gut zu hören sind.
