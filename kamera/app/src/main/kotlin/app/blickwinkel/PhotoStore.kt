@@ -155,13 +155,13 @@ object PhotoStore {
      * Instagram zeigt Fotos höchstens 1080 Punkte breit und rechnet größere selbst klein, oft matschig.
      * Darum hier sauber verkleinern und leicht nachschärfen. Kleinere Fotos bleiben, wie sie sind.
      */
-    suspend fun forInstagram(src: Bitmap): Bitmap = withContext(Dispatchers.Default) {
-        if (src.width <= INSTA_WIDTH) return@withContext src
-        val h = max(1, (src.height * INSTA_WIDTH.toFloat() / src.width).roundToInt())
+    suspend fun forInstagram(src: Bitmap, width: Int = INSTA_WIDTH): Bitmap = withContext(Dispatchers.Default) {
+        if (src.width <= width) return@withContext src
+        val h = max(1, (src.height * width.toFloat() / src.width).roundToInt())
         var b = src
         // In Halbschritten, damit kein Bildpunkt übersprungen wird
-        while (b.width >= 2 * INSTA_WIDTH) b = Bitmap.createScaledBitmap(b, b.width / 2, max(1, b.height / 2), true)
-        b = Bitmap.createScaledBitmap(b, INSTA_WIDTH, h, true)
+        while (b.width >= 2 * width) b = Bitmap.createScaledBitmap(b, b.width / 2, max(1, b.height / 2), true)
+        b = Bitmap.createScaledBitmap(b, width, h, true)
         val sharp = sharpen(rgb(b), 0.6f)
         Bitmap.createBitmap(sharp.pixels, sharp.width, sharp.height, Bitmap.Config.ARGB_8888)
     }
@@ -385,6 +385,21 @@ object PhotoStore {
         val file = shareFile(context, "jpg")
         file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
         shareUri(context, file)
+    }
+
+    /** Mehrere Seiten in fester Reihenfolge. */
+    suspend fun shareAll(context: Context, pages: List<Bitmap>): List<Uri> = withContext(Dispatchers.IO) {
+        val first = shareFile(context, "jpg")
+        pages.mapIndexed { i, b ->
+            val file = File(first.parentFile, "${first.nameWithoutExtension}_${i + 1}.jpg")
+            file.outputStream().use { check(b.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            shareUri(context, file)
+        }
+    }
+
+    suspend fun saveAll(context: Context, pages: List<Bitmap>) {
+        val name = "Blickwinkel_Karussell_${System.currentTimeMillis()}"
+        pages.forEachIndexed { i, b -> insert(context, "${name}_${i + 1}") { check(b.compress(Bitmap.CompressFormat.JPEG, 95, it)) } }
     }
 
     /** Neue Datei zum Weiterreichen. Eine Stunde aufheben, denn die andere App liest vielleicht noch. */

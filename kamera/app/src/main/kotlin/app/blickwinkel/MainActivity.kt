@@ -487,14 +487,20 @@ private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, on
 /** Eine Collage, so breit in Bildpunkten: genug für Instagram und zum Ausdrucken in klein. */
 private const val COLLAGE_WIDTH = 1620
 
-private fun sendPhoto(context: Context, out: Uri, app: String?, type: String = "image/jpeg") {
-    val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+internal fun sendPhoto(context: Context, out: Uri, app: String?, type: String = "image/jpeg") =
+    send(context, Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, out), app)
+
+internal fun sendPhotos(context: Context, all: List<Uri>, app: String?) =
+    send(context, Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg").putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(all)), app)
+
+private fun send(context: Context, send: Intent, app: String?) {
+    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
         context.startActivity(if (app == null) Intent.createChooser(send, null) else send.setPackage(app))
     } catch (e: ActivityNotFoundException) {
         if (app == null) return
         Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
-        sendPhoto(context, out, null, type)
+        send(context, send.setPackage(null), null)
     }
 }
 
@@ -580,6 +586,8 @@ private fun ReelRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?, 
         onBack = onBack,
     )
 }
+
+private enum class Extra { VIDEO, CAPTION, CAROUSEL }
 
 @Composable
 private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, onBack: () -> Unit) {
@@ -786,7 +794,8 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
 
     fun send(out: Uri, app: String?) = sendPhoto(context, out, app)
 
-    var filming by remember(uri) { mutableStateOf(false) }
+    var making by remember(uri) { mutableStateOf<Extra?>(null) }
+    fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
     ResultScreen(
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten, busy || shown == null,
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
@@ -825,10 +834,15 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
                 },
             ),
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
-            // Erst, wenn alles feststeht, sonst zeigt das Video noch den alten Stand
-            video = { if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else filming = true },
+            // Erst, wenn alles feststeht, sonst zeigen sie noch den alten Stand
+            video = { extra(Extra.VIDEO) }, caption = { extra(Extra.CAPTION) }, carousel = { extra(Extra.CAROUSEL) },
         ),
     )
     // Liegt darüber, damit man danach im selben Werkzeug weitermacht
-    if (filming) ReelRoute(uri, edit, depth) { filming = false }
+    when (making) {
+        Extra.VIDEO -> ReelRoute(uri, edit, depth) { making = null }
+        Extra.CAPTION -> CaptionRoute(uri, edit, depth) { making = null }
+        Extra.CAROUSEL -> CarouselRoute(uri, edit, hunt) { making = null }
+        null -> Unit
+    }
 }

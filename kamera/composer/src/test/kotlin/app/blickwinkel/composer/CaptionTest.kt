@@ -1,0 +1,47 @@
+package app.blickwinkel.composer
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class CaptionTest {
+    private val w = 300
+    private val h = 400
+
+    /** Eine Figur in der Mitte vor hellem oder dunklem Grund. */
+    private fun scene(light: Float, inside: (Float, Float) -> Boolean) = Caption(
+        w, h, FloatArray(w * h) { if (inside((it % w) / w.toFloat(), (it / w) / h.toFloat())) 1f else 0f }, FloatArray(w * h) { if (it / w > h / 2) 0.8f else 0f }, FloatArray(w * h) { light },
+    )
+
+    private val figure = { x: Float, y: Float -> x in 0.38f..0.62f && y > 0.25f }
+
+    @Test
+    fun dieFigurRagtInsWortUndEsBleibtLesbar() {
+        val s = scene(0.3f, figure).place(4f, 7)
+        assertTrue(s.hidden in 0.02f..0.4f, "verdeckt: ${s.hidden}")
+        assertTrue(s.width >= 0.6f)
+        assertTrue(s.y < 0.55f, "über dem unruhigen Boden: ${s.y}")
+    }
+
+    @Test
+    fun farbeHebtSichAb() {
+        assertTrue(scene(0.3f, figure).place(4f, 7).white)
+        assertFalse(scene(0.95f, figure).place(4f, 7).white)
+    }
+
+    @Test
+    fun ohneVordergrundKeinTrick() {
+        assertFalse(scene(0.3f) { _, _ -> false }.useful)
+        assertTrue(scene(0.3f, figure).useful)
+    }
+
+    @Test
+    fun ausDerTiefeWirdDerVordergrund() {
+        val img = RgbImage(w, h, IntArray(w * h) { if (figure((it % w) / 300f, (it / w) / 400f)) 0x202020 else 0xB0C4DE })
+        val near = FloatArray(60 * 80) { if (figure((it % 60) / 60f, (it / 60) / 80f)) 0.8f else 0.2f }
+        val c = Caption.of(img, Layers(60, 80, near, 0.7f..0.9f))
+        assertEquals(1f, c.cover[300 * w + 150], 0.05f)
+        assertEquals(0f, c.cover[100 * w + 30], 0.05f)
+    }
+}

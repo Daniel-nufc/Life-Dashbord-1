@@ -21,8 +21,11 @@ ONNX Runtime, Copyright (c) Microsoft Corporation
 Android-Bausteine (Apache-Lizenz 2.0)
 Jetpack Compose, CameraX, Kotlin
 
-Schrift (SIL Open Font License 1.1)
-Barlow von Jeremy Tribby
+Schriften (SIL Open Font License 1.1)
+Barlow und Barlow Condensed von Jeremy Tribby, DM Serif Display von Colophon Foundry (Adobe, Google)
+
+Schrift „Handschrift“ (Apache-Lizenz 2.0)
+Permanent Marker von Font Diner
 
 
 GAIC
@@ -75,9 +78,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Barlow
+Barlow, Barlow Condensed und DM Serif Display
 
 Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+DM Serif Display: Copyright 2014 - 2017 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'. Copyright 2019 Google LLC.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

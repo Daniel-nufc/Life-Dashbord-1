@@ -85,6 +85,10 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Bystanders
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
@@ -133,6 +137,8 @@ class ResultActions(
     val wiping: Wiping = Wiping(),
     val hunt: Hunt = Hunt(),
     val video: () -> Unit = {},
+    val caption: () -> Unit = {},
+    val carousel: () -> Unit = {},
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -154,6 +160,7 @@ fun ResultScreen(
 ) {
     var tab by remember { mutableStateOf(Tab.READY) }
     var asked by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     var lens by remember { mutableStateOf(true) }
     var brush by remember { mutableFloatStateOf(0.35f) }
     val focusing = tab == Tab.EFFECT && lens && actions.focus != null
@@ -162,7 +169,7 @@ fun ResultScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück", onClick = actions.back)
             Text(if (tab == Tab.CROP) "Ziehen und zoomen" else if (tab == Tab.CLEAN) "Mit zwei Fingern näher ran" else if (focusing) "Tipp an, was scharf sein soll" else note.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp), style = Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            WordButton(Icons.Rounded.Movie, "Als Video") { if (done) actions.video() }
+            WordButton(Icons.Rounded.Dashboard, "Mehr daraus", menu = true) { if (done) more = true }
             if (actions.delete != null) IconButton(Icons.Rounded.DeleteOutline, "Löschen") { asked = true }
         }
         if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.weight(1f))
@@ -196,8 +203,32 @@ fun ResultScreen(
             ActionButton("Instagram", m, strong = true, enabled = done, onClick = actions.instagram)
         }
     }
+    if (more) MoreDialog(actions) { more = false }
     if (asked) actions.delete?.let { DeleteDialog(actions.imported, { asked = false }, it) }
 }
+
+/** Was man aus dem fertigen Foto noch machen kann. */
+@Composable
+private fun MoreDialog(actions: ResultActions, onClose: () -> Unit) = AlertDialog(
+    onClose, confirmButton = { QuietButton("Schließen", onClick = onClose) }, title = { Text("Mehr daraus machen") }, containerColor = Panel, shape = Corner,
+    text = {
+        Column {
+            @Composable
+            fun line(icon: ImageVector, title: String, text: String, act: () -> Unit) = Row(
+                Modifier.fillMaxWidth().clip(Corner).clickable { onClose(); act() }.padding(vertical = 11.dp, horizontal = 4.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+            ) {
+                Icon(icon, null, tint = Yellow, modifier = Modifier.size(28.dp))
+                Column {
+                    Text(title, style = Label, fontSize = 17.sp, color = Paper)
+                    Text(text, style = Small, color = Soft)
+                }
+            }
+            line(Icons.Rounded.Title, "Schrift dahinter", "Ein Wort, das hinter deinem Motiv steht", actions.caption)
+            line(Icons.Rounded.ViewCarousel, "Karussell", "Ein Foto auf mehreren Seiten zum Wischen", actions.carousel)
+            line(Icons.Rounded.Movie, "Video", "Ausschnitt finden oder 3D-Bewegung", actions.video)
+        }
+    },
+)
 
 @Composable
 private fun PhotoArea(photo: Bitmap?, before: Bitmap?, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {

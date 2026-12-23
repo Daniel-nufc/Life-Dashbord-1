@@ -254,6 +254,56 @@ class ScreenshotTest {
     }
 
     @Test
+    fun schriftDahinter() {
+        // Das untere Drittel steht vorn
+        val w = 300
+        val h = 300 * photo.height / photo.width
+        val caption = app.blickwinkel.composer.Caption(w, h, FloatArray(w * h) { if (it / w > h * 0.55f) 1f else 0f }, FloatArray(w * h), FloatArray(w * h) { 0.4f })
+        assertTrue(caption.useful)
+        var style by mutableStateOf(CaptionStyle("DEZEMBER", CaptionFont.BOLD, CaptionInk.WHITE, 0.5f, 0.5f, 0.9f))
+        var saved = 0
+        rule.show { CaptionScreen(photo, coverOf(caption), style, "Mit einem Finger schieben, mit zweien größer oder kleiner.", false, { style = it }, {}, { saved++ }, {}, {}, {}) }
+        shot("57_schrift_kraeftig")
+        rule.onNodeWithText("Elegant").performClick()
+        rule.onNodeWithText("Gelb").performClick()
+        assertEquals(CaptionFont.ELEGANT, style.font)
+        assertEquals(CaptionInk.YELLOW, style.ink)
+        shot("58_schrift_elegant")
+        rule.onNodeWithText("Handschrift").performClick()
+        shot("59_schrift_hand")
+        rule.onNodeWithText("Speichern").performClick()
+        assertEquals(1, saved)
+
+        // Vorn verdeckt, hinten sichtbar
+        fun drawn(y: Float) = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).also {
+            drawCaption(android.graphics.Canvas(it), 200f, 200f, coverOf(caption), style.copy(text = "HHH", font = CaptionFont.BOLD, y = y), CaptionFont.BOLD.face(androidx.test.core.app.ApplicationProvider.getApplicationContext()))
+        }.let { b -> (0 until 200 * 200).count { android.graphics.Color.alpha(b.getPixel(it % 200, it / 200)) > 128 } }
+        assertTrue(drawn(0.25f) > 2000)
+        assertEquals(0, drawn(0.85f))
+    }
+
+    @Test
+    fun karussell() {
+        var kind by mutableStateOf(CarouselKind.STRIP)
+        var count by mutableStateOf(2)
+        val strip = app.blickwinkel.composer.Carousel.strip(photo.width, photo.height, 2)
+        val pages = pagesOf(photo, app.blickwinkel.composer.Carousel.cut(strip, 2))
+        assertEquals(2, pages.size)
+        assertEquals(pages[0].width, pages[1].width)
+        assertEquals(pages[0].height, pages[1].height)
+        assertEquals(0.8f, pages[0].width / pages[0].height.toFloat(), 0.01f)
+        // Die zweite Seite beginnt genau dort, wo die erste aufhört
+        val x = (strip.left * photo.width).toInt() + pages[0].width
+        assertEquals(photo.getPixel(x, (strip.top * photo.height).toInt() + 5), pages[1].getPixel(0, 5))
+        rule.show { CarouselScreen(pages, kind, count, 0.2f, false, { kind = it }, { count = it }, {}, {}, {}, {}, {}) }
+        shot("60_karussell")
+        rule.onNodeWithText("3 Seiten").performClick()
+        assertEquals(3, count)
+        rule.onNodeWithText("Näher ran").performClick()
+        assertEquals(CarouselKind.CLOSER, kind)
+    }
+
+    @Test
     fun alsVideo() {
         // Ganzes Bild, Stift, Fahrt, Filter: vier Augenblicke nebeneinander
         val crop = Frame(0.5f, 0.45f, 0.36f, 0.34f)
@@ -434,9 +484,22 @@ class ScreenshotTest {
         val ready = withAuto(looksFor(Mood.SKY)).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
             .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
         var deleted = 0
+        val extras = mutableListOf<String>()
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
         var plain by mutableStateOf(runBlocking { room.before(edit) })
-        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(delete = { deleted++ })) }
+        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(delete = { deleted++ }, caption = { extras += "Schrift" }, carousel = { extras += "Karussell" }, video = { extras += "Video" })) }
+        rule.onNodeWithText("Mehr daraus").performClick()
+        rule.waitForIdle()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.let { v ->
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+            File(System.getProperty("screenshots.dir")!!).resolve("61_mehr_daraus.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        listOf("Schrift dahinter", "Karussell", "Video").forEachIndexed { i, name ->
+            if (i > 0) rule.onNodeWithText("Mehr daraus").performClick()
+            rule.onNodeWithText(name).performClick()
+        }
+        assertEquals(listOf("Schrift", "Karussell", "Video"), extras)
         rule.onNodeWithContentDescription("Löschen").performClick()
         rule.onNodeWithText("Behalten").performClick()
         assertEquals("Löschen fragt erst nach", 0, deleted)

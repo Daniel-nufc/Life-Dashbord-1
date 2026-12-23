@@ -51,11 +51,14 @@ class Composer(private val models: Models) {
         return suggest(img, scene, maxZoom, count, format)
     }
 
-    private fun understand(img: RgbImage, segments: IntArray = models.segment(img)) =
-        Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img)).also { s ->
+    private fun understand(img: RgbImage, segments: IntArray = models.segment(img)): Scene {
+        val words = models.spot(img)
+        val things = models.believe(img, models.detect(img), words)
+        return Scene.analyse(img, models.saliency(img), segments, things, words).also { s ->
             s.look(models.depth(img))
             s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
         }
+    }
 
     /**
      * Zweiter Blick: [img] ist schon herangezoomt. Aus der Nähe zeigt sich, was vorher nur ein Punkt war – ein Musiker

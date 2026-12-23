@@ -178,6 +178,24 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         return distinct(found)
     }
 
+    /**
+     * Büsche und Felsen sehen für das eine Netz oft wie Tiere aus, Kiesel wie Essen. Weiß die Wortsuche ([words]) von keinem,
+     * schaut sie noch einmal aus der Nähe hin. Sieht sie auch dann nichts, war da nichts.
+     */
+    fun believe(img: RgbImage, found: List<Detection>, words: List<Detection>): List<Detection> {
+        val doubted = found.filter { it.motif in DOUBTED && words.none { w -> w.motif == it.motif } }.sortedByDescending { it.box.area }.take(4)
+        val real = doubted.firstOrNull { d ->
+            floatArrayOf(1.6f, 3f).any { k ->
+                val f = Frame.centered(d.box.centerX, d.box.centerY, (k * maxOf(d.box.width, d.box.height)).coerceIn(0.12f, 1f))
+                spotOnce(img.resample(f, SPOT_SIZE, SPOT_SIZE)).any { w ->
+                    w.motif == d.motif && w.score >= BELIEVE && abs(f.left + w.box.centerX * f.width - d.box.centerX) < 0.3f * f.width && abs(f.top + w.box.centerY * f.height - d.box.centerY) < 0.3f * f.height
+                }
+            }
+        }
+        // Ist eines echt, sind es die anderen daneben wohl auch: eine Herde
+        return found.filter { it !in doubted || it.motif == real?.motif }
+    }
+
     private fun confirm(img: RgbImage, h: Detection): Detection? {
         fun near(k: Float) = Frame.centered(h.box.centerX, h.box.centerY, (k * maxOf(h.box.width, h.box.height)).coerceIn(0.12f, 0.4f))
         fun place(f: Frame, b: Frame) = Frame(f.left + b.left * f.width, f.top + b.top * f.height, b.width * f.width, b.height * f.height)
@@ -336,6 +354,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         const val SALIENCY_SIZE = 320
         const val SEGMENT_SIZE = 128
         /** Lohnt sich auch weit weg und halb versteckt. */
+        /** Darin irrt sich das Erkennungsnetz auf Gestrüpp und Geröll. */
+        private val DOUBTED = setOf(Motif.ANIMAL, Motif.FOOD)
+        private const val BELIEVE = 0.1f
         private val HIDING = setOf(Motif.PERSON, Motif.ANIMAL, Motif.VEHICLE, Motif.BOAT)
         const val DEPTH_SIZE = 252
         private const val SPOT_SIZE = 768
