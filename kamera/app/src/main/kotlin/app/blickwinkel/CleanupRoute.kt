@@ -85,6 +85,12 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         trash = Gallery.trash(context)
     }
 
+    /** Diese Bilder gelten nicht mehr als aussortiert, auch wenn sie nur als Kopie dazugekommen waren. */
+    suspend fun unlearn(uris: List<Uri>) {
+        memory.restored(uris)
+        for (u in uris) (prints[u] ?: Print.of(context, Media(u, "", "", 0, 0, false)))?.let { if (memory.kept(it) == false) memory.drop(it) }
+    }
+
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = Gallery.access(context)
         reload++
@@ -100,6 +106,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         if (access == Gallery.Access.NONE) return@LaunchedEffect
         memory.load()
         val all = runCatching { Gallery.open(context, pile, order) }.getOrDefault(emptyList())
+        unlearn(Gallery.takeReturned())
         refresh()
         open = all
     }
@@ -122,7 +129,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
             prints[m.uri] = p
             val before = memory.kept(p)
             // Favoriten und Zurückgeholtes nie von selbst aussortieren, höchstens nach hinten
-            val safe = before == false && (m.favorite || Gallery.spared(context, m.uri))
+            val safe = before == false && (m.favorite || Gallery.spared(context, m.uri, p.id))
             if (before != null && !safe) {
                 if (before) Gallery.keep(context, m.uri) else Gallery.discard(context, m.uri, m.size)
                 history.lastOrNull { prints[it.uri]?.id == p.id }?.let { copies[it.uri] = copies[it.uri].orEmpty() + m }
@@ -198,9 +205,12 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
 
     fun decide(m: Media, keep: Boolean) {
         // Ein zweiter Tipp während der Bewegung darf das nächste Bild nicht treffen
-        if (rest?.firstOrNull() != m) return
+        if (rest?.firstOrNull() != m || after != null) return
         (listOf(m) + copies[m.uri].orEmpty()).forEach { if (keep) Gallery.keep(context, it.uri) else Gallery.discard(context, it.uri, it.size) }
-        prints[m.uri]?.let { memory.add(m.uri, it, keep) }
+        prints[m.uri]?.let {
+            memory.add(m.uri, it, keep)
+            if (!keep) Gallery.awayAgain(context, it.id)
+        }
         history += m
         open = open?.minus(m)
         refresh()
@@ -222,19 +232,27 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                     val all = trash.take(MAX_ASK)
                     val rest = more(trash.size)
                     ask({
-                        Gallery.forget(context, all)
-                        Gallery.spare(context, all.map { it.uri })
-                        memory.restored(all.map { it.uri })
+                        // Auch hier kann eine einzelne Datei scheitern; die bleibt in der Liste, bevor Android sie irgendwann löscht
+                        val now = withContext(Dispatchers.IO) { Gallery.where(context, all.map { it.uri }) }
+                        val (left, there) = all.partition { now[it.uri] == Gallery.Where.TRASH || now[it.uri] == Gallery.Where.UNKNOWN }
+                        Gallery.forget(context, there)
+                        Gallery.spare(context, there.map { it.uri })
+                        unlearn(there.map { it.uri })
                         reload++
-                        if (rest.isNotEmpty()) Toast.makeText(context, "Wieder da.$rest", Toast.LENGTH_LONG).show()
+                        if (left.isNotEmpty() || rest.isNotEmpty()) Toast.makeText(context, (if (left.isEmpty()) "Wieder da." else "${left.size} ließen sich nicht zurückholen. Versuch es in der Samsung-Galerie.") + rest, Toast.LENGTH_LONG).show()
                     }) { Gallery.askRestore(context, all) }
                 },
                 onEmpty = {
                     scope.launch(Dispatchers.Main.immediate) {
                         // Direkt vorher nachsehen: Was in der Galerie zurückgeholt wurde, darf hier auf keinen Fall gelöscht werden
+                        val before = trash.size
                         val really = Gallery.reallyTrashed(context)
-                        val changed = really.size != trash.size
                         refresh()
+                        val changed = trash.size != before
+                        if (!changed && really.isEmpty()) {
+                            Toast.makeText(context, "Ich kann gerade nicht nachsehen, was im Papierkorb liegt. Leere ihn in der Samsung-Galerie.", Toast.LENGTH_LONG).show()
+                            return@launch
+                        }
                         if (changed) {
                             reload++
                             Toast.makeText(context, "Der Papierkorb hat sich geändert. Schau noch mal und tippe dann erneut.", Toast.LENGTH_LONG).show()
@@ -255,13 +273,18 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
             BackHandler { inQueue = false }
             QueueScreen(
                 queue, { u -> withContext(Dispatchers.IO) { runCatching { Print.thumbnail(context, u) }.getOrNull() } },
-                onKeep = { g ->
+                onKeep = keep@{ g ->
+                    // Nach dem Ja von Android wird noch nachgesehen; bis dahin nichts ändern
+                    if (after != null) return@keep
                     // Nicht mehr rückgängig machen, was hier einzeln entschieden wurde
                     history.clear()
                     Gallery.undo(context, g.uri)
                     Gallery.keep(context, g.uri)
                     Gallery.spare(context, listOf(g.uri))
+                    scope.launch { unlearn(listOf(g.uri)) }
                     refresh()
+                    // Sonst ginge die Seite beim nächsten „Weg“ von selbst wieder auf
+                    if (queue.isEmpty()) inQueue = false
                 },
                 onTrash = ::toTrash, onBack = { inQueue = false },
             )
@@ -282,7 +305,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                     },
                     keep = { decide(it, true) }, discard = { decide(it, false) },
                     undo = {
-                        history.removeLastOrNull()?.let { m ->
+                        if (after == null) history.removeLastOrNull()?.let { m ->
                             (listOf(m) + copies[m.uri].orEmpty()).forEach { Gallery.undo(context, it.uri) }
                             prints[m.uri]?.let { memory.drop(it) }
                             open = listOf(m) + open.orEmpty()
@@ -299,7 +322,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                         }
                     },
                     toTrash = ::toTrash,
-                    showQueue = { inQueue = true },
+                    showQueue = { if (after == null) inQueue = true },
                     doubles = { if (doubles == null) doubles = DoublesUi() },
                     spare = { d -> 
                         doubles = doubles?.let { it.copy(spared = if (d.id in it.spared) it.spared - d.id else it.spared + d.id) }?.also { Gallery.allStay(context, it.spared) }
@@ -315,17 +338,20 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                                 Toast.makeText(context, "In der Galerie hat sich etwas geändert. Ich vergleiche noch mal.", Toast.LENGTH_LONG).show()
                                 return@launch
                             }
+                            // Vor der Rückfrage: Was bleibt, darf auch nicht mehr zum Wegwerfen vorgemerkt sein
+                            Gallery.spare(context, safe.map { it.keep.uri })
+                            Gallery.queue(context).filter { g -> safe.any { it.keep.uri == g.uri } }.forEach { Gallery.undo(context, it.uri) }
+                            refresh()
                             val extra = safe.flatMap { it.extra }
                             val all = extra.take(MAX_ASK).map { Gallery.Gone(it.uri, it.size, 0) }
                             ask({
                                 history.clear()
-                                Gallery.spare(context, safe.map { it.keep.uri })
                                 val stuck = Gallery.stuck(context, all)
                                 val gone = all.filter { it.uri !in stuck }
                                 Gallery.trashed(context, gone)
                                 val away = gone.mapTo(HashSet()) { it.uri }
                                 doubles = doubles?.let { d -> d.copy(all = d.all?.map { x -> x.copy(extra = x.extra.filter { it.uri !in away }) }?.filter { it.extra.isNotEmpty() }) }
-                                Toast.makeText(context, "${gone.size} Kopien im Papierkorb. Leere ihn, dann ist der Platz frei." + more(extra.size), Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "${gone.size} ${if (gone.size == 1) "Kopie" else "Kopien"} im Papierkorb. Leere ihn, dann ist der Platz frei." + more(extra.size), Toast.LENGTH_LONG).show()
                                 reload++
                             }) {
                                 Gallery.pending(context, all)

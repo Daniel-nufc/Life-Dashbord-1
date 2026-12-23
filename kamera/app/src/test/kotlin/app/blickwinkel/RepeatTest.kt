@@ -388,8 +388,56 @@ class RepeatTest {
         rule.onNodeWithContentDescription("Aussortiert", substring = true).performClick()
         wait("noch 1")
         assertTrue(Gallery.queue(rule.activity).isEmpty())
+        // Die Seite darf beim nächsten Weg nicht von selbst wieder aufgehen
+        rule.onNodeWithText("Weg").performClick()
+        wait("Hier bist du durch")
+        assertEquals(listOf(uri(2)), Gallery.queue(rule.activity).map { it.uri })
         again()
-        wait("noch 1")
+        wait("Hier bist du durch")
+    }
+
+    @Test
+    fun wasBleibtIstNieVorgemerkt() {
+        add(1, photo)
+        add(2, photo, "Pictures/Kopie/")
+        val c = rule.activity
+        open()
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("1 Kopie")
+        // Während des Vergleichs im Hintergrund vorgemerkt
+        Gallery.discard(c, uri(1), 5)
+        rule.onNodeWithText("1 Kopie in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb 1")
+        assertEquals(listOf(listOf(2L)), gallery.asked)
+        assertTrue("Das letzte Exemplar darf nicht vorgemerkt sein", Gallery.queue(c).isEmpty())
+    }
+
+    @Test
+    fun nichtZurueckgeholtesBleibtInDerListe() {
+        add(1, photo)
+        add(2, turned(90f), quality = 30)
+        val c = rule.activity
+        gallery.items.forEach { it.trashed = true }
+        Gallery.trashed(c, gallery.items.map { Gallery.Gone(uri(it.id), 5, 0) })
+        gallery.stubborn += 2L
+        open()
+        rule.onNodeWithText("Papierkorb 2").performClick()
+        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        wait("1 Datei")
+        assertEquals(listOf(uri(2)), Gallery.trash(c).map { it.uri })
+    }
+
+    @Test
+    fun nochmalZeigenHoltKopienNichtZurueck() {
+        val c = rule.activity
+        Gallery.keep(c, uri(1))
+        Gallery.keep(c, uri(2))
+        Gallery.startOver(c)
+        assertTrue("Früher Behaltenes ist geschützt", Gallery.spared(c, uri(2), "x"))
+        Gallery.awayAgain(c, "x")
+        assertFalse("bis derselbe Inhalt neu aussortiert ist", Gallery.spared(c, uri(2), "x"))
+        Gallery.spare(c, listOf(uri(2)))
+        assertTrue("Zurückgeholtes bleibt immer geschützt", Gallery.spared(c, uri(2), "x"))
     }
 
     private fun shot(name: String) {

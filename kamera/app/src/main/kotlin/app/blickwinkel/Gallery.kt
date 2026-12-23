@@ -55,6 +55,11 @@ object Gallery {
     private const val SPARED = "spared"
     private const val ALL_STAY = "allstay"
     private const val PENDING = "pending"
+    private const val AGAIN = "again"
+    private const val AGAIN_AWAY = "againaway"
+
+    /** Zurückgeholtes, dessen Inhalt im Gedächtnis noch als aussortiert steht; siehe [takeReturned]. */
+    private val returned = java.util.Collections.synchronizedSet(HashSet<Uri>())
     private const val VERSION = "mediastore"
     private const val DAY = 24 * 3600 * 1000L
 
@@ -112,7 +117,11 @@ object Gallery {
         // Bis Version 1.4 wurde nicht nachgesehen, ob das Löschen geklappt hat; solche kommen noch einmal dran
         all.filter { it.sure }.forEach { keep(context, it.uri) }
         spare(context, all.map { it.uri })
+        returned += all.map { it.uri }
     }
+
+    /** Was seit dem letzten Aufruf zurückgeholt wurde. */
+    fun takeReturned(): List<Uri> = synchronized(returned) { returned.toList().also { returned.clear() } }
 
     /** Baut Android seine Bilderliste neu auf, bekommen die Dateien neue Nummern. Dann würden die alten auf falsche Bilder zeigen. */
     private fun renumbered(context: Context) {
@@ -121,7 +130,7 @@ object Gallery {
         val before = p.getString(VERSION, null)
         if (before == now) return
         p.edit().apply {
-            if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
+            if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == AGAIN || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
             putString(VERSION, now)
         }.apply()
     }
@@ -138,14 +147,18 @@ object Gallery {
         }
     }
 
-    /** Was davon wirklich noch im Papierkorb liegt und endgültig gelöscht werden darf. Zurückgeholtes fliegt aus der Liste. */
+    /**
+     * Was endgültig gelöscht werden darf: nur, was sicher nicht mehr in der Galerie liegt. Zurückgeholtes fliegt aus der Liste.
+     * Ließ sich etwas nicht prüfen oder ist es ohne vollen Zugriff nicht zu sehen, bleibt es stehen, wird aber nicht gelöscht.
+     */
     suspend fun reallyTrashed(context: Context): List<Gone> = withContext(Dispatchers.IO) {
         val all = trash(context)
         val now = where(context, all.map { it.uri })
         back(context, all.filter { now[it.uri] == Where.GALLERY })
         // Zeigt Android gar nichts aus dem Papierkorb, sagt „nicht gefunden“ nichts aus
-        if (now.containsValue(Where.TRASH) && access(context) == Access.ALL) forget(context, all.filter { now[it.uri] == Where.NOWHERE })
-        trash(context)
+        val full = access(context) == Access.ALL
+        if (now.containsValue(Where.TRASH) && full) forget(context, all.filter { now[it.uri] == Where.NOWHERE })
+        trash(context).filter { now[it.uri] == Where.TRASH || full && now[it.uri] == Where.NOWHERE }
     }
 
     fun order(context: Context) = prefs(context).getString(ORDER, null).let { n -> Order.entries.find { it.name == n } } ?: Order.BIG
@@ -227,9 +240,12 @@ object Gallery {
 
     /** Auch Behaltenes wieder zeigen. */
     fun startOver(context: Context) = prefs(context).let { p ->
-        add(context, SPARED, p.getStringSet(KEPT, null).orEmpty())
-        p.edit().remove(KEPT).apply()
+        add(context, AGAIN, p.getStringSet(KEPT, null).orEmpty())
+        p.edit().remove(KEPT).remove(AGAIN_AWAY).apply()
     }
+
+    /** Nach [startOver] neu aussortiert ([id] = Inhalt): Kopien davon dürfen wieder mit weg. */
+    fun awayAgain(context: Context, id: String) { if (prefs(context).contains(AGAIN)) add(context, AGAIN_AWAY, listOf(id)) }
 
     fun queue(context: Context): List<Gone> = prefs(context).all.mapNotNull { (k, v) -> if (k.startsWith(QUEUE) && v is Long) Gone(Uri.parse(k.removePrefix(QUEUE)), v, 0) else null }
 
@@ -260,7 +276,11 @@ object Gallery {
     /** Diese Dateien werden nie von selbst aussortiert, auch wenn es ein gleiches Bild schon getroffen hat. */
     fun spare(context: Context, uris: List<Uri>) = add(context, SPARED, uris.map { it.toString() })
 
-    fun spared(context: Context, uri: Uri) = uri.toString() in prefs(context).getStringSet(SPARED, null).orEmpty()
+    /** Geschützt ist auch, was früher behalten wurde und nach [startOver] noch einmal drankommt, bis derselbe Inhalt neu aussortiert ist. */
+    fun spared(context: Context, uri: Uri, id: String): Boolean = prefs(context).let { p ->
+        fun has(key: String, v: String) = v in p.getStringSet(key, null).orEmpty()
+        has(SPARED, uri.toString()) || has(AGAIN, uri.toString()) && !has(AGAIN_AWAY, id)
+    }
 
     /** Bilder (nach Inhalt), von denen alle Kopien bleiben sollen. */
     fun allStay(context: Context): Set<String> = prefs(context).getStringSet(ALL_STAY, null).orEmpty()
