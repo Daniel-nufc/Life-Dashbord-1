@@ -31,6 +31,15 @@ class CaptionTest {
     }
 
     @Test
+    fun schwarzGehtNichtInDunklenBlaetternUnter() {
+        fun ink(front: Float) = FloatArray(w * h) { if (figure((it % w) / w.toFloat(), (it / w) / h.toFloat())) 1f else 0f }.let { cover ->
+            Caption(w, h, cover, FloatArray(w * h), FloatArray(w * h) { if (cover[it] > 0) front else 0.75f }).place(4f, 7).white
+        }
+        assertTrue(ink(0.1f))
+        assertFalse(ink(0.6f))
+    }
+
+    @Test
     fun ohneVordergrundKeinTrick() {
         assertFalse(scene(0.3f) { _, _ -> false }.useful)
         assertTrue(scene(0.3f, figure).useful)

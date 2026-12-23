@@ -52,6 +52,8 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
         var rough = 0f
         var lum = 0f
         var free = 0f
+        var front = 0f
+        var taken = 0f
         for (yy in y0 until y1 step 2) for (xx in x0 until x1 step 2) {
             val i = yy * w + xx
             val c = cover[i]
@@ -61,6 +63,8 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
             rough += (1 - c) * busy[i]
             lum += (1 - c) * light[i]
             free += 1 - c
+            front += c * light[i]
+            taken += c
         }
         for (k in cells.indices) cells[k] /= max(1, count[k])
         val hidden = cells.average().toFloat()
@@ -68,8 +72,10 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
         var lost = 0f
         for (k in cells.indices) lost += if (k == 0 || k == n - 1) 1.4f * max(0f, cells[k] - 0.25f) else 0.6f * max(0f, cells[k] - 0.7f)
         val mean = if (free > 0) lum / free else 0.5f
-        val white = mean < 0.7f
-        val contrast = abs(mean - 0.7f)
+        // Vor dunklen Blättern verschwindet schwarze Schrift, vor einem hellen Hut weiße
+        val edge = 0.7f + if (hidden > 0.02f) 0.35f * (0.5f - front / taken).coerceIn(-0.4f, 0.4f) else 0f
+        val white = mean < edge
+        val contrast = abs(mean - edge)
         val score = 1.6f * width + 1.2f * sqrt(high) - 3f * abs(hidden - 0.2f) - 1.5f * lost - 2.5f * (if (free > 0) rough / free else 1f) + 0.8f * min(0.4f, contrast) - 0.25f * abs(x - 0.5f)
         return score to Spot(x, y, width, white, hidden)
     }
