@@ -45,6 +45,8 @@ import kotlinx.coroutines.withContext
 
 /** So viele Fotos im Voraus wird nach Kopien geschaut. */
 private const val LOOK_AHEAD = 6
+
+/** Mehr auf einmal überfordert die Rückfrage von Android. */
 private const val MAX_ASK = 1000
 
 @Composable
@@ -74,7 +76,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     var doubles by remember { mutableStateOf<DoublesUi?>(null) }
     var recount by remember { mutableIntStateOf(0) }
     val pictures = remember { LruCache<String, Bitmap>(6) }
-    val albums = remember(open) { Gallery.albums(open.orEmpty()) }
+    val albums by produceState(emptyList<Album>(), open) { value = withContext(Dispatchers.Default) { Gallery.albums(open.orEmpty()) } }
+    var inQueue by remember { mutableStateOf(false) }
     val rest by remember { derivedStateOf { album.let { a -> if (a == null) open else open?.filter { it.album == a } } } }
 
     fun refresh() {
@@ -95,7 +98,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         copies.clear()
         similar.clear()
         if (access == Gallery.Access.NONE) return@LaunchedEffect
-        Gallery.clean(context)
+        memory.load()
         val all = runCatching { Gallery.open(context, pile, order) }.getOrDefault(emptyList())
         refresh()
         open = all
@@ -104,7 +107,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     val counting = doubles != null
     LaunchedEffect(counting, recount, access) {
         if (!counting) return@LaunchedEffect
-        doubles = DoublesUi()
+        doubles = DoublesUi(spared = Gallery.allStay(context))
         val all = runCatching { Gallery.doubles(context) { n, of -> scope.launch { doubles?.let { if (it.all == null && n >= it.done) doubles = it.copy(done = n, of = of) } } } }
         ensureActive()
         doubles = doubles?.copy(all = all.getOrDefault(emptyList()))
@@ -118,7 +121,9 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         if (p != null) {
             prints[m.uri] = p
             val before = memory.kept(p)
-            if (before != null) {
+            // Favoriten und Zurückgeholtes nie von selbst aussortieren, höchstens nach hinten
+            val safe = before == false && (m.favorite || Gallery.spared(context, m.uri))
+            if (before != null && !safe) {
                 if (before) Gallery.keep(context, m.uri) else Gallery.discard(context, m.uri, m.size)
                 history.lastOrNull { prints[it.uri]?.id == p.id }?.let { copies[it.uri] = copies[it.uri].orEmpty() + m }
                 open = all - m
@@ -131,7 +136,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                 return
             }
             // Dasselbe Bild in anderer Qualität: nicht ungefragt weg, aber ganz nach hinten
-            if (m.uri !in similar && memory.like(p)) {
+            if (m.uri !in similar && (safe || memory.like(p))) {
                 similar[m.uri] = Unit
                 open = all - m + m
             }
@@ -152,18 +157,43 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     var after by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     val system = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         val then = after
-        after = null
         scope.launch(Dispatchers.Main.immediate) {
             if (r.resultCode == Activity.RESULT_OK) then?.invoke()
+            Gallery.pending(context, emptyList())
+            after = null
             refresh()
         }
     }
-    fun ask(then: suspend () -> Unit, request: () -> PendingIntent) = try {
-        after = then
-        system.launch(IntentSenderRequest.Builder(request().intentSender).build())
-    } catch (e: Exception) {
-        after = null
-        Toast.makeText(context, "Das hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+    fun ask(then: suspend () -> Unit, request: () -> PendingIntent) {
+        // Ein Doppeltipp darf keine zweite Rückfrage öffnen
+        if (after != null) return
+        try {
+            after = then
+            system.launch(IntentSenderRequest.Builder(request().intentSender).build())
+        } catch (e: Exception) {
+            after = null
+            Gallery.pending(context, emptyList())
+            Toast.makeText(context, "Das hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+        }
+    }
+    fun more(n: Int) = if (n > MAX_ASK) " Es sind noch ${n - MAX_ASK} übrig, tippe noch mal." else ""
+
+    /** Alles Aussortierte in den Papierkorb, nach der Rückfrage von Android. */
+    fun toTrash() {
+        val all = queue.take(MAX_ASK)
+        val rest = more(queue.size)
+        ask({
+            // Zuerst, sonst ließe sich etwas zurücknehmen, das schon im Papierkorb liegt
+            history.clear()
+            inQueue = false
+            // Was Android nicht wegbekommen hat, bleibt aussortiert und kommt nicht wieder zum Wischen
+            val (stuck, gone) = Gallery.stuck(context, all).let { s -> all.partition { it.uri in s } }
+            Gallery.trashed(context, gone)
+            if (stuck.isNotEmpty() || rest.isNotEmpty()) Toast.makeText(context, (if (stuck.isEmpty()) "Erledigt." else "${stuck.size} ließen sich nicht löschen und bleiben aussortiert.") + rest, Toast.LENGTH_LONG).show()
+        }) {
+            Gallery.pending(context, all)
+            Gallery.askTrash(context, all)
+        }
     }
 
     fun decide(m: Media, keep: Boolean) {
@@ -188,13 +218,52 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
             BackHandler { inTrash = false }
             TrashScreen(
                 trash,
-                onRestore = { trash.let { all -> ask({ Gallery.forget(context, all); memory.drop(all.map { it.uri }); reload++ }) { Gallery.askRestore(context, all) } } },
-                onEmpty = { trash.let { all -> ask({
-                    val (stuck, gone) = Gallery.stillThere(context, all, true).let { s -> all.partition { it.uri in s } }
-                    Gallery.forget(context, gone)
-                    Toast.makeText(context, "${sizeText(gone.sumOf { it.size })} frei gemacht" + (if (stuck.isEmpty()) "" else ". ${stuck.size} ließen sich nicht löschen"), Toast.LENGTH_LONG).show()
-                }) { Gallery.askDelete(context, all) } } },
+                onRestore = {
+                    val all = trash.take(MAX_ASK)
+                    val rest = more(trash.size)
+                    ask({
+                        Gallery.forget(context, all)
+                        Gallery.spare(context, all.map { it.uri })
+                        memory.restored(all.map { it.uri })
+                        reload++
+                        if (rest.isNotEmpty()) Toast.makeText(context, "Wieder da.$rest", Toast.LENGTH_LONG).show()
+                    }) { Gallery.askRestore(context, all) }
+                },
+                onEmpty = {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        // Direkt vorher nachsehen: Was in der Galerie zurückgeholt wurde, darf hier auf keinen Fall gelöscht werden
+                        val really = Gallery.reallyTrashed(context)
+                        val changed = really.size != trash.size
+                        refresh()
+                        if (changed) {
+                            reload++
+                            Toast.makeText(context, "Der Papierkorb hat sich geändert. Schau noch mal und tippe dann erneut.", Toast.LENGTH_LONG).show()
+                            return@launch
+                        }
+                        val all = really.take(MAX_ASK)
+                        ask({
+                            val (stuck, gone) = Gallery.undeleted(context, all).let { s -> all.partition { it.uri in s } }
+                            Gallery.forget(context, gone)
+                            Toast.makeText(context, "${sizeText(gone.sumOf { it.size })} frei gemacht." + (if (stuck.isEmpty()) "" else " ${stuck.size} ließen sich nicht löschen.") + more(really.size), Toast.LENGTH_LONG).show()
+                        }) { Gallery.askDelete(context, all) }
+                    }
+                },
                 onBack = { inTrash = false },
+            )
+        }
+        inQueue && queue.isNotEmpty() -> {
+            BackHandler { inQueue = false }
+            QueueScreen(
+                queue, { u -> withContext(Dispatchers.IO) { runCatching { Print.thumbnail(context, u) }.getOrNull() } },
+                onKeep = { g ->
+                    // Nicht mehr rückgängig machen, was hier einzeln entschieden wurde
+                    history.clear()
+                    Gallery.undo(context, g.uri)
+                    Gallery.keep(context, g.uri)
+                    Gallery.spare(context, listOf(g.uri))
+                    refresh()
+                },
+                onTrash = ::toTrash, onBack = { inQueue = false },
             )
         }
         else -> {
@@ -229,32 +298,48 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                             Toast.makeText(context, "Keine App zum Abspielen gefunden.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    toTrash = {
-                        queue.let { all ->
+                    toTrash = ::toTrash,
+                    showQueue = { inQueue = true },
+                    doubles = { if (doubles == null) doubles = DoublesUi() },
+                    spare = { d -> 
+                        doubles = doubles?.let { it.copy(spared = if (d.id in it.spared) it.spared - d.id else it.spared + d.id) }?.also { Gallery.allStay(context, it.spared) }
+                    },
+                    small = { m -> withContext(Dispatchers.IO) { runCatching { Print.thumbnail(context, m.uri) }.getOrNull() } },
+                    trashDoubles = { chosen ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            // Kurz vorher nachsehen, ob das Bild, das bleiben soll, wirklich noch da ist
+                            val there = withContext(Dispatchers.IO) { Gallery.where(context, chosen.map { it.keep.uri }) }
+                            val safe = chosen.filter { there[it.keep.uri] == Gallery.Where.GALLERY }
+                            if (safe.size < chosen.size) {
+                                recount++
+                                Toast.makeText(context, "In der Galerie hat sich etwas geändert. Ich vergleiche noch mal.", Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            val extra = safe.flatMap { it.extra }
+                            val all = extra.take(MAX_ASK).map { Gallery.Gone(it.uri, it.size, 0) }
                             ask({
-                                // Was Android nicht wegbekommen hat, bleibt aussortiert und kommt nicht wieder zum Wischen
-                                val (stuck, gone) = Gallery.stillThere(context, all, false).let { s -> all.partition { it.uri in s } }
-                                Gallery.trashed(context, gone)
                                 history.clear()
-                                if (stuck.isNotEmpty()) Toast.makeText(context, "${stuck.size} ließen sich nicht löschen und bleiben aussortiert", Toast.LENGTH_LONG).show()
-                            }) { Gallery.askTrash(context, all) }
+                                Gallery.spare(context, safe.map { it.keep.uri })
+                                val stuck = Gallery.stuck(context, all)
+                                val gone = all.filter { it.uri !in stuck }
+                                Gallery.trashed(context, gone)
+                                val away = gone.mapTo(HashSet()) { it.uri }
+                                doubles = doubles?.let { d -> d.copy(all = d.all?.map { x -> x.copy(extra = x.extra.filter { it.uri !in away }) }?.filter { it.extra.isNotEmpty() }) }
+                                Toast.makeText(context, "${gone.size} Kopien im Papierkorb. Leere ihn, dann ist der Platz frei." + more(extra.size), Toast.LENGTH_LONG).show()
+                                reload++
+                            }) {
+                                Gallery.pending(context, all)
+                                Gallery.askTrash(context, all)
+                            }
                         }
                     },
-                    doubles = { if (doubles == null) doubles = DoublesUi() },
-                    spare = { d -> doubles = doubles?.let { it.copy(spared = if (d in it.spared) it.spared - d else it.spared + d) } },
-                    small = { m -> withContext(Dispatchers.IO) { runCatching { Print.thumbnail(context, m.uri) }.getOrNull() } },
-                    trashDoubles = { extra ->
-                        // Sehr viele auf einmal überfordern die Rückfrage von Android
-                        val all = extra.take(MAX_ASK).map { Gallery.Gone(it.uri, it.size, 0) }
-                        ask({
-                            val gone = Gallery.stillThere(context, all, false).let { s -> all.filter { it.uri !in s } }
-                            Gallery.trashed(context, gone)
-                            Toast.makeText(context, "${gone.size} Kopien im Papierkorb. Leere ihn, dann ist der Platz frei.", Toast.LENGTH_LONG).show()
-                            recount++
-                            reload++
-                        }) { Gallery.askTrash(context, all) }
+                    openTrash = {
+                        inTrash = true
+                        scope.launch {
+                            Gallery.reallyTrashed(context)
+                            refresh()
+                        }
                     },
-                    openTrash = { inTrash = true },
                     album = { album = it },
                     settings = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
                     startOver = {
@@ -294,7 +379,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
         }
     }
     ReviseScreen(
-        ui,
+        ui.copy(copies = copies),
         ReviseActions(
             back = { if (!ui.busy) onBack() },
             edit = { if (!ui.busy) ui = ui.copy(edit = it) },

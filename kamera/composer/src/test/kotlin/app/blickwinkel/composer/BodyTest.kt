@@ -18,7 +18,9 @@ class BodyTest {
     private fun body(vararg p: Pair<Int, Pair<Float, Float>>) = p.toMap().let { m -> Body(List(17) { i -> m[i]?.let { Joint(it.first, it.second, 0.9f) } ?: Joint(0f, 0f, 0f) }) }
     private fun Body.with(vararg p: Pair<Int, Pair<Float, Float>>) = p.toMap().let { m -> Body(joints.mapIndexed { i, j -> m[i]?.let { Joint(it.first, it.second, 0.9f) } ?: j }) }
     private fun Body.map(f: (Joint) -> Joint) = Body(joints.map(f))
-    private fun cue(target: Body, me: Body, away: Boolean = false, mirror: Boolean = false, alone: Boolean = true) = coach(target, me, away, mirror, alone).cue
+    private fun cue(target: Body, me: Body, away: Boolean = false, mirror: Boolean = false, alone: Boolean = true) = coach(target, if (away) me.behind() else me, away, mirror, alone).cue
+    /** Von hinten ist kein Gesicht zu sehen. */
+    private fun Body.behind() = Body(joints.mapIndexed { i, j -> if (i < 3) j.copy(score = 0.1f) else j })
 
     @Test
     fun `gleiche Haltung passt, auch etwas kleiner und verschoben`() {
@@ -50,7 +52,7 @@ class BodyTest {
     }
 
     @Test
-    fun `verwechselte Seiten von hinten stören nicht`() = assertTrue(coach(stand, stand.swapped(), true, false, true).ready)
+    fun `verwechselte Seiten von hinten stören nicht`() = assertTrue(coach(stand, stand.swapped().behind(), true, false, true).ready)
 
     @Test
     fun `sitzen und stehen, Kopf drehen, Handy kippen`() {
@@ -160,6 +162,29 @@ class BodyTest {
         val all = play { null }
         assertEquals(Act.GiveUp, all.last())
         assertFalse(Act.Shoot in all)
+    }
+
+    @Test
+    fun `wer nach der ersten Runde weggeht, wird nicht weiter fotografiert`() {
+        val all = play { if (it in 1500..9000) Coach(0.9f, null, true) else null }
+        assertEquals(1, all.count { it == Act.Shoot })
+        assertEquals(Act.GiveUp, all.last())
+        assertTrue(all.any { it is Act.Say && "Komm zurück" in it.text })
+    }
+
+    @Test
+    fun `ein kurzer Aussetzer der Erkennung stört nicht`() {
+        val all = play { if (it % 1500 < 450) null else Coach(0.9f, null, true) }
+        assertEquals(3, all.count { it == Act.Shoot })
+        assertFalse(all.any { it is Act.Say && "Komm zurück" in it.text })
+    }
+
+    @Test
+    fun `von hinten heißt es zuerst umdrehen`() {
+        fun face(score: Float) = Body(List(17) { i -> Joint(0.5f + (if (i % 2 == 1) 0.05f else -0.05f), 0.1f + i * 0.05f, if (i < 3) score else 0.9f) })
+        assertEquals("Dreh dich um, mit dem Rücken zum Handy", coach(face(0.1f), face(0.9f), true, false, true).cue)
+        assertFalse(coach(face(0.1f), face(0.1f), true, false, true).cue.orEmpty().startsWith("Dreh dich um"))
+        assertFalse(coach(face(0.9f), face(0.9f), false, false, true).cue.orEmpty().startsWith("Dreh dich um"))
     }
 
     @Test

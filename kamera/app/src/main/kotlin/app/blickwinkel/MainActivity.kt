@@ -61,12 +61,15 @@ import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import java.util.Date
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     /** Aus einer anderen App geteiltes Bild, das ein Vorbild werden soll. */
@@ -78,6 +81,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent?) {
+        // Aus der Übersicht wieder geöffnet, liefert Android die alte Anfrage noch einmal
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent?.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { shared = it }
     }
 
@@ -219,18 +224,22 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
         place = Place.POSES
         scope.launch {
             try {
-                val t = Templates.add(context, uri, engine.files)
+                // Antwortet die andere App nicht, darf das Hereinholen nicht für immer klemmen
+                val load = scope.async(Dispatchers.IO) { runCatching { Templates.add(context, uri, engine.files) } }
+                val t = withTimeoutOrNull(30_000) { load.await() }?.getOrThrow() ?: error("keine Antwort")
                 own = withContext(Dispatchers.IO) { Templates.own(context) }
                 useTemplate(t)
-            } catch (e: Exception) {
+            } catch (e: Throwable) { // auch ein zu großes Bild
+                if (e is CancellationException) throw e
                 Toast.makeText(context, "Das Bild ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
             } finally {
                 cutting = false
             }
         }
     }
-    LaunchedEffect(shared) {
-        shared?.let {
+    // Ein zweites geteiltes Bild wartet, bis das erste fertig ist
+    LaunchedEffect(shared, cutting) {
+        if (!cutting) shared?.let {
             open = null
             engine.stopSolo()
             addTemplate(it)
@@ -240,6 +249,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     // Der Rundumblick legt das Vorbild weg
     LaunchedEffect(engine.template) { if (engine.template == null) ghost = null }
     LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
+    LaunchedEffect(engine) { engine.recover() }
     LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
@@ -326,6 +336,10 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
         return
     }
 
+    DisposableEffect(engine) {
+        engine.watching = true
+        onDispose { engine.watching = false }
+    }
     // Läuft im Takt des Bildschirms, nur solange die Kamera sichtbar ist
     LaunchedEffect(engine) { while (true) withFrameNanos { engine.frame() } }
     val thumb by produceState<ImageBitmap?>(null, engine.lastPhoto) {

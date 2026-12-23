@@ -94,6 +94,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -104,7 +105,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class SoloView(val text: String, val round: Int, val rounds: Int, val count: Int? = null, val shots: Int = 0)
 
 /** Ein Bild daraus, noch nicht in der Galerie. */
-class SoloShot(val file: File, val image: Bitmap, val tilt: Tilt?)
+class SoloShot(val file: File, val image: Bitmap, val tilt: Tilt?, val template: String? = null, val flip: Boolean = false, val format: Format = Format.CLASSIC)
 
 /** Verbindet Kamera, Bewegungssensor und Ausschnitt-Suche. Alle öffentlichen Funktionen auf dem Haupt-Thread aufrufen. */
 class CameraEngine(private val context: Context, private val scope: CoroutineScope, private val journal: Journal = Journal(context)) {
@@ -126,6 +127,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var suggestionIndex = 0
     private var scouted: Found? = null
     private var scoutCount = 0
+    /** Bis hierhin wurden die Vorschläge der letzten Suche schon angesehen. */
+    private var seenUpTo = 0
     /** Die laufende Suche hat jemand angetippt. */
     private var insisted = false
     private var widened = false
@@ -224,6 +227,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var session: Session? = null
     private var voice: Voice? = null
     private val soloShots = mutableListOf<Take>()
+    private var burst: Job? = null
+    private var sorting: Job? = null
+
+    /** Nur solange die Kamera zu sehen ist, wird die Haltung verfolgt. */
+    @Volatile
+    var watching = false
+        set(on) {
+            field = on
+            if (!on) match = null
+        }
 
     /** Einblenden statt kopieren: Die Modelle sind zusammen über 200 MB groß (dafür unkomprimiert in der APK). */
     val files = ModelFiles { name ->
@@ -438,7 +451,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         if (!wantFrame.compareAndSet(true, false)) {
             val want = target
-            if (want != null && now - trackedAt > TRACK_MS) {
+            if (want != null && watching && now - trackedAt > TRACK_MS) {
                 trackedAt = now
                 track(proxy, want)
             } else proxy.close()
@@ -549,7 +562,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 show("Halten", act.left)
                 voice?.beep()
             }
-            Act.Shoot -> scope.launch(Dispatchers.Main) {
+            Act.Shoot -> burst = scope.launch(Dispatchers.Main) {
                 voice?.beep(last = true)
                 repeat(SOLO_BURST) {
                     if (session !== s) return@launch
@@ -563,7 +576,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 stopSolo()
             }
             Act.GiveUp -> {
-                message = "Ich habe niemanden im Bild gesehen. Stell das Handy etwas weiter weg oder höher."
+                message = if (soloShots.isEmpty()) "Ich habe niemanden im Bild gesehen. Stell das Handy etwas weiter weg oder höher." else "Du warst nicht mehr im Bild, darum habe ich aufgehört."
                 stopSolo()
             }
         }
@@ -572,13 +585,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private suspend fun soloTake() {
         val cap = capture ?: return
         try {
-            val folder = File(context.cacheDir, SOLO_FOLDER).apply { mkdirs() }
+            val folder = File(context.filesDir, SOLO_FOLDER).apply { mkdirs() }
             cap.targetRotation = pose.displayRotation
             val meta = ImageCapture.Metadata().apply { isReversedHorizontal = front }
             withTimeoutOrNull(SHOT_TIMEOUT_MS) { take(cap, File(folder, "${System.currentTimeMillis()}.jpg"), meta) }?.let {
                 it.zoom = sentZoom
                 it.front = front
+                it.template = template?.id
+                it.flip = flipped
+                it.format = format
                 soloShots += it
+                withContext(Dispatchers.IO) { runCatching { it.note() } }
             }
         } catch (e: ImageCaptureException) {
             log("Allein", e)
@@ -593,28 +610,47 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Den letzten Satz noch ausreden lassen
         voice?.let { v -> scope.launch(Dispatchers.Main) { delay(3000); v.close() } }
         voice = null
-        val all = soloShots.toList()
-        soloShots.clear()
-        val want = target
-        val away = template?.away == true
-        if (all.isEmpty()) return
-        picks = emptyList()
-        scope.launch {
-            val found = withContext(Dispatchers.Default) {
-                val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
-                val match = try {
-                    BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> want?.let { coach(it, me, away, t.front, true).match } } ?: 0f } }
-                } catch (e: Exception) {
-                    log("Auswahl", e)
-                    images.map { 0f }
-                }
-                rank(match, images.map { runCatching { PhotoStore.sharpnessOf(it.first.file) }.getOrDefault(0f) }).map { i ->
-                    images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }) }
-                }
-            }
-            picks = found.ifEmpty { null }
-            if (found.isEmpty()) message = "Die Bilder ließen sich nicht lesen. Versuch es noch mal."
+        val running = burst
+        burst = null
+        if (soloShots.isEmpty() && running == null) return
+        if (soloShots.isNotEmpty()) picks = emptyList()
+        sorting = scope.launch(Dispatchers.Main) {
+            // Das Bild, das gerade entsteht, gehört noch dazu
+            running?.join()
+            val all = soloShots.toList()
+            soloShots.clear()
+            if (all.isEmpty()) message = "Die Kamera hat kein Bild geliefert. Ist noch Platz auf dem Handy?" else sort(all)
         }
+    }
+
+    /** Eine Sitzung, die Android mittendrin beendet hat, kommt beim nächsten Start doch noch zur Auswahl. */
+    fun recover() {
+        if (session != null || picks != null || sorting?.isActive == true) return
+        sorting = scope.launch(Dispatchers.Main) {
+            val all = withContext(Dispatchers.IO) { File(context.filesDir, SOLO_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }.orEmpty().sortedBy { it.name }.map(Take::read) }
+            if (all.isNotEmpty() && session == null) sort(all)
+        }
+    }
+
+    /** Das schärfste Bild mit der besten Haltung nach vorn. */
+    private suspend fun sort(all: List<Take>) {
+        picks = emptyList()
+        val found = withContext(Dispatchers.Default) {
+            val model = all.first().template?.let { Templates.find(context, it) }
+            val want = model?.body?.let { if (all.first().flip) it.mirrored() else it }
+            val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
+            val match = try {
+                BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> want?.let { coach(it, me, model.away, t.front, true).match } } ?: 0f } }
+            } catch (e: Exception) {
+                log("Auswahl", e)
+                images.map { 0f }
+            }
+            rank(match, images.map { runCatching { PhotoStore.sharpnessOf(it.first.file) }.getOrDefault(0f) }).map { i ->
+                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }, t.template, t.flip, t.format) }
+            }
+        }
+        picks = found.ifEmpty { null }
+        if (found.isEmpty()) message = "Die Bilder ließen sich nicht lesen. Versuch es noch mal."
     }
 
     /** Ausgewählte Bilder in die Galerie legen, den Rest wegwerfen. Liefert die Adressen in derselben Reihenfolge. */
@@ -623,8 +659,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val out = chosen.mapIndexed { i, s ->
             PhotoStore.publish(context, s.file, "Blickwinkel_${name}_${i + 1}").also { uri ->
                 s.tilt?.let { PhotoStore.rememberTilt(context, uri, it) }
-                if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
-                template?.let { Library.saveTemplate(context, uri, it.id, flipped) }
+                if (s.format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = s.format))
+                s.template?.let { Library.saveTemplate(context, uri, it, s.flip) }
             }
         }
         dropPicks()
@@ -635,7 +671,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     suspend fun dropPicks() {
         picks = null
-        withContext(Dispatchers.IO) { File(context.cacheDir, SOLO_FOLDER).deleteRecursively() }
+        sorting?.cancel()
+        withContext(Dispatchers.IO) { File(context.filesDir, SOLO_FOLDER).deleteRecursively() }
     }
 
     /** Zuschnitt und Farben wie auf dem Vorbild. */
@@ -713,7 +750,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return
         }
         val best = scouted?.takeIf { it.best.score > f.best.score } ?: f
-        if (auto && best.best.weak && scoutCount < MAX_SCOUTS) {
+        if (auto && !insisted && best.best.weak && scoutCount < MAX_SCOUTS) {
             scouted = best
             scoutCount++
             if (widened) guide.reset(now, 1f)
@@ -731,6 +768,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0
+        seenUpTo = 0
         show(f.best, f.pose, f.zoom)
     }
 
@@ -783,6 +821,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = suggestionPose ?: return
         if (suggestions.isEmpty()) return
         suggestionIndex = (suggestionIndex + 1) % suggestions.size
+        seenUpTo = maxOf(seenUpTo, suggestionIndex)
         show(suggestions[suggestionIndex], r, suggestionZoom)
     }
 
@@ -817,7 +856,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         searchId++
         val now = SystemClock.uptimeMillis()
         // Was gerade gezeigt wurde, war offenbar nicht das Richtige
-        if (suggestions.isNotEmpty()) guide.reject(motif, now)
+        if (suggestions.isNotEmpty()) {
+            suggestionPose?.let { r -> suggestions.take(seenUpTo + 1).forEach { guide.reject(it, r, suggestionZoom, now) } }
+            guide.reject(motif, now)
+        }
         val zoom = if (widened) 1f else guide.baseZoom
         clearTarget()
         insisted = true
@@ -1065,6 +1107,22 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private class Take(val file: File, val pose: FloatArray?) {
         var zoom = 1f
         var front = false
+        var template: String? = null
+        var flip = false
+        var format = Format.CLASSIC
+
+        /** Angaben neben das Bild legen, damit eine Sitzung auch dann nicht verloren ist, wenn Android die App beendet. */
+        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty()).joinToString("\n"))
+
+        companion object {
+            private const val NOTE = ".txt"
+
+            fun read(file: File): Take = runCatching {
+                val (zoom, front, template, flip, format) = File(file.path + NOTE).readLines()
+                val pose = File(file.path + NOTE).readLines().getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.toFloatArray()
+                Take(file, pose).also { it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format) }
+            }.getOrElse { Take(file, null) }
+        }
     }
 
     /** Nimmt bis zu drei Bilder kurz hintereinander auf und liefert das beste. Es reicht, wenn das erste gelingt. */

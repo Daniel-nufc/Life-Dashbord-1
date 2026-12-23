@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -240,7 +241,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
     val preview = remember { movableContentOf { latest() } }
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     val ghost = ui.ghost
-    BackHandler(ghost != null && sheet == Sheet.NONE && ui.solo == null) { actions.go(Place.POSES) }
+    BackHandler(ghost != null && sheet == Sheet.NONE && ui.solo == null) { actions.ghost(null) }
     BackHandler(sheet != Sheet.NONE) { sheet = if (sheet == Sheet.TOOLS || sheet == Sheet.GHOST) Sheet.NONE else Sheet.TOOLS }
     if (ui.solo != null) {
         SoloScreen(ui.solo, ghost, actions.solo, preview)
@@ -380,6 +381,8 @@ private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, t
         val m = Modifier.weight(1f)
         BigTool(Icons.Rounded.CenterFocusStrong, "Selbst suchen", if (ui.auto) "An" else "Aus", ui.auto, m, auto)
         BigTool(Icons.Rounded.Settings, "Einstellungen", "und Hilfe", false, m, settings)
+        // Gleiche Spalten wie darüber
+        Spacer(m)
     }
 }
 
@@ -770,7 +773,7 @@ private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, s
         val x = if (centered) at.x - t.size.width / 2 else at.x
         val p = Offset(x.coerceIn(8f, max(8f, size.width - t.size.width - 8f)), at.y)
         val pad = 6.dp.toPx()
-        drawRoundRect(Color.Black.copy(alpha = 0.4f * color.alpha), p - Offset(pad, pad / 2), Size(t.size.width + 2 * pad, t.size.height + pad), CornerRadius(pad))
+        drawRoundRect(Ink.copy(alpha = 0.78f * color.alpha), p - Offset(pad, pad / 2), Size(t.size.width + 2 * pad, t.size.height + pad), CornerRadius(pad))
         drawText(t, topLeft = p)
     }
     // Kurz bevor der Rahmen das Bild füllt, wird er zum Punkt

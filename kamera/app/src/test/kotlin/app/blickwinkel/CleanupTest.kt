@@ -83,7 +83,7 @@ class CleanupTest {
         rule.onNodeWithText("Überarbeiten").performClick()
         rule.onNodeWithText("Weg").performClick()
         assertEquals(listOf("neu 2026_3.jpg", "weg 2026_3.jpg"), log.drop(2))
-        rule.onNodeWithText("1 aussortiert (4,1 MB) in den Papierkorb").assertExists()
+        rule.onNodeWithText("1 in den Papierkorb (4,1 MB)").assertExists()
         ui = ui.copy(rest = emptyList(), queued = 0, trashed = 3, trashedSize = 1_300_000_000)
         rule.onNodeWithText("Hier bist du durch").assertExists()
         rule.onNodeWithText("Papierkorb leeren macht 1,3 GB frei").assertExists()

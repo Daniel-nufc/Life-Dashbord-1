@@ -38,6 +38,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.blickwinkel.composer.Fresh
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,6 +57,7 @@ class FakeGallery : ContentProvider() {
 
     val items = mutableListOf<Item>()
     val stubborn = mutableSetOf<Long>()
+    val favorites = mutableSetOf<Long>()
     val asked = mutableListOf<List<Long>>()
 
     override fun onCreate() = true
@@ -64,7 +66,8 @@ class FakeGallery : ContentProvider() {
         val one = uri.lastPathSegment?.toLongOrNull()
         if ("video" in uri.path!!) return@apply
         val trash = args?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) == MediaStore.MATCH_INCLUDE
-        items.filter { (one == null || it.id == one) && (trash || !it.trashed) }.forEach { i ->
+        // Wie das echte Android: Unter ihrer Nummer ist eine Datei auch im Papierkorb zu finden, in der Liste nicht
+        items.filter { if (one != null) it.id == one else trash || !it.trashed }.forEach { i ->
             addRow(columns.map { c ->
                 when (c) {
                     MediaStore.MediaColumns._ID -> i.id
@@ -72,7 +75,8 @@ class FakeGallery : ContentProvider() {
                     MediaStore.MediaColumns.RELATIVE_PATH -> i.folder
                     MediaStore.MediaColumns.SIZE -> i.file.length()
                     MediaStore.MediaColumns.DATE_TAKEN -> i.time
-                    MediaStore.MediaColumns.IS_FAVORITE -> 0
+                    MediaStore.MediaColumns.IS_FAVORITE -> if (i.id in favorites) 1 else 0
+                    MediaStore.MediaColumns.IS_TRASHED -> if (i.trashed) 1 else 0
                     else -> null
                 }
             })
@@ -106,6 +110,7 @@ class RepeatTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val gallery = FakeGallery()
+    private var answer = Activity.RESULT_OK
     private var visit by mutableIntStateOf(0)
 
     private val photo: Bitmap by lazy { Bitmap.createScaledBitmap(BitmapFactory.decodeFile(System.getProperty("photo")), 600, 800, true) }
@@ -129,7 +134,7 @@ class RepeatTest {
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
-                    dispatchResult(requestCode, Activity.RESULT_OK, null)
+                    dispatchResult(requestCode, answer, null)
                 }
             }
         }
@@ -156,21 +161,21 @@ class RepeatTest {
         wait("5× auf dem Handy")
         wait("noch 2")
         rule.onNodeWithText("Weg").performClick()
-        wait("5 aussortiert")
+        wait("5 in den Papierkorb")
         wait("noch 1")
         // Zurück holt alle fünf wieder
         rule.onNodeWithText("Zurück").performClick()
         wait("5× auf dem Handy")
         assertEquals(0, Gallery.queue(rule.activity).size)
         rule.onNodeWithText("Weg").performClick()
-        wait("5 aussortiert")
-        rule.onNodeWithText("5 aussortiert", substring = true).performClick()
+        wait("5 in den Papierkorb")
+        rule.onNodeWithText("5 in den Papierkorb", substring = true).performClick()
         wait("Papierkorb 5")
         assertEquals(setOf(1L, 2L, 3L, 4L, 5L), gallery.asked.single().toSet())
         // Eine neue Kopie unter neuer Nummer, in einem anderen Album
         add(77, photo, "Pictures/Von woanders/")
         again()
-        wait("1 aussortiert")
+        wait("1 in den Papierkorb")
         wait("noch 1")
         assertEquals("Nur vorgemerkt, nicht gelöscht", 1, gallery.asked.size)
     }
@@ -205,27 +210,26 @@ class RepeatTest {
         open()
         wait("noch 2")
         rule.onNodeWithText("Weg").performClick()
-        wait("1 aussortiert")
-        rule.onNodeWithText("1 aussortiert", substring = true).performClick()
+        wait("1 in den Papierkorb")
+        rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
         rule.waitUntil(8000) { gallery.asked.isNotEmpty() }
         rule.waitForIdle()
         assertTrue(Gallery.trash(rule.activity).isEmpty())
         again()
         wait("noch 1")
-        wait("1 aussortiert")
-        // Bis Version 1.4 stand so etwas trotzdem im Papierkorb
+        wait("1 in den Papierkorb")
+        // Bis Version 1.4 wurde nicht nachgesehen: kommt im Zweifel noch einmal dran, statt still zu verschwinden
         val c = rule.activity
-        val a = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 2)
-        c.getSharedPreferences("gallery", 0).edit().putString("trash:$a", "5|${System.currentTimeMillis()}").commit()
+        c.getSharedPreferences("gallery", 0).edit().putString("trash:${uri(2)}", "5|${System.currentTimeMillis()}").commit()
         again()
-        wait("2 aussortiert")
-        wait("Hier bist du durch")
+        wait("noch 1")
+        assertEquals(1, Gallery.queue(c).size)
         // Sicher gelöscht und dann in der Galerie zurückgeholt: gilt als behalten
-        Gallery.trashed(c, Gallery.queue(c).filter { it.uri == a })
+        Gallery.trashed(c, listOf(Gallery.Gone(uri(2), 5, 0)))
         again()
-        wait("1 aussortiert")
         wait("Hier bist du durch")
         assertTrue(Gallery.trash(c).isEmpty())
+        assertEquals(1, Gallery.queue(c).size)
     }
 
     @Test
@@ -244,20 +248,156 @@ class RepeatTest {
         wait("3 Kopien in den Papierkorb")
         rule.onNodeWithText("Manche Kopien gehören zu einem Chat. Dort fehlt das Bild danach.").assertExists()
         rule.waitForIdle()
-        val v = rule.activity.window.decorView
-        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
-        File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("46_doppelte.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        shot("46_doppelte")
         rule.onNodeWithContentDescription("2× f4.jpg").performClick()
         wait("2 Kopien in den Papierkorb")
         rule.onNodeWithText("2 Kopien in den Papierkorb", substring = true).performClick()
         wait("Papierkorb 2")
         assertEquals("Das Foto im Kamera-Album bleibt", setOf(2L, 3L), gallery.asked.single().toSet())
-        wait("1 Kopie in den Papierkorb")
+        // Was alle Kopien behalten soll, bleibt so, auch beim nächsten Besuch
+        wait("Nichts ausgewählt")
+        again()
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("Alle bleiben")
+        wait("Nichts ausgewählt")
         val same = listOf("Pictures/A/", "Android/media/com.whatsapp/", "DCIM/Camera/").mapIndexed { i, f -> Media(Uri.parse("content://m/$i"), "$i", f, 5, i.toLong(), false) }
         assertEquals("DCIM/Camera/", Gallery.pair(same).keep.folder)
         assertTrue(Gallery.pair(same).extra.last().chat)
         assertEquals("Favorit geht vor", "Pictures/A/", Gallery.pair(same.map { it.copy(favorite = it.name == "0") }).keep.folder)
+    }
+
+    private fun uri(id: Long) = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+
+    @Test
+    fun zurueckgeholtesWirdNieGeloescht() {
+        add(1, photo)
+        add(2, turned(180f), quality = 60)
+        add(3, turned(90f), quality = 30)
+        open()
+        wait("noch 3")
+        rule.onNodeWithText("Weg").performClick()
+        wait("noch 2")
+        rule.onNodeWithText("Weg").performClick()
+        wait("2 in den Papierkorb")
+        rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb 2")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Ansehen").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Papierkorb 2").performClick()
+        wait("2 Dateien")
+        // In der Samsung-Galerie zurückgeholt, während diese Seite offen ist
+        gallery.items.first { it.id == 1L }.trashed = false
+        rule.onNodeWithText("Endgültig löschen", substring = true).performClick()
+        wait("1 Datei")
+        assertEquals("Noch nichts gelöscht", 1, gallery.asked.size)
+        rule.onNodeWithText("Endgültig löschen", substring = true).performClick()
+        wait("Der Papierkorb ist leer")
+        assertEquals(listOf(1L, 3L), gallery.items.map { it.id })
+        // Eine Kopie des zurückgeholten Bildes wird gezeigt, das Original bleibt behalten
+        again()
+        wait("noch 1")
+        assertTrue(Gallery.queue(rule.activity).isEmpty())
+    }
+
+    @Test
+    fun wiederherstellenUndAbbrechen() {
+        add(1, photo)
+        add(2, turned(90f), quality = 30)
+        open()
+        wait("noch 2")
+        rule.onNodeWithText("Weg").performClick()
+        wait("1 in den Papierkorb")
+        answer = Activity.RESULT_CANCELED
+        gallery.stubborn += 1L
+        rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
+        rule.waitForIdle()
+        wait("1 in den Papierkorb")
+        gallery.stubborn.clear()
+        answer = Activity.RESULT_OK
+        rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb 1")
+        // Danach kommt dasselbe Bild als neue Datei, wird aussortiert und auch zurückgeholt
+        add(5, photo, "Pictures/Neu/")
+        again()
+        wait("1 in den Papierkorb")
+        rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb 2")
+        rule.onNodeWithText("Papierkorb 2").performClick()
+        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        wait("Der Papierkorb ist leer")
+        again()
+        wait("2× auf dem Handy")
+        wait("noch 2")
+        assertTrue("Zurückgeholtes wird nicht wieder still aussortiert", Gallery.queue(rule.activity).isEmpty())
+    }
+
+    @Test
+    fun verpassteAntwortUndFavorit() {
+        add(1, photo)
+        add(2, photo, "Pictures/Kopie/")
+        add(3, turned(90f), quality = 30)
+        gallery.favorites += 2L
+        val c = rule.activity
+        // Version 1.5 hielt Gelöschtes für nicht gelöscht: vorgemerkt, liegt aber längst im Papierkorb
+        Gallery.discard(c, uri(1), 5)
+        gallery.items.first { it.id == 1L }.trashed = true
+        open()
+        wait("Papierkorb 1")
+        wait("noch 2")
+        assertTrue(Gallery.queue(c).isEmpty())
+        // Der Favorit ist eine Kopie von etwas Aussortiertem: kommt nur mit Hinweis dran
+        val print = runBlocking { Print.of(c, Media(uri(2), "", "", 1, 1, false))!! }
+        val memory = Memory(c)
+        runBlocking { memory.load() }
+        memory.add(uri(1), print, false)
+        again()
+        wait("noch 2")
+        rule.waitForIdle()
+        assertTrue("Favoriten werden nie von selbst aussortiert", Gallery.queue(c).isEmpty())
+    }
+
+    @Test
+    fun gedaechtnisUeberstehtNeustartUndKaputteZeile() {
+        val c = rule.activity
+        fun fresh() = Memory(c).also { runBlocking { it.load() } }
+        val m = fresh()
+        val a = Print("a", 1f, ByteArray(256) { it.toByte() })
+        m.add(uri(1), a, false)
+        m.add(uri(2), Print("b"), true)
+        File(c.filesDir, "entschieden.txt").appendText("w|content://halb")
+        m.add(uri(3), Print("c"), false)
+        fresh().let {
+            assertEquals(listOf(false, true, false), listOf(a, Print("b"), Print("c")).map(it::kept))
+            assertTrue(it.like(Print("z", 1f, ByteArray(256) { i -> i.toByte() })))
+            it.drop(a)
+            it.restored(listOf(uri(2), uri(3)))
+        }
+        assertEquals("Behaltenes bleibt behalten", listOf(null, true, null), listOf(a, Print("b"), Print("c")).map(fresh()::kept))
+    }
+
+    @Test
+    fun aussortiertesAnsehen() {
+        add(1, photo)
+        add(2, turned(90f), quality = 30)
+        open()
+        wait("noch 2")
+        rule.onNodeWithText("Weg").performClick()
+        wait("Ansehen")
+        rule.onNodeWithText("Ansehen").performClick()
+        wait("Tippe an, was doch bleiben soll.")
+        shot("47_aussortiert")
+        rule.onNodeWithContentDescription("Aussortiert", substring = true).performClick()
+        wait("noch 1")
+        assertTrue(Gallery.queue(rule.activity).isEmpty())
+        again()
+        wait("noch 1")
+    }
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        val v = rule.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+        File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test

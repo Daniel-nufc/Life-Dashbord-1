@@ -113,7 +113,8 @@ fun PosesScreen(
                 } else head("eigene", "Was auf Instagram gesehen?", "Mach ein Bildschirmfoto und teile es mit Blickwinkel, oder hol es oben über „Eigenes Vorbild“ herein.")
             }
             PoseGroup.entries.filter { group == null || it == group }.forEach { g ->
-                head(g.name, g.title)
+                // Ist nur eine Gruppe gewählt, steht ihr Name schon oben
+                if (group == null) head(g.name, g.title)
                 tiles(all.filter { it.group == g })
             }
         }
@@ -132,7 +133,7 @@ fun PosesScreen(
 fun PickScreen(shots: List<SoloShot>, busy: Boolean, onKeep: (List<SoloShot>) -> Unit, onAgain: () -> Unit, onDiscard: () -> Unit) {
     var chosen by remember(shots) { mutableStateOf(shots.take(1).toSet()) }
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
-    BackHandler { if (shots.isEmpty()) onDiscard() else leaving = onDiscard }
+    BackHandler { leaving = onDiscard }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         PageHead("Such dir die besten aus")
         if (shots.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {

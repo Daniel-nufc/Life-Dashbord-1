@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -34,15 +36,15 @@ import androidx.compose.ui.unit.dp
 data class DoublesUi(
     /** null = es wird noch gesucht. */
     val all: List<Gallery.Double>? = null,
-    /** Diese bleiben mit allen Kopien liegen. */
-    val spared: Set<Gallery.Double> = emptySet(),
+    /** Von diesen (nach Inhalt) bleiben alle Kopien. */
+    val spared: Set<String> = emptySet(),
     val done: Int = 0,
     val of: Int = 0,
 )
 
 /** Genau gleiche Dateien aus der ganzen Galerie. Von jedem Bild bleibt eins übrig. */
 @Composable
-fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, onSpare: (Gallery.Double) -> Unit, onTrash: (List<Media>) -> Unit) {
+fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, onSpare: (Gallery.Double) -> Unit, onTrash: (List<Gallery.Double>) -> Unit) {
     val all = ui.all
     if (all == null) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
         CircularProgressIndicator(color = Yellow)
@@ -50,7 +52,7 @@ fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, 
     }
     else if (all.isEmpty()) Box(Modifier.weight(1f), Alignment.Center) { Notice("Nichts doppelt", "Jedes Foto und Video gibt es genau einmal.") }
     else {
-        val chosen = all.filter { it !in ui.spared }
+        val chosen = all.filter { it.id !in ui.spared }
         val extra = chosen.flatMap { it.extra }
         LazyVerticalGrid(
             GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -64,7 +66,7 @@ fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, 
             }
             items(all, { it.keep.uri.toString() }) { d ->
                 val image by produceState<Bitmap?>(null, d.keep.uri) { value = picture(d.keep) }
-                val on = d !in ui.spared
+                val on = d.id !in ui.spared
                 Box(
                     Modifier.aspectRatio(1f).background(Panel).clickable(onClickLabel = if (on) "Alle behalten" else "Kopien aussortieren") { onSpare(d) }
                         .semantics { contentDescription = "${d.extra.size + 1}× ${d.keep.name}"; selected = on },
@@ -81,6 +83,29 @@ fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, 
         ActionButton(
             if (extra.isEmpty()) "Nichts ausgewählt" else "${extra.size} ${if (extra.size == 1) "Kopie" else "Kopien"} in den Papierkorb, ${sizeText(extra.sumOf { it.size })}",
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), strong = true, enabled = extra.isNotEmpty(),
-        ) { onTrash(extra) }
+        ) { onTrash(chosen) }
     }
 }
+
+/** Was schon aussortiert ist, bevor es in den Papierkorb geht. Antippen holt es zurück. */
+@Composable
+fun QueueScreen(all: List<Gallery.Gone>, picture: suspend (Uri) -> Bitmap?, onKeep: (Gallery.Gone) -> Unit, onTrash: () -> Unit, onBack: () -> Unit) =
+    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+        BackHead("Aussortiert", onBack)
+        Text("Tippe an, was doch bleiben soll.", Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+        LazyVerticalGrid(
+            GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            items(all, { it.uri.toString() }) { g ->
+                val image by produceState<Bitmap?>(null, g.uri) { value = picture(g.uri) }
+                Box(
+                    Modifier.aspectRatio(1f).background(Panel).clickable(onClickLabel = "Doch behalten") { onKeep(g) }.semantics { contentDescription = "Aussortiert, ${sizeText(g.size)}" },
+                    Alignment.BottomStart,
+                ) {
+                    image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    Text(sizeText(g.size), Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1)
+                }
+            }
+        }
+        ActionButton("${all.size} in den Papierkorb (${sizeText(all.sumOf { it.size })})", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), strong = true, onClick = onTrash)
+    }

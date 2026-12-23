@@ -122,7 +122,9 @@ class SortActions(
     val doubles: () -> Unit = {},
     /** Dieses Bild mit allen Kopien behalten oder doch nicht. */
     val spare: (Gallery.Double) -> Unit = {},
-    val trashDoubles: (List<Media>) -> Unit = {},
+    val trashDoubles: (List<Gallery.Double>) -> Unit = {},
+    /** Zeigen, was aussortiert ist. */
+    val showQueue: () -> Unit = {},
     val small: suspend (Media) -> Bitmap? = { null },
     /** App-Einstellungen, dort lässt sich der volle Zugriff einschalten. */
     val settings: () -> Unit = {},
@@ -135,7 +137,7 @@ fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Com
     var sorting by remember { mutableStateOf(false) }
     var fewIsFine by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead("Aufräumen") { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, actions.openTrash) }
+        PageHead("Aufräumen") { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, onClick = actions.openTrash) }
         Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { SortBody(ui, picture, motion, actions, fewIsFine, { fewIsFine = it }, { sorting = true }) { choosing = true } }
         NavBar(Place.SORT, actions.go)
     }
@@ -167,8 +169,8 @@ private fun ColumnScope.SortBody(
         }
         if (ui.doubles != null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles)
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, onAlbums)
-            WordButton(Icons.Rounded.SwapVert, ui.order.title, onClick = onOrder)
+            if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
+            WordButton(Icons.Rounded.SwapVert, ui.order.title, menu = true, onClick = onOrder)
         }
         if (ui.access == Gallery.Access.SOME) Text(
             "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
@@ -205,9 +207,10 @@ private fun ColumnScope.SortBody(
                 Choice(Icons.Rounded.Check, "Behalten", Green, m) { actions.keep(now) }
             }
         }
-        if (ui.queued > 0) ActionButton(
-            "${ui.queued} aussortiert (${sizeText(ui.queuedSize)}) in den Papierkorb", Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp), strong = true, onClick = actions.toTrash,
-        )
+        if (ui.queued > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp), Arrangement.spacedBy(6.dp)) {
+            ActionButton("Ansehen", onClick = actions.showQueue)
+            ActionButton("${ui.queued} in den Papierkorb (${sizeText(ui.queuedSize)})", Modifier.weight(1f), strong = true, onClick = actions.toTrash)
+        }
         else if (ui.trashed > 0) QuietButton("Papierkorb leeren macht ${sizeText(ui.trashedSize)} frei", color = Yellow, onClick = actions.openTrash)
 }
 
@@ -362,7 +365,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a, split) { split = it }
         }
         val f = ui.fresh
-        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.padding(bottom = 8.dp), style = Label, color = Soft) }
+        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.align(Alignment.Start).padding(start = 16.dp, bottom = 8.dp), style = Label, color = Soft) }
         OptionRow {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
@@ -377,7 +380,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
         }
         f?.crop?.let { c ->
             val on = ui.edit.cropZoom > 1.001f
-            Row(Modifier.padding(top = 8.dp)) {
+            Row(Modifier.align(Alignment.Start).padding(start = 16.dp, top = 6.dp)) {
                 Option(if (on) "Zuschnitt an" else "Zuschnitt ausprobieren", on) { actions.edit(if (on) ui.edit.copy(cropX = 0f, cropY = 0f, cropZoom = 1f) else ui.edit.copy(cropX = c.x, cropY = c.y, cropZoom = c.zoom)) }
             }
         }

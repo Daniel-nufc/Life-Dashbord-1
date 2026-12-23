@@ -85,6 +85,9 @@ class Body(val joints: List<Joint>, val ratio: Float = Format.CLASSIC.ratio) {
     /** Von hinten fotografiert? Dann ist vom Gesicht nichts sicher zu erkennen. */
     val away get() = seen(5, 6) && listOf(0, 1, 2).all { joints[it].score < 0.35f }
 
+    /** Schaut klar in die Kamera. Strenger als nicht [away], denn von hinten rät das Netz manchmal eine Nase dazu. */
+    val frontal get() = listOf(0, 1, 2).all { joints[it].score > 0.6f }
+
     /** Wohin schaut die Person im Bild? -1 links, 1 rechts, 0 zur Kamera oder unklar. */
     val gaze: Int
         get() {
@@ -119,6 +122,8 @@ data class Coach(val match: Float, val cue: String?, val ready: Boolean)
  * [alone]: Niemand hält das Handy, es kann also nicht anders gekippt werden.
  */
 fun coach(target: Body, person: Body, away: Boolean, mirror: Boolean, alone: Boolean): Coach {
+    // Mit dem Gesicht zum Handy wären links und rechts vertauscht, darum zuerst umdrehen
+    if (away && person.frontal) return Coach(0.2f, "Dreh dich um, mit dem Rücken zum Handy", false)
     val want = target.sorted()
     // Von der Seite verwechselt das Netz leicht links und rechts
     val me = if (want.slim || person.slim) listOf(person, person.swapped()).maxBy { likeness(want, it) } else person.sorted()

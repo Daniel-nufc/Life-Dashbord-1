@@ -100,9 +100,25 @@ class Memory(context: Context) {
 
     private val file = File(context.filesDir, "entschieden.txt")
     private val all = LinkedHashMap<String, Entry>()
+    private var loaded = false
 
-    init {
-        runCatching { file.takeIf { it.exists() }?.forEachLine { line -> parse(line)?.let { all[it.print.id] = it } } }
+    /** Vor allem anderen einmal aufrufen; nach Tausenden Entscheidungen ist die Datei ein paar Megabyte groß. */
+    suspend fun load() {
+        if (loaded) return
+        val (found, lines) = withContext(Dispatchers.IO) {
+            val found = LinkedHashMap<String, Entry>()
+            var lines = 0
+            runCatching {
+                file.takeIf { it.exists() }?.forEachLine { line ->
+                    lines++
+                    if (line.startsWith(GONE)) found.remove(line.removePrefix(GONE)) else parse(line)?.let { found[it.print.id] = it }
+                }
+            }
+            found to lines
+        }
+        all.putAll(found)
+        loaded = true
+        if (lines > 200 && lines > 2 * all.size) withContext(Dispatchers.IO) { tidy(found.values.toList()) }
     }
 
     private fun parse(line: String): Entry? = runCatching {
@@ -110,12 +126,17 @@ class Memory(context: Context) {
         Entry(k == "k", uri, Print(id, ratio.toFloat(), tiny.ifEmpty { null }?.let { Base64.decode(it, Base64.NO_WRAP) }))
     }.getOrNull()
 
-    private fun Entry.line() = listOf(if (keep) "k" else "w", uri, print.id, print.ratio, print.tiny?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()).joinToString("|") + "\n"
+    private fun Entry.line() = listOf(if (keep) "k" else "w", uri, print.id, print.ratio, print.tiny?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()).joinToString("|")
+
+    /** Nur anhängen: Das klappt auch bei fast vollem Speicher. Die Leerzeile vorweg trennt eine halb geschriebene Zeile ab. */
+    private fun write(line: String) {
+        runCatching { file.appendText("\n$line\n") }.onFailure { Log.w("Blickwinkel", "Entscheidung nicht gemerkt", it) }
+    }
 
     fun add(uri: Uri, print: Print, keep: Boolean) {
         val e = Entry(keep, uri.toString(), print)
         all[print.id] = e
-        runCatching { file.appendText(e.line()) }
+        write(e.line())
     }
 
     /** true = behalten, false = aussortiert, null = darüber wurde noch nicht entschieden. */
@@ -126,16 +147,23 @@ class Memory(context: Context) {
 
     fun drop(print: Print) = remove { it.print.id == print.id }
 
-    fun drop(uris: Collection<Uri>) = uris.mapTo(HashSet()) { it.toString() }.let { gone -> remove { it.uri in gone } }
+    /** Zurückgeholt: Diese Bilder gelten nicht mehr als aussortiert. */
+    fun restored(uris: Collection<Uri>) = uris.mapTo(HashSet()) { it.toString() }.let { back -> remove { !it.keep && it.uri in back } }
 
     fun dropKept() = remove { it.keep }
 
     private fun remove(which: (Entry) -> Boolean) {
-        if (!all.values.removeAll(which)) return
-        runCatching {
-            val new = File(file.path + ".neu")
-            new.bufferedWriter().use { w -> all.values.forEach { w.write(it.line()) } }
-            check(new.renameTo(file))
-        }
+        val ids = all.values.filter(which).map { it.print.id }
+        if (ids.isEmpty()) return
+        ids.forEach(all::remove)
+        write(ids.joinToString("\n") { GONE + it })
     }
+
+    private fun tidy(entries: List<Entry>) = runCatching {
+        val new = File(file.path + ".neu")
+        new.bufferedWriter().use { w -> entries.forEach { w.write(it.line() + "\n") } }
+        check(new.renameTo(file))
+    }
+
+    private companion object { const val GONE = "x|" }
 }

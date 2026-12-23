@@ -1,5 +1,7 @@
 package app.blickwinkel
 
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.Icons
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -178,13 +180,14 @@ fun IconButton(icon: ImageVector, label: String, on: Boolean = false, onClick: (
         Icon(icon, label, tint = if (on) Yellow else Paper, modifier = Modifier.size(24.dp))
     }
 
-/** Symbol mit Wort daneben, für Aktionen, die man sofort verstehen soll. */
+/** Symbol mit Wort daneben, für Aktionen, die man sofort verstehen soll. [menu]: Der Pfeil zeigt, dass es etwas auszuwählen gibt. */
 @Composable
-fun WordButton(icon: ImageVector, text: String, on: Boolean = false, onClick: () -> Unit) = Row(
-    Modifier.height(48.dp).clip(Corner).clickable(onClick = onClick).padding(horizontal = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+fun WordButton(icon: ImageVector, text: String, on: Boolean = false, modifier: Modifier = Modifier, menu: Boolean = false, onClick: () -> Unit) = Row(
+    modifier.height(48.dp).clip(Corner).clickable(onClick = onClick).padding(horizontal = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
     Icon(icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(22.dp))
-    Text(text, style = Label, color = if (on) Yellow else Paper, maxLines = 1)
+    Text(text, Modifier.weight(1f, fill = false), style = Label, color = if (on) Yellow else Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (menu) Icon(Icons.Rounded.ExpandMore, null, tint = Soft, modifier = Modifier.size(18.dp))
 }
 
 /** [strong]: der eine wichtigste Knopf der Seite. */

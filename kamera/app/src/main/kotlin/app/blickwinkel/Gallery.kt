@@ -52,6 +52,10 @@ object Gallery {
     private const val QUEUE = "queue:"
     private const val TRASH = "trash:"
     private const val ORDER = "order"
+    private const val SPARED = "spared"
+    private const val ALL_STAY = "allstay"
+    private const val PENDING = "pending"
+    private const val VERSION = "mediastore"
     private const val DAY = 24 * 3600 * 1000L
 
     /** So lange hebt Android den Papierkorb auf. */
@@ -81,6 +85,7 @@ object Gallery {
 
     /** Alles, worüber noch nicht entschieden wurde. */
     suspend fun open(context: Context, pile: Pile, order: Order): List<Media> = withContext(Dispatchers.IO) {
+        renumbered(context)
         val all = all(context, pile)
         settle(context, all.mapTo(HashSet()) { it.uri })
         val kept = prefs(context).getStringSet(KEPT, null).orEmpty()
@@ -88,11 +93,59 @@ object Gallery {
         sort(all.filter { it.uri.toString() !in kept && it.uri !in queued }, order)
     }
 
-    /** Was laut Merkliste im Papierkorb liegt, aber in der Galerie noch da ist, darf nicht wieder zum Wischen kommen. */
-    internal fun settle(context: Context, visible: Set<Uri>) = trash(context).filter { it.uri in visible }.forEach { g ->
-        forget(context, listOf(g))
-        // War es sicher im Papierkorb, hat es jemand zurückgeholt. Sonst hat das Löschen nicht geklappt (bis Version 1.4 ungeprüft).
-        if (g.sure) keep(context, g.uri) else discard(context, g.uri, g.size)
+    /** Merkliste und Wirklichkeit abgleichen. [visible]: was die Galerie gerade zeigt. */
+    private fun settle(context: Context, visible: Set<Uri>) {
+        // Im Papierkorb notiert, aber wieder da: Das hat jemand zurückgeholt
+        back(context, trash(context).filter { it.uri in visible })
+        // Der Dialog von Android wurde bestätigt, aber die App hat die Antwort verpasst (oder falsch gedeutet wie Version 1.5)
+        val open = (queue(context) + pending(context)).distinctBy { it.uri }.filter { it.uri !in visible }
+        val now = where(context, open.map { it.uri })
+        trashed(context, open.filter { now[it.uri] == Where.TRASH })
+        // Ohne vollen Zugriff fehlt eine Datei nur scheinbar, dann nichts vergessen
+        if (access(context) == Access.ALL) forget(context, open.filter { now[it.uri] == Where.NOWHERE })
+        pending(context, emptyList())
+    }
+
+    /** Zurückgeholtes gilt als behalten und wird nie wieder von selbst aussortiert. */
+    fun back(context: Context, all: List<Gone>) {
+        forget(context, all)
+        // Bis Version 1.4 wurde nicht nachgesehen, ob das Löschen geklappt hat; solche kommen noch einmal dran
+        all.filter { it.sure }.forEach { keep(context, it.uri) }
+        spare(context, all.map { it.uri })
+    }
+
+    /** Baut Android seine Bilderliste neu auf, bekommen die Dateien neue Nummern. Dann würden die alten auf falsche Bilder zeigen. */
+    private fun renumbered(context: Context) {
+        val now = runCatching { MediaStore.getVersion(context).substringAfterLast(':') }.getOrNull() ?: return
+        val p = prefs(context)
+        val before = p.getString(VERSION, null)
+        if (before == now) return
+        p.edit().apply {
+            if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
+            putString(VERSION, now)
+        }.apply()
+    }
+
+    enum class Where { GALLERY, TRASH, NOWHERE, UNKNOWN }
+
+    /** Sieht bei Android nach, wo die Dateien wirklich sind. Unter ihrer Nummer findet Android sie auch im Papierkorb. */
+    fun where(context: Context, uris: List<Uri>): Map<Uri, Where> {
+        val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+        return uris.associateWith { u ->
+            runCatching {
+                context.contentResolver.query(u, arrayOf(MediaStore.MediaColumns.IS_TRASHED), args, null)?.use { if (!it.moveToFirst()) Where.NOWHERE else if (it.getInt(0) == 1) Where.TRASH else Where.GALLERY }
+            }.getOrNull() ?: Where.UNKNOWN
+        }
+    }
+
+    /** Was davon wirklich noch im Papierkorb liegt und endgültig gelöscht werden darf. Zurückgeholtes fliegt aus der Liste. */
+    suspend fun reallyTrashed(context: Context): List<Gone> = withContext(Dispatchers.IO) {
+        val all = trash(context)
+        val now = where(context, all.map { it.uri })
+        back(context, all.filter { now[it.uri] == Where.GALLERY })
+        // Zeigt Android gar nichts aus dem Papierkorb, sagt „nicht gefunden“ nichts aus
+        if (now.containsValue(Where.TRASH) && access(context) == Access.ALL) forget(context, all.filter { now[it.uri] == Where.NOWHERE })
+        trash(context)
     }
 
     fun order(context: Context) = prefs(context).getString(ORDER, null).let { n -> Order.entries.find { it.name == n } } ?: Order.BIG
@@ -110,8 +163,8 @@ object Gallery {
     /** Alben, das mit dem meisten Speicher zuerst. */
     fun albums(all: List<Media>) = all.groupBy { it.album }.map { (name, m) -> Album(name, m.size, m.sumOf { it.size }) }.sortedByDescending { it.size }
 
-    /** Genau gleiche Dateien: [keep] bleibt, [extra] ist überflüssig. */
-    data class Double(val keep: Media, val extra: List<Media>) {
+    /** Genau gleiche Dateien: [keep] bleibt, [extra] ist überflüssig. [id] steht für den Inhalt. */
+    data class Double(val keep: Media, val extra: List<Media>, val id: String = "") {
         val size get() = extra.sumOf { it.size }
     }
 
@@ -124,7 +177,7 @@ object Gallery {
         val readers = Semaphore(4)
         same.map { m ->
             async { readers.withPermit { ensureActive(); m to Print.whole(context, m.uri).also { progress(done.incrementAndGet(), same.size) } } }
-        }.awaitAll().filter { it.second != null }.groupBy({ it.second }, { it.first }).values.filter { it.size > 1 }.map(::pair).sortedByDescending { it.size }
+        }.awaitAll().filter { it.second != null }.groupBy({ it.second }, { it.first }).filterValues { it.size > 1 }.map { (id, same) -> pair(same).copy(id = id!!) }.sortedByDescending { it.size }
     }
 
     /** Bleiben soll, was am ehesten vermisst würde: erst Favorit, dann Kamera-Album, eine Kopie aus einem Chat nur zur Not. */
@@ -173,7 +226,10 @@ object Gallery {
     fun undo(context: Context, uri: Uri) = prefs(context).let { p -> p.edit().remove(QUEUE + uri).putStringSet(KEPT, p.getStringSet(KEPT, null).orEmpty() - uri.toString()).apply() }
 
     /** Auch Behaltenes wieder zeigen. */
-    fun startOver(context: Context) = prefs(context).edit().remove(KEPT).apply()
+    fun startOver(context: Context) = prefs(context).let { p ->
+        add(context, SPARED, p.getStringSet(KEPT, null).orEmpty())
+        p.edit().remove(KEPT).apply()
+    }
 
     fun queue(context: Context): List<Gone> = prefs(context).all.mapNotNull { (k, v) -> if (k.startsWith(QUEUE) && v is Long) Gone(Uri.parse(k.removePrefix(QUEUE)), v, 0) else null }
 
@@ -190,10 +246,29 @@ object Gallery {
 
     fun askDelete(context: Context, all: List<Gone>): PendingIntent = MediaStore.createDeleteRequest(context.contentResolver, all.map { it.uri })
 
-    /** Android meldet auch dann „erledigt“, wenn einzelne Dateien nicht gingen. Liefert, was noch da ist. */
-    suspend fun stillThere(context: Context, all: List<Gone>, trashToo: Boolean): Set<Uri> = withContext(Dispatchers.IO) {
-        val args = Bundle().apply { if (trashToo) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
-        all.map { it.uri }.filterTo(HashSet()) { u -> runCatching { context.contentResolver.query(u, arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { it.count > 0 } }.getOrNull() ?: false }
+    /** Android meldet auch dann „erledigt“, wenn einzelne Dateien nicht gingen. Liefert, was noch in der Galerie ist. */
+    suspend fun stuck(context: Context, all: List<Gone>): Set<Uri> = withContext(Dispatchers.IO) { where(context, all.map { it.uri }).filterValues { it == Where.GALLERY || it == Where.UNKNOWN }.keys }
+
+    /** Endgültig gelöscht ist nur, was auch im Papierkorb nicht mehr liegt. */
+    suspend fun undeleted(context: Context, all: List<Gone>): Set<Uri> = withContext(Dispatchers.IO) { where(context, all.map { it.uri }).filterValues { it != Where.NOWHERE }.keys }
+
+    /** Wird gerade bei Android nachgefragt. Merken, falls die App währenddessen beendet wird. */
+    fun pending(context: Context, all: List<Gone>) = prefs(context).edit().apply { if (all.isEmpty()) remove(PENDING) else putStringSet(PENDING, all.mapTo(HashSet()) { "${it.size}|${it.uri}" }) }.apply()
+
+    private fun pending(context: Context) = prefs(context).getStringSet(PENDING, null).orEmpty().map { Gone(Uri.parse(it.substringAfter('|')), it.substringBefore('|').toLong(), 0) }
+
+    /** Diese Dateien werden nie von selbst aussortiert, auch wenn es ein gleiches Bild schon getroffen hat. */
+    fun spare(context: Context, uris: List<Uri>) = add(context, SPARED, uris.map { it.toString() })
+
+    fun spared(context: Context, uri: Uri) = uri.toString() in prefs(context).getStringSet(SPARED, null).orEmpty()
+
+    /** Bilder (nach Inhalt), von denen alle Kopien bleiben sollen. */
+    fun allStay(context: Context): Set<String> = prefs(context).getStringSet(ALL_STAY, null).orEmpty()
+
+    fun allStay(context: Context, ids: Set<String>) = prefs(context).edit().putStringSet(ALL_STAY, HashSet(ids)).apply()
+
+    private fun add(context: Context, key: String, values: Collection<String>) {
+        if (values.isNotEmpty()) prefs(context).let { p -> p.edit().putStringSet(key, p.getStringSet(key, null).orEmpty() + values).apply() }
     }
 
     /** Erst aufrufen, wenn Android die Rückfrage mit Ja beantwortet hat und die Dateien wirklich weg sind. */
@@ -202,15 +277,6 @@ object Gallery {
     }.apply()
 
     fun forget(context: Context, all: List<Gone>) = prefs(context).edit().apply { all.forEach { remove(QUEUE + it.uri).remove(TRASH + it.uri) } }.apply()
-
-    /** Einträge, deren Datei es nicht mehr gibt (z. B. in der Samsung-Galerie gelöscht), aus der Merkliste nehmen. */
-    suspend fun clean(context: Context) = withContext(Dispatchers.IO) {
-        // Ohne vollen Zugriff fehlt eine Datei nur scheinbar, dann nichts vergessen
-        if (access(context) != Access.ALL) return@withContext
-        forget(context, queue(context).filter { g ->
-            runCatching { context.contentResolver.query(g.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count == 0 } }.getOrNull() ?: false
-        })
-    }
 }
 
 fun sizeText(bytes: Long): String = when {

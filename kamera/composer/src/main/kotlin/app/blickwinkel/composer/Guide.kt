@@ -117,6 +117,12 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         if (shots.size > 12) shots.removeFirst()
     }
 
+    /** Auch das wurde schon gezeigt und weitergetippt. */
+    fun reject(s: Suggestion, r: FloatArray, atZoom: Float, nowMs: Long) {
+        shots += Shot(toWorld(r, ray(s.frame.centerX * 2 - 1, s.frame.centerY * 2 - 1, atZoom)), lens.tanX / atZoom * s.frame.width, s.motif, nowMs)
+        if (shots.size > 12) shots.removeFirst()
+    }
+
     fun forget() = shots.clear()
 
     /** Zeigt [s] (im Bild bei Lage [r] und Zoom [atZoom]) etwas, das gerade erst fotografiert wurde, egal ob näher oder weiter? */
