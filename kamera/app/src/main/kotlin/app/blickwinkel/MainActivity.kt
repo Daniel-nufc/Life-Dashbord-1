@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Leveling
@@ -62,6 +63,7 @@ import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Patch
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Stroke
+import java.io.File
 import java.util.Date
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
@@ -259,7 +261,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders) {
             open = null
             engine.restart()
         }
@@ -476,19 +478,80 @@ private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, on
 /** Eine Collage, so breit in Bildpunkten: genug für Instagram und zum Ausdrucken in klein. */
 private const val COLLAGE_WIDTH = 1620
 
-private fun sendPhoto(context: Context, out: Uri, app: String?) {
-    val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+private fun sendPhoto(context: Context, out: Uri, app: String?, type: String = "image/jpeg") {
+    val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
         context.startActivity(if (app == null) Intent.createChooser(send, null) else send.setPackage(app))
     } catch (e: ActivityNotFoundException) {
         if (app == null) return
         Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
-        sendPhoto(context, out, null)
+        sendPhoto(context, out, null, type)
     }
 }
 
+/** Das fertige Foto als kurzes Video. */
 @Composable
-private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, onBack: () -> Unit) {
+private fun ReelRoute(uri: Uri, edit: Edit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val maker by produceState<ReelMaker?>(null, uri) {
+        try {
+            val room = Darkroom.open(context, uri, 3000)
+            val done = room.render(edit.copy(border = Border.NONE))
+            val (whole, crop) = room.whole(edit)
+            value = withContext(Dispatchers.Default) { ReelMaker(whole, done, crop) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Toast.makeText(context, "Das Foto ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+            onBack()
+        } catch (e: OutOfMemoryError) {
+            Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
+            onBack()
+        }
+    }
+    var part by remember { mutableStateOf<Float?>(null) }
+    // Einmal gerechnet reicht für Speichern und Teilen
+    var file by remember { mutableStateOf<File?>(null) }
+    var saved by remember { mutableStateOf(false) }
+
+    fun make(then: suspend (File) -> Unit) {
+        val m = maker ?: return
+        if (part != null) return
+        part = 0f
+        scope.launch {
+            try {
+                val f = file?.takeIf { it.exists() } ?: PhotoStore.shareFile(context, "mp4").also { f -> m.write(f) { part = it } }
+                file = f
+                then(f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Das Video hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
+            } catch (e: OutOfMemoryError) {
+                Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
+            } finally {
+                part = null
+            }
+        }
+    }
+    ReelScreen(
+        maker, maker?.reel?.let { it.crop.area < 0.94f } ?: true, part,
+        onSave = {
+            make {
+                if (!saved) ReelMaker.save(context, it)
+                Toast.makeText(context, if (saved) "Ist schon in deiner Galerie" else "In der Galerie gespeichert", Toast.LENGTH_SHORT).show()
+                saved = true
+            }
+        },
+        onShare = { make { sendPhoto(context, PhotoStore.shareUri(context, it), null, "video/mp4") } },
+        onInstagram = { make { sendPhoto(context, PhotoStore.shareUri(context, it), "com.instagram.android", "video/mp4") } },
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -622,21 +685,35 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     var wiping by remember { mutableStateOf(false) }
     LaunchedEffect(uri) { withContext(Dispatchers.IO) { PatchStore.tidy(context, uri, edit.spots) } }
 
-    fun wipe(stroke: Stroke) {
+    // Wer schon weg ist, wird nicht noch einmal markiert: gesucht wird im geputzten Foto
+    var cleaning by remember { mutableStateOf(false) }
+    // Die alten Markierungen bleiben, bis die neuen da sind: Wer gleich den Nächsten antippt, soll ihn auch treffen
+    var people by remember(uri) { mutableStateOf(emptyList<Frame>()) }
+    LaunchedEffect(pic, cleaning) { if (cleaning) pic?.let { people = bystanders(it) } }
+
+    fun wipe(strokes: List<Stroke>) {
         if (wiping) return
         wiping = true
         scope.launch {
+            // Erst am Ende übernehmen, sonst rechnet nach jeder Stelle alles andere neu
+            val fresh = mutableListOf<Spot>()
             try {
                 // Groß gerechnet, damit die Stelle auch im gespeicherten Foto scharf ist
                 // Ein Strich quer durchs ganze Bild braucht viel Umgebung, dafür reicht etwas weniger Auflösung
-                val long = stroke.points.let { p -> max(p.maxOf { it.first } - p.minOf { it.first }, p.maxOf { it.second } - p.minOf { it.second }) }
+                val long = strokes.maxOf { s -> s.points.let { p -> max(p.maxOf { it.first } - p.minOf { it.first }, p.maxOf { it.second } - p.minOf { it.second }) } }
                 val large = PhotoStore.load(context, uri, if (long > 0.3f) 2600 else 4000)
-                val clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, large, edit.spots) }
-                val patch = erase(clean, stroke)
-                if (patch == null) Toast.makeText(context, "Das ist zu viel auf einmal. Mal nur über das, was stört.", Toast.LENGTH_LONG).show()
-                else {
+                var clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, large, edit.spots) }
+                for ((i, stroke) in strokes.withIndex()) {
+                    val patch = erase(clean, stroke)
+                    if (patch == null) {
+                        Toast.makeText(context, "Das ist zu viel auf einmal. Mal nur über das, was stört.", Toast.LENGTH_LONG).show()
+                        break
+                    }
                     val spot = withContext(Dispatchers.IO) { PatchStore.save(context, uri, patch) }
-                    edit = edit.copy(spots = edit.spots + spot)
+                    // Der Nächste wird schon ohne den Vorigen gerechnet
+                    if (i < strokes.lastIndex) clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, clean, listOf(spot)) }
+                    fresh += spot
+                    people = people.filter { p -> stroke.points.none { (x, y) -> x in p.left..p.right && y in p.top..p.bottom } }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -645,6 +722,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             } catch (e: OutOfMemoryError) {
                 Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
             } finally {
+                if (fresh.isNotEmpty()) edit = edit.copy(spots = edit.spots + fresh)
                 wiping = false
             }
         }
@@ -677,6 +755,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
 
     fun send(out: Uri, app: String?) = sendPhoto(context, out, app)
 
+    var filming by remember(uri) { mutableStateOf(false) }
     ResultScreen(
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten, busy || shown == null,
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
@@ -705,7 +784,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             ),
             hunt = Hunt(hunting != 0, if (finds == null) ::startHunt else null),
             wiping = Wiping(
-                pic, wiping, edit.spots.size, ::wipe,
+                pic, wiping, edit.spots.size, ::wipe, people = people, open = { cleaning = true },
                 undo = {
                     val last = edit.spots.lastOrNull()
                     if (last != null) {
@@ -715,6 +794,10 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
                 },
             ),
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
+            // Erst, wenn alles feststeht, sonst zeigt das Video noch den alten Stand
+            video = { if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else filming = true },
         ),
     )
+    // Liegt darüber, damit man danach im selben Werkzeug weitermacht
+    if (filming) ReelRoute(uri, edit) { filming = false }
 }

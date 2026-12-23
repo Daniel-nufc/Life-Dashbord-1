@@ -76,6 +76,7 @@ import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
+import app.blickwinkel.composer.PeopleFinder
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
@@ -1019,6 +1020,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } catch (e: Exception) {
             log("Suche im Foto", e)
             null
+        }
+    }
+
+    /** Leute im Hintergrund; leer, wenn da niemand ist oder die KI fehlt. */
+    suspend fun bystanders(photo: Bitmap): List<Frame> = withContext(Dispatchers.Default) {
+        try {
+            // Selten gebraucht, darum danach gleich wieder aus dem Speicher
+            PeopleFinder(files, 4).use { it.bystanders(PhotoStore.rgb(photo)) }
+        } catch (e: Exception) {
+            log("Leute im Hintergrund", e)
+            emptyList()
         }
     }
 

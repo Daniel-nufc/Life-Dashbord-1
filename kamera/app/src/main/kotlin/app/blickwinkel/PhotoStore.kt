@@ -129,6 +129,11 @@ object PhotoStore {
         return striped(src) { px, y -> lens.apply(px, y) }
     }
 
+    /** Welcher Teil des gedrehten Fotos übrig bleibt; null = alles. Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt. */
+    fun frameOf(width: Int, height: Int, e: Edit): Frame? =
+        if (e.format == null && e.cropZoom <= 1.001f) null
+        else e.format?.cut(width, height, e.cropX, e.cropY, e.cropZoom) ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
+
     /** Drehen, spiegeln und auf das gewählte Format schneiden. */
     suspend fun cut(src: Bitmap, e: Edit): Bitmap = withContext(Dispatchers.Default) {
         var b = src
@@ -139,10 +144,7 @@ object PhotoStore {
             }
             b = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
         }
-        if (e.format == null && e.cropZoom <= 1.001f) return@withContext b
-        // Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt
-        val f = e.format?.cut(b.width, b.height, e.cropX, e.cropY, e.cropZoom)
-            ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
+        val f = frameOf(b.width, b.height, e) ?: return@withContext b
         val w = (f.width * b.width).roundToInt().coerceIn(1, b.width)
         val h = (f.height * b.height).roundToInt().coerceIn(1, b.height)
         Bitmap.createBitmap(b, (f.left * b.width).roundToInt().coerceIn(0, b.width - w), (f.top * b.height).roundToInt().coerceIn(0, b.height - h), w, h)
@@ -367,13 +369,19 @@ object PhotoStore {
 
     /** Zum Teilen reicht eine Datei im Zwischenspeicher: In der Galerie landet dadurch kein zweites Foto. */
     suspend fun share(context: Context, bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
-        val folder = File(context.cacheDir, "teilen").apply { mkdirs() }
-        // Eine Stunde aufheben, denn die andere App liest vielleicht noch
-        folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
-        val file = File(folder, "Blickwinkel_${System.currentTimeMillis()}.jpg")
+        val file = shareFile(context, "jpg")
         file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
-        FileProvider.getUriForFile(context, context.packageName + ".teilen", file)
+        shareUri(context, file)
     }
+
+    /** Neue Datei zum Weiterreichen. Eine Stunde aufheben, denn die andere App liest vielleicht noch. */
+    fun shareFile(context: Context, ending: String): File {
+        val folder = File(context.cacheDir, "teilen").apply { mkdirs() }
+        folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
+        return File(folder, "Blickwinkel_${System.currentTimeMillis()}.$ending")
+    }
+
+    fun shareUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".teilen", file)
 
     suspend fun save(context: Context, bitmap: Bitmap): Uri =
         insert(context, "Blickwinkel_Edit_${System.currentTimeMillis()}") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }

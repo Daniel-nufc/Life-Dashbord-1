@@ -205,3 +205,19 @@ parasol on the beach|Sonnenschirm|DECOR|0.85
 swing|Schaukel|DECOR|0.8
 hay bale|Strohballen|DECOR|0.85
 snow covered mountain peak|Gipfel|DECOR|0.8
+ladybug|Marienkäfer|ANIMAL|1
+beetle|Käfer|ANIMAL|0.95
+spider in its web|Spinne|ANIMAL|0.95
+bee on a flower|Biene|ANIMAL|1
+dragonfly|Libelle|ANIMAL|1
+snail|Schnecke|ANIMAL|1
+frog|Frosch|ANIMAL|1
+lizard|Eidechse|ANIMAL|1
+turtle|Schildkröte|ANIMAL|1
+fox|Fuchs|ANIMAL|1
+hedgehog|Igel|ANIMAL|1
+rabbit|Hase|ANIMAL|1
+owl|Eule|ANIMAL|1
+seagull|Möwe|ANIMAL|0.95
+eagle|Greifvogel|ANIMAL|1
+party balloon|Luftballon|DECOR|0.9

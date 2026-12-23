@@ -101,7 +101,7 @@ class Composer(private val models: Models) {
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name,
             ) to c.subject
-        }.sortedByDescending { it.first.score }
+        }.sortedByDescending { it.first.score }.let(::preferLife)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
@@ -122,11 +122,23 @@ class Composer(private val models: Models) {
         }
     }
 
+    /**
+     * Liegen „Vogel aus der Nähe“ und „schönes weites Bild“ fast gleichauf, entscheidet sonst der Zufall.
+     * Dann lieber das Lebendige: Dafür zoomt man ja.
+     */
+    private fun preferLife(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
+        val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
+        val life = all.firstOrNull { (s, subject) -> s.motif in CLOSER && subject != null && subject.strength > 0.35f && s.score > top.first.score - TIE } ?: return all
+        return listOf(life) + (all - life)
+    }
+
+    private fun nothing(s: Subject?) = s == null || s.motif == Motif.TREE || s.motif == Motif.DETAIL
+
     /** Wäre [b] nach [a] dasselbe Foto noch einmal? Nur ein kleines Motiv, das in einer weiten Landschaft untergeht, ist etwas Eigenes. */
     private fun same(a: Pair<Suggestion, Subject?>, b: Pair<Suggestion, Subject?>): Boolean {
         if (b.second != null && a.second === b.second) return true
         if (a.first.frame.nested(b.first.frame) < SAME_PLACE) return false
-        val hidden = (a.second == null || a.second?.motif == Motif.TREE) && b.second != null && b.first.motif in CLOSER && b.first.motif != a.first.motif && b.first.frame.width < 0.5f * a.first.frame.width
+        val hidden = nothing(a.second) && b.second != null && b.first.motif in CLOSER && b.first.motif != a.first.motif && b.first.frame.width < 0.5f * a.first.frame.width
         return !hidden
     }
 
@@ -474,6 +486,8 @@ class Composer(private val models: Models) {
         const val SOFT = 0.02f
 
         /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
+        /** So knapp ist fast gleichauf, siehe [preferLife]. */
+        const val TIE = 1.4f
         const val CLOSER_ZOOM = 2.4f
         const val CLOSER_GAIN = 0.8f
 

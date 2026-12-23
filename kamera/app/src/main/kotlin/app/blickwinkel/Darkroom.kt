@@ -3,6 +3,7 @@ package app.blickwinkel
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Tilt
@@ -55,6 +56,12 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
             baseKey = key
         }
         return base
+    }
+
+    /** Für das Video: das ganze Foto ohne Filter und wo darin der Ausschnitt liegt. */
+    suspend fun whole(e: Edit): Pair<Bitmap, Frame> {
+        val b = place(clean(e), Edit(straight = e.straight, turns = e.turns, flip = e.flip))
+        return b to (PhotoStore.frameOf(b.width, b.height, e) ?: Frame.FULL)
     }
 
     private suspend fun place(b: Bitmap, e: Edit) = PhotoStore.cut(if (e.straight) PhotoStore.straighten(b, tilt) else b, e)

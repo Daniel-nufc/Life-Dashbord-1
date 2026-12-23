@@ -1,7 +1,7 @@
 Blickwinkel nutzt diese freien Projekte. Danke an alle, die daran gearbeitet haben.
 
 Bilderkennung (Apache-Lizenz 2.0)
-U²-Net (Xuebin Qin u. a.), YOLOX (Megvii), PP-MobileSeg (PaddlePaddle), OWL-ViT (Google), Charm mit DINOv2 (Meta), Depth Anything V2 Small (Lihe Yang u. a.), MoveNet Lightning (Google), MODNet (Zhanghan Ke u. a.), MediaPipe Face Landmarker (Google). Einige Modelle sind für das Handy verkleinert.
+U²-Net (Xuebin Qin u. a.), YOLOX (Megvii), D-FINE (Yansong Peng u. a.), PP-MobileSeg (PaddlePaddle), OWL-ViT (Google), Charm mit DINOv2 (Meta), Depth Anything V2 Small (Lihe Yang u. a.), MoveNet Lightning (Google), MODNet (Zhanghan Ke u. a.), MediaPipe Face Landmarker (Google). Einige Modelle sind für das Handy verkleinert.
 
 Vorbilder unter „Posen“ (CC0, gemeinfrei)
 Fotos von Wikimedia Commons, gefunden über den Datensatz PD12M (Spawning). Die Abgebildeten haben mit dieser App nichts zu tun.

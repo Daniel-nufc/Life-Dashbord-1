@@ -207,6 +207,62 @@ class ScreenshotTest {
     }
 
     @Test
+    fun leuteAntippen() {
+        // Zwei kleine hinten; einer wird angetippt, dann alle zusammen
+        val back = listOf(Frame(0.70f, 0.55f, 0.06f, 0.12f), Frame(0.20f, 0.52f, 0.05f, 0.10f))
+        val asked = mutableListOf<List<app.blickwinkel.composer.Stroke>>()
+        rule.show { ResultScreen(photo, photo, emptyMap(), emptyList(), Edit(), false, false, null, {}, ResultActions(wiping = Wiping(photo, false, 0, { asked += it }, people = back))) }
+        rule.onNodeWithText("Putzen").performClick()
+        shot("57_putzen_leute")
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput { down(percentOffset(0.73f, 0.60f)); up() }
+        rule.onNodeWithText("Alle 2 weg").performClick()
+        rule.runOnIdle { }
+        assertEquals(listOf(1, 2), asked.map { it.size })
+        val s = asked[0].single()
+        assertEquals(0.73f, s.points.first().first, 0.001f)
+        assertTrue(s.points.first().second < 0.60f && s.points.last().second > 0.62f)
+        // Daneben getippt ist ein normaler Tupfer
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput { down(percentOffset(0.45f, 0.30f)); up() }
+        rule.runOnIdle { }
+        assertEquals(0.45f, asked[2].single().points.first().first, 0.01f)
+    }
+
+    @Test
+    fun alsVideo() {
+        // Ganzes Bild, Stift, Fahrt, Filter: vier Augenblicke nebeneinander
+        val crop = Frame(0.5f, 0.45f, 0.36f, 0.34f)
+        val cut = Bitmap.createBitmap(photo, (crop.left * photo.width).toInt(), (crop.top * photo.height).toInt(), (crop.width * photo.width).toInt(), (crop.height * photo.height).toInt())
+        val maker = ReelMaker(photo, runBlocking { PhotoStore.applyLook(cut, Look.AUTO) }, crop)
+        val sheet = Bitmap.createBitmap(4 * 270, 480, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(sheet)
+        listOf(0.2f, 1.3f, 2.5f, 3.95f).forEachIndexed { i, t ->
+            val page = Bitmap.createBitmap(ReelMaker.WIDTH, ReelMaker.HEIGHT, Bitmap.Config.ARGB_8888)
+            maker.draw(android.graphics.Canvas(page), t)
+            canvas.drawBitmap(Bitmap.createScaledBitmap(page, 270, 480, true), 270f * i, 0f, null)
+        }
+        var part by mutableStateOf<Float?>(null)
+        var saved = 0
+        var strip by mutableStateOf(true)
+        rule.show {
+            if (strip) androidx.compose.foundation.Image(sheet.asImageBitmap(), null)
+            else ReelScreen(maker, true, part, { saved++ }, {}, {}, {}, start = 1.4f)
+        }
+        shot("55_video_ablauf")
+        strip = false
+        shot("56_video")
+        rule.onNodeWithText("Speichern").performClick()
+        assertEquals(1, saved)
+        part = 0.4f
+        rule.onNodeWithText("Speichern").assertIsNotEnabled()
+        rule.onNodeWithText("Ich rechne das Video … 40 %").assertExists()
+        // Farben wie im Fernsehen: Schwarz ist 16, Weiß 235, Grau hat keine Farbe
+        assertEquals(16, ReelMaker.luma(0xFF000000.toInt()).toInt() and 255)
+        assertEquals(235, ReelMaker.luma(-1).toInt() and 255)
+        assertEquals(128, ReelMaker.blueness(4 * 90, 4 * 90, 4 * 90).toInt() and 255)
+        assertEquals(240, ReelMaker.redness(4 * 255, 0, 0).toInt() and 255)
+    }
+
+    @Test
     fun imFotoSuchen() {
         val auto = Proposal(Look.AUTO, 1f, Format.CLASSIC, 0f, 0f, 1f)
         val plain = Proposal(Look.entries.last(), 1f, Format.CLASSIC, 0f, 0f, 1.2f)
@@ -240,7 +296,7 @@ class ScreenshotTest {
         rule.show {
             ResultScreen(
                 photo, photo, emptyMap(), emptyList(), edit, false, false, null, { edit = it },
-                ResultActions(wiping = Wiping(clean(), busy, edit.spots.size, { strokes += it; busy = true }, { PatchStore.remove(c, uri, edit.spots.last()); edit = edit.copy(spots = edit.spots.dropLast(1)) })),
+                ResultActions(wiping = Wiping(clean(), busy, edit.spots.size, { strokes += it.single(); busy = true }, { PatchStore.remove(c, uri, edit.spots.last()); edit = edit.copy(spots = edit.spots.dropLast(1)) })),
             )
         }
         rule.onNodeWithText("Putzen").performClick()

@@ -93,6 +93,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `erase.onnx` | MI-GAN (Picsart AI Research), fertige Kette v2; Eingang Bild und Maske als 8-Bit-Zahlen, 0 = Loch | MIT |
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
+| `people.onnx` | D-FINE-S (Yansong Peng u. a.), COCO, nur für Leute im Hintergrund beim Putzen, huggingface.co/onnx-community/dfine_s_coco-ONNX, 8-Bit-Fassung; Eingang 640 × 640, Farben 0–1 ohne Normierung | Apache 2.0 |
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
 | `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
@@ -156,6 +157,8 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
+- **Leute antippen (seit 1.9):** `Bystanders` markiert Leute im Hintergrund, ein Tipp oder „Alle … weg“ putzt sie weg. Wer groß im Bild ist, ihn berührt, auf einem Tier oder Fahrrad sitzt oder in einer Menge steht, wird nie markiert. Gesucht wird erst, wenn man „Putzen“ öffnet, dafür mit dem größeren Netz und 14 Blicken (`PeopleFinder`).
+- **Als Video (seit 1.9):** `Reel` ist das Drehbuch (ganzes Bild, Stift zeichnet den Ausschnitt, Fahrt hinein, Filter wischt darüber, rund sechs Sekunden), `ReelMaker` zeichnet und schreibt 1080 × 1920 mit 30 Bildern als H.264 mit den Bausteinen von Android. Gespeichert nach `Movies/Blickwinkel`. Ohne Zuschnitt gibt es nur den Filterwisch.
 - **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
 - **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).
 

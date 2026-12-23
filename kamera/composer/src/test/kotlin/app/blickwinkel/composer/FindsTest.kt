@@ -23,6 +23,18 @@ class FindsTest {
     }
 
     @Test
+    fun findetWinzigeLeuteZumWegputzen() {
+        val files = ModelFiles { name -> java.io.RandomAccessFile(java.io.File(System.getProperty("models.dir"), name), "r").use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, it.length()) } }
+        PeopleFinder(files).use { f ->
+            val img = beach(1200, 1600, 780, 700, 70)
+            val p = f.bystanders(img)
+            assertEquals(1, p.size, "$p")
+            assertTrue(p[0].centerX in 780 / 1200f..850 / 1200f && p[0].centerY in 700 / 1600f..794 / 1600f, "$p")
+            assertEquals(0, f.bystanders(beach(1200, 1600, 2000, 700, 70)).size)
+        }
+    }
+
+    @Test
     fun findetKleinesAuchImQuerformat() {
         loadModels().use { m ->
             for ((w, h) in listOf(1200 to 1600, 1600 to 1200)) {

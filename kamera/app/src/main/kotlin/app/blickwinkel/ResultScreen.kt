@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.FilterFrames
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -84,7 +85,9 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.unit.dp
+import app.blickwinkel.composer.Bystanders
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
@@ -105,7 +108,13 @@ private enum class Tab(val title: String, val icon: ImageVector) {
 class OwnFilters(val all: List<Pair<OwnFilter, Bitmap?>> = emptyList(), val busy: Boolean = false, val add: () -> Unit = {}, val remove: (OwnFilter) -> Unit = {})
 
 /** Störendes wegmalen. [photo]: das ganze Foto ohne Filter, schon Geputztes ist weg. [spots]: wie viele Stellen schon geputzt sind. */
-class Wiping(val photo: Bitmap? = null, val busy: Boolean = false, val spots: Int = 0, val wipe: (Stroke) -> Unit = {}, val undo: () -> Unit = {})
+class Wiping(
+    val photo: Bitmap? = null, val busy: Boolean = false, val spots: Int = 0, val wipe: (List<Stroke>) -> Unit = {}, val undo: () -> Unit = {},
+    /** Leute im Hintergrund, Lage im ganzen Foto; ein Tipp putzt sie weg. */
+    val people: List<Frame> = emptyList(),
+    /** Wird aufgerufen, sobald man das Werkzeug öffnet; erst dann lohnt es sich, nach Leuten zu suchen. */
+    val open: () -> Unit = {},
+)
 
 /** Im fertigen Foto weitere Ausschnitte suchen. [start] = null: Es wurde schon gesucht. */
 class Hunt(val busy: Boolean = false, val start: (() -> Unit)? = null)
@@ -123,6 +132,7 @@ class ResultActions(
     val own: OwnFilters = OwnFilters(),
     val wiping: Wiping = Wiping(),
     val hunt: Hunt = Hunt(),
+    val video: () -> Unit = {},
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -152,6 +162,7 @@ fun ResultScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück", onClick = actions.back)
             Text(if (tab == Tab.CROP) "Ziehen und zoomen" else if (tab == Tab.CLEAN) "Mit zwei Fingern näher ran" else if (focusing) "Tipp an, was scharf sein soll" else note.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp), style = Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            WordButton(Icons.Rounded.Movie, "Als Video") { if (done) actions.video() }
             if (actions.delete != null) IconButton(Icons.Rounded.DeleteOutline, "Löschen") { asked = true }
         }
         if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.weight(1f))
@@ -250,6 +261,7 @@ private fun brushSize(v: Float) = (7 + 33 * v).dp
 @Composable
 private fun WipeArea(w: Wiping, brush: Dp, modifier: Modifier) = BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp).clipToBounds(), Alignment.Center) {
     val photo = w.photo
+    LaunchedEffect(Unit) { w.open() }
     if (photo == null) {
         CircularProgressIndicator(color = Yellow)
         return@BoxWithConstraints
@@ -290,13 +302,23 @@ private fun WipeArea(w: Wiping, brush: Dp, modifier: Modifier) = BoxWithConstrai
                     e.changes.forEach { it.consume() }
                     if (fingers == 0) break
                 }
-                if (!two && !busy && path.isNotEmpty()) now.wipe(Stroke(path.map { it.x / size.width to it.y / size.height }, radius / zoom / size.width))
+                if (two || busy || path.isEmpty()) return@awaitEachGesture
+                // Kurz auf jemanden getippt: ganz weg mit ihm
+                val tap = path.all { (it - path[0]).getDistance() * zoom < viewConfiguration.touchSlop }
+                val x = path[0].x / size.width
+                val y = path[0].y / size.height
+                val who = if (tap) now.people.filter { x in it.left..it.right && y in it.top..it.bottom }.minByOrNull { it.area } else null
+                now.wipe(listOf(if (who != null) Bystanders.stroke(who, size.width / size.height.toFloat()) else Stroke(path.map { it.x / size.width to it.y / size.height }, radius / zoom / size.width)))
             }
         },
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x; translationY = shift.y }) {
             Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
             Canvas(Modifier.fillMaxSize()) {
+                if (!w.busy) for (p in w.people) {
+                    val r = Rect(p.left * size.width, p.top * size.height, p.right * size.width, p.bottom * size.height).inflate(3.dp.toPx() / zoom)
+                    drawPath(handFrame(r, 2.dp.toPx() / zoom), Yellow, style = Pen(2.dp.toPx() / zoom, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
                 if (path.isEmpty()) return@Canvas
                 val line = Path().apply { path.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
                 // Ein einzelner Tipp ist auch ein Strich
@@ -311,12 +333,17 @@ private fun WipeArea(w: Wiping, brush: Dp, modifier: Modifier) = BoxWithConstrai
 @Composable
 private fun Clean(w: Wiping, brush: Float, onBrush: (Float) -> Unit) {
     Text(
-        if (w.busy) "Ich male die Stelle neu …" else if (w.spots == 0) "Mal über das, was stört. Beim Loslassen ist es weg." else "Weg ist es. Den Filter siehst du in den anderen Werkzeugen.",
+        if (w.busy) "Ich male die Stelle neu …" else if (w.people.isNotEmpty()) "Tipp an, wer weg soll. Alles andere übermalst du." else if (w.spots == 0) "Mal über das, was stört. Beim Loslassen ist es weg." else "Weg ist es. Den Filter siehst du in den anderen Werkzeugen.",
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), style = Label, color = Soft,
     )
     KnobSlider("Pinsel", brush, false, onChange = onBrush)
     // Der Platz bleibt frei, damit nichts springt
-    Box(Modifier.height(48.dp).padding(horizontal = 4.dp)) { if (w.spots > 0 && !w.busy) QuietButton("Letzten Strich zurück", color = Yellow, onClick = w.undo) }
+    Row(Modifier.height(48.dp).padding(horizontal = 4.dp)) {
+        if (w.busy) return@Row
+        val shape = w.photo?.let { it.width / it.height.toFloat() }
+        if (w.people.size > 1 && shape != null) QuietButton("Alle ${w.people.size} weg", color = Yellow) { w.wipe(w.people.map { Bystanders.stroke(it, shape) }) }
+        if (w.spots > 0) QuietButton("Letzten Strich zurück", color = Yellow, onClick = w.undo)
+    }
 }
 
 /** Unschärfe und alles, was alte Filme ausmacht. */
