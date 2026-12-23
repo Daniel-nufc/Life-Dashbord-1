@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
 import android.provider.MediaStore
@@ -99,6 +100,24 @@ object Library {
         prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).remove(MODEL + shot.uri).apply()
         PhotoStore.forgetTilt(context, shot.uri)
         DepthStore.forget(context, shot.uri)
+        PatchStore.forget(context, shot.uri)
+    }
+
+    /** Räumt geputzte Stücke von Fotos weg, die es nirgends mehr gibt, auch nicht im Papierkorb. */
+    suspend fun sweep(context: Context) = withContext(Dispatchers.IO) {
+        // Zeigt die Galerie gar kein Foto von uns, fehlt eher der Zugriff als das Foto
+        if (all(context).none { !it.imported }) return@withContext
+        val withTrash = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+        val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()
+        for (key in prefs(context).all.keys.filter { it.startsWith(EDIT + own) }) {
+            val uri = Uri.parse(key.removePrefix(EDIT))
+            // Nur wenn die Galerie sicher antwortet, dass das Foto weg ist
+            val gone = runCatching { context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), withTrash, null)?.use { it.count == 0 } }.getOrNull() == true
+            if (gone) {
+                PatchStore.forget(context, uri)
+                DepthStore.forget(context, uri)
+            }
+        }
     }
 
     private const val FILTERS = "filters"

@@ -12,6 +12,9 @@ YuNet, Copyright (c) 2020 Shiqi Yu
 Zuschnitt (MIT-Lizenz)
 GAIC, Grid Anchor based Image Cropping
 
+Putzen (MIT-Lizenz)
+MI-GAN, Copyright (c) 2024 Picsart AI Research (PAIR)
+
 Rechenkern (MIT-Lizenz)
 ONNX Runtime, Copyright (c) Microsoft Corporation
 

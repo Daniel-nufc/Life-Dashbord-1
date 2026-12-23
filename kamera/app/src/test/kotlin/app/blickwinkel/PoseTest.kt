@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -116,8 +117,11 @@ class PoseTest {
         var own by mutableStateOf(emptyList<Template>())
         var picked: Template? = null
         var deleted: Template? = null
-        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, {}, { deleted = it }, {}) }
+        var moving = false
+        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, {}, { deleted = it }, { moving = true }, {}) }
         shot("30_posen")
+        rule.onNodeWithText("Shooting starten").tap()
+        assertTrue(moving)
         rule.onNodeWithContentDescription("Mitten auf dem Weg").tap()
         assertEquals("71", picked!!.id)
         rule.onNodeWithText("Sitzen").tap()
@@ -179,6 +183,7 @@ class PoseTest {
         val context = rule.activity
         val all = Templates.builtIn(context).take(9)
         val shots = runBlocking { all.map { SoloShot(File("x"), Templates.photo(context, it)!!, null) } }
+        val varied = shots.mapIndexed { i, s -> SoloShot(s.file, s.image, null, picked = i < 4) }
         var list by mutableStateOf(emptyList<SoloShot>())
         var kept: List<SoloShot>? = null
         var again = false
@@ -200,5 +205,10 @@ class PoseTest {
         assertTrue(again)
         rule.mainClock.advanceTimeBy(400)
         assertTrue(rule.onAllNodesWithText("Alle Bilder wegwerfen?").fetchSemanticsNodes().isEmpty())
+        // Nach dem Shooting sind mehrere verschiedene schon gewählt
+        list = varied
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1500)
+        rule.onNodeWithText("behalten", substring = true).assertTextEquals("4 behalten")
     }
 }

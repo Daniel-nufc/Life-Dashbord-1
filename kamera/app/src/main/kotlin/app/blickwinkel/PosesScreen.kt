@@ -64,6 +64,7 @@ fun PosesScreen(
     onPick: (Template) -> Unit,
     onImport: () -> Unit,
     onDelete: (Template) -> Unit,
+    onMotion: () -> Unit,
     go: (Place) -> Unit,
 ) {
     var group by remember { mutableStateOf<PoseGroup?>(null) }
@@ -103,7 +104,9 @@ fun PosesScreen(
                 item("allein", { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(Panel, Corner).padding(14.dp)) {
                         Text("Niemand da, der dich fotografiert?", style = Heading)
-                        Text("Such dir ein Vorbild aus, stell das Handy irgendwo hin und tippe auf „Allein“. Ich sage dir laut, wie du stehen sollst, und drücke für dich ab.", Modifier.padding(top = 4.dp))
+                        Text("Stell das Handy hin. Ich sage an, was du machst, drücke ab und suche die besten Bilder raus.", Modifier.padding(top = 4.dp))
+                        ActionButton("Shooting starten", Modifier.fillMaxWidth().padding(top = 12.dp), strong = true, onClick = onMotion)
+                        Text("Oder tippe unten auf eine Pose und dann auf „Allein“.", Modifier.padding(top = 10.dp), style = Small)
                     }
                 }
                 if (own.isNotEmpty() || busy) {
@@ -131,7 +134,7 @@ fun PosesScreen(
 /** Nach einer Sitzung: Kontaktstreifen mit allen Bildern, die besten zuerst. Was nicht gewählt ist, verschwindet. [shots] leer = wird noch sortiert. */
 @Composable
 fun PickScreen(shots: List<SoloShot>, busy: Boolean, onKeep: (List<SoloShot>) -> Unit, onAgain: () -> Unit, onDiscard: () -> Unit) {
-    var chosen by remember(shots) { mutableStateOf(shots.take(1).toSet()) }
+    var chosen by remember(shots) { mutableStateOf(shots.filter { it.picked }.ifEmpty { shots.take(1) }.toSet()) }
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
     BackHandler { leaving = onDiscard }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -164,6 +165,135 @@ class ScreenshotTest {
         assertFalse("noch nie gespeichert", Library.isSaved(context, original, Edit()))
         Library.saved(context, original, Edit(), android.net.Uri.parse("content://media/external/images/media/999"))
         assertFalse("Datei ist gelöscht", Library.isSaved(context, original, Edit()))
+    }
+
+    @Test
+    fun geputztesBleibtLiegen(): Unit = runBlocking {
+        val c = rule.activity
+        val uri = android.net.Uri.parse(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString() + "/4711")
+        val spot = PatchStore.save(c, uri, app.blickwinkel.composer.Patch(Frame(0f, 0f, 1f, 1f), app.blickwinkel.composer.RgbImage(8, 8, IntArray(64) { 0xFFFF0000.toInt() })))
+        Library.saveEdit(c, uri, Edit(spots = listOf(spot)))
+        // Antwortet die Galerie nicht, wird nichts weggeräumt
+        Library.sweep(c)
+        val red = PatchStore.apply(c, uri, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), listOf(spot)).getPixel(4, 4)
+        assertTrue(android.graphics.Color.red(red) > 200)
+        // Nach dem Putzen gilt eine eigene Tiefe, nach dem Zurücknehmen wieder die alte
+        fun depth(v: Float) = app.blickwinkel.composer.Layers(2, 2, FloatArray(4) { v }, 0f..1f, true)
+        DepthStore.save(c, uri, depth(0f))
+        DepthStore.save(c, uri, depth(1f), listOf(spot))
+        assertEquals(1f, DepthStore.load(c, uri, listOf(spot))!!.near[0], 0.01f)
+        assertEquals(0f, DepthStore.load(c, uri)!!.near[0], 0.01f)
+        DepthStore.forget(c, uri)
+        assertNull(DepthStore.load(c, uri, listOf(spot)))
+        PatchStore.forget(c, uri)
+        Library.saveEdit(c, uri, Edit())
+    }
+
+    @Test
+    fun collage() {
+        val all = Templates.builtIn(rule.activity).take(4).map { runBlocking { Templates.photo(rule.activity, it)!! } }.map { Piece(it, 0.5f, 0.25f) }
+        var format by mutableStateOf(Format.STORY)
+        var paper by mutableStateOf(Paperstock.WHITE)
+        var n by mutableStateOf(3)
+        rule.show { CollageScreen(drawCollage(all.take(n), format, paper, 720), n, format, paper, false, { format = it }, { paper = it }, {}, {}, {}, {}) }
+        shot("53_collage")
+        rule.onNodeWithText("Beitrag").performClick()
+        rule.onNodeWithText("Schwarz").performClick()
+        n = 4
+        shot("54_collage_vier")
+        assertEquals(Format.POST to Paperstock.BLACK, format to paper)
+        val b = drawCollage(all.take(2), Format.STORY, Paperstock.NONE, 360)
+        assertEquals(360 to 640, b.width to b.height)
+    }
+
+    @Test
+    fun imFotoSuchen() {
+        val auto = Proposal(Look.AUTO, 1f, Format.CLASSIC, 0f, 0f, 1f)
+        val plain = Proposal(Look.entries.last(), 1f, Format.CLASSIC, 0f, 0f, 1.2f)
+        val find = Proposal(Look.entries[3], 1f, Format.CLASSIC, -0.6f, 0.3f, 2.5f, find = app.blickwinkel.composer.Suggestion(Frame(0.1f, 0.4f, 0.4f, 0.4f), 6f, Motif.ANIMAL, name = "Pferd"))
+        var ready by mutableStateOf(listOf(auto to photo, plain to photo))
+        var edit by mutableStateOf(Edit())
+        var started = 0
+        var hunt by mutableStateOf(Hunt(false) { started++ })
+        rule.show { ResultScreen(photo, photo, emptyMap(), ready, edit, false, false, null, { edit = it }, ResultActions(hunt = hunt)) }
+        rule.onNodeWithText("Im Foto suchen").performClick()
+        assertEquals(1, started)
+        hunt = Hunt(true) { started++ }
+        rule.onNodeWithText("Im Foto suchen").performClick()
+        assertEquals("sucht schon", 1, started)
+        hunt = Hunt()
+        ready = ready + (find to photo)
+        rule.onNodeWithText("Im Foto suchen").assertDoesNotExist()
+        shot("51_fund")
+        rule.onNodeWithText("Pferd").performClick()
+        assertEquals(2.5f, edit.cropZoom, 0.01f)
+    }
+
+    @Test
+    fun putzen() {
+        val c = rule.activity
+        val uri = android.net.Uri.parse("content://media/external/images/media/77")
+        var edit by mutableStateOf(Edit())
+        var busy by mutableStateOf(false)
+        val strokes = mutableListOf<app.blickwinkel.composer.Stroke>()
+        fun clean() = PatchStore.apply(c, uri, photo, edit.spots)
+        rule.show {
+            ResultScreen(
+                photo, photo, emptyMap(), emptyList(), edit, false, false, null, { edit = it },
+                ResultActions(wiping = Wiping(clean(), busy, edit.spots.size, { strokes += it; busy = true }, { PatchStore.remove(c, uri, edit.spots.last()); edit = edit.copy(spots = edit.spots.dropLast(1)) })),
+            )
+        }
+        rule.onNodeWithText("Putzen").performClick()
+        rule.onNodeWithText("Letzten Strich zurück").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput {
+            down(percentOffset(0.70f, 0.70f))
+            moveTo(percentOffset(0.72f, 0.80f))
+        }
+        rule.waitForIdle()
+        shot("50_putzen_strich")
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput { up() }
+        rule.runOnIdle { }
+        val s = strokes.single()
+        assertEquals(0.70f, s.points.first().first, 0.01f)
+        assertEquals(0.80f, s.points.last().second, 0.01f)
+        assertTrue("${s.radius}", s.radius in 0.01f..0.06f)
+        // Das neu gemalte Stück kommt zurück: hier einfach rot, mit durchsichtigem Rand
+        val px = IntArray(100 * 100) { i -> if (i % 100 in 10..89 && i / 100 in 10..89) 0xFFFF0000.toInt() else 0 }
+        val spot = PatchStore.save(c, uri, app.blickwinkel.composer.Patch(Frame(0.6f, 0.6f, 0.2f, 0.2f), app.blickwinkel.composer.RgbImage(100, 100, px)))
+        busy = false
+        edit = edit.copy(spots = listOf(spot))
+        rule.onNodeWithText("Letzten Strich zurück").assertExists()
+        assertEquals("Auch nach einem Neustart noch da", edit, Edit.decode(edit.encode()))
+        fun red(b: Bitmap, x: Float, y: Float) = b.getPixel((x * b.width).toInt(), (y * b.height).toInt()).let { android.graphics.Color.red(it) > 200 && android.graphics.Color.green(it) < 60 }
+        // Im fertigen Foto ist es drin, mit Unschärfe, Zuschnitt und als Vorher-Bild
+        val room = Darkroom(photo, null, info) { b, spots -> PatchStore.apply(c, uri, b, spots) }
+        val plain = edit.use(Look.ORIGINAL)
+        runBlocking {
+            assertTrue(red(room.render(plain), 0.7f, 0.7f))
+            assertFalse("Rand ist durchsichtig", red(room.render(plain), 0.605f, 0.605f))
+            assertTrue(red(room.before(plain), 0.7f, 0.7f))
+            assertTrue(red(room.render(plain.copy(flip = true)), 0.3f, 0.7f))
+            assertFalse(red(room.render(plain.copy(spots = emptyList())), 0.7f, 0.7f))
+        }
+        PatchStore.tidy(c, uri, listOf(spot))
+        assertTrue(red(clean(), 0.7f, 0.7f))
+        rule.onNodeWithText("Letzten Strich zurück").performClick()
+        rule.runOnIdle { assertTrue(edit.spots.isEmpty()) }
+        // Fehlt die Datei, bleibt das Foto einfach, wie es war
+        assertFalse(red(PatchStore.apply(c, uri, photo, listOf(spot)), 0.7f, 0.7f))
+        // Zwei Finger zoomen nur, sie malen nichts
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput {
+            down(0, percentOffset(0.45f, 0.5f)); down(1, percentOffset(0.55f, 0.5f))
+            moveTo(0, percentOffset(0.2f, 0.5f)); moveTo(1, percentOffset(0.8f, 0.5f))
+            up(0); up(1)
+        }
+        rule.waitForIdle()
+        assertEquals(1, strokes.size)
+        // Herangezoomt wird derselbe Pinsel feiner
+        rule.onNodeWithContentDescription("Wegmalen").performTouchInput { down(center); up() }
+        rule.waitForIdle()
+        assertEquals(0.5f, strokes.last().points.first().first, 0.05f)
+        assertTrue("${strokes.last().radius} ${s.radius}", strokes.last().radius < s.radius * 0.6f)
     }
 
     @Test
@@ -400,7 +530,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, tour = { log += "rundum" }, go = { log += it.title },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -434,8 +564,11 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Rundumblick").tap()
         rule.onNodeWithContentDescription("Rundumblick").assertDoesNotExist()
         tools.tap()
+        rule.onNodeWithContentDescription("Shooting").tap()
+        rule.onNodeWithContentDescription("Shooting").assertDoesNotExist()
+        tools.tap()
         rule.onNodeWithContentDescription("Einstellungen").tap()
-        assertEquals(listOf("rundum", "einstellungen"), log.takeLast(2))
+        assertEquals(listOf("rundum", "bewegung", "einstellungen"), log.takeLast(3))
         tools.tap()
         rule.onNodeWithContentDescription("Profi").tap()
         rule.onNodeWithText("ISO Auto").tap()
@@ -522,8 +655,19 @@ class ScreenshotTest {
         var list by mutableStateOf(shots)
         var opened: Shot? = null
         var deleted: Shot? = null
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, {}) }
+        var laid: List<Shot>? = null
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, {}) }
         shot("22_bibliothek")
+        // Collage: in der Reihenfolge des Antippens, höchstens vier
+        rule.onNodeWithText("Collage").performClick()
+        rule.onNodeWithText("Collage machen").assertIsNotEnabled()
+        listOf(3, 0, 4, 1, 5).forEach { rule.onAllNodesWithContentDescription("Foto")[it].performClick() }
+        rule.onAllNodesWithContentDescription("Foto")[4].performClick()
+        rule.waitForIdle()
+        shot("52_collage_wahl")
+        assertNull("öffnet dabei nichts", opened)
+        rule.onNodeWithText("Collage machen").performClick()
+        assertEquals(listOf(shots[3], shots[0], shots[1]), laid)
         rule.onAllNodesWithContentDescription("Foto")[1].performClick()
         assertEquals(shots[1], opened)
         rule.onAllNodesWithContentDescription("Foto")[2].performTouchInput { longClick() }

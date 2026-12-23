@@ -11,13 +11,14 @@ import kotlin.math.roundToInt
 
 /** Merkt sich, was in einem Foto nah und fern ist: Einmal gerechnet, geht die Unschärfe überall ohne die KI. Je Foto etwa 85 KB. */
 object DepthStore {
-    private fun file(context: Context, uri: Uri): File {
+    /** Nach dem Putzen sieht das Foto anders aus und bekommt eine eigene Datei. */
+    private fun file(context: Context, uri: Uri, spots: List<Spot> = emptyList()): File {
         val name = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-        return File(context.filesDir.resolve("tiefe").apply { mkdirs() }, name)
+        return File(context.filesDir.resolve("tiefe").apply { mkdirs() }, name + (spots.lastOrNull()?.let { "-" + it.id } ?: ""))
     }
 
-    fun load(context: Context, uri: Uri): Layers? = runCatching {
-        DataInputStream(file(context, uri).inputStream().buffered()).use { s ->
+    fun load(context: Context, uri: Uri, spots: List<Spot> = emptyList()): Layers? = runCatching {
+        DataInputStream(file(context, uri, spots).inputStream().buffered()).use { s ->
             val w = s.readInt()
             val h = s.readInt()
             val focus = s.readFloat()..s.readFloat()
@@ -27,9 +28,10 @@ object DepthStore {
         }
     }.getOrNull()
 
-    fun save(context: Context, uri: Uri, l: Layers) {
+    fun save(context: Context, uri: Uri, l: Layers, spots: List<Spot> = emptyList()) {
+        if (spots.isNotEmpty()) cleaned(context, uri).forEach { it.delete() }
         runCatching {
-            DataOutputStream(file(context, uri).outputStream().buffered()).use { s ->
+            DataOutputStream(file(context, uri, spots).outputStream().buffered()).use { s ->
                 s.writeInt(l.w)
                 s.writeInt(l.h)
                 s.writeFloat(l.focus.start)
@@ -42,5 +44,8 @@ object DepthStore {
 
     fun forget(context: Context, uri: Uri) {
         file(context, uri).delete()
+        cleaned(context, uri).forEach { it.delete() }
     }
+
+    private fun cleaned(context: Context, uri: Uri): List<File> = file(context, uri).let { f -> f.parentFile?.listFiles { it -> it.name.startsWith(f.name + "-") }.orEmpty().toList() }
 }

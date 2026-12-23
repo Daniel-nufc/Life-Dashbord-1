@@ -31,12 +31,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FilterFrames
 import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.WbSunny
@@ -62,7 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.Stroke as Pen
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +74,15 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Knob
@@ -79,6 +90,7 @@ import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
 import app.blickwinkel.composer.MixColor
 import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Stroke
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.curveAt
 import kotlin.math.abs
@@ -86,11 +98,17 @@ import kotlin.math.roundToInt
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     READY("Ideen", Icons.Rounded.Lightbulb), LOOK("Filter", Icons.Rounded.FilterBAndW), LIGHT("Licht", Icons.Rounded.WbSunny), COLOR("Farbe", Icons.Rounded.Palette),
-    EFFECT("Effekte", Icons.Rounded.Grain), CROP("Schnitt", Icons.Rounded.Crop), BORDER("Rahmen", Icons.Rounded.FilterFrames)
+    EFFECT("Effekte", Icons.Rounded.Grain), CROP("Schnitt", Icons.Rounded.Crop), CLEAN("Putzen", Icons.Rounded.AutoFixHigh), BORDER("Rahmen", Icons.Rounded.FilterFrames)
 }
 
 /** Filter aus eigenen Bildern: mit Vorschau, einen neuen holen, einen löschen. */
 class OwnFilters(val all: List<Pair<OwnFilter, Bitmap?>> = emptyList(), val busy: Boolean = false, val add: () -> Unit = {}, val remove: (OwnFilter) -> Unit = {})
+
+/** Störendes wegmalen. [photo]: das ganze Foto ohne Filter, schon Geputztes ist weg. [spots]: wie viele Stellen schon geputzt sind. */
+class Wiping(val photo: Bitmap? = null, val busy: Boolean = false, val spots: Int = 0, val wipe: (Stroke) -> Unit = {}, val undo: () -> Unit = {})
+
+/** Im fertigen Foto weitere Ausschnitte suchen. [start] = null: Es wurde schon gesucht. */
+class Hunt(val busy: Boolean = false, val start: (() -> Unit)? = null)
 
 class ResultActions(
     val back: () -> Unit = {},
@@ -103,6 +121,8 @@ class ResultActions(
     /** Auf diese Stelle im Foto scharfstellen; null = ohne Tiefenkarte gibt es keine Unschärfe. */
     val focus: ((Float, Float) -> Unit)? = null,
     val own: OwnFilters = OwnFilters(),
+    val wiping: Wiping = Wiping(),
+    val hunt: Hunt = Hunt(),
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -125,28 +145,31 @@ fun ResultScreen(
     var tab by remember { mutableStateOf(Tab.READY) }
     var asked by remember { mutableStateOf(false) }
     var lens by remember { mutableStateOf(true) }
+    var brush by remember { mutableFloatStateOf(0.35f) }
     val focusing = tab == Tab.EFFECT && lens && actions.focus != null
     val done = !busy && photo != null
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück", onClick = actions.back)
-            Text(if (tab == Tab.CROP) "Ziehen und zoomen" else if (focusing) "Tipp an, was scharf sein soll" else note.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp), style = Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (tab == Tab.CROP) "Ziehen und zoomen" else if (tab == Tab.CLEAN) "Mit zwei Fingern näher ran" else if (focusing) "Tipp an, was scharf sein soll" else note.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp), style = Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (actions.delete != null) IconButton(Icons.Rounded.DeleteOutline, "Löschen") { asked = true }
         }
-        PhotoArea(photo, before, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.weight(1f))
+        if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.weight(1f))
+        else PhotoArea(photo, before, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.weight(1f))
         Column(Modifier.fillMaxWidth().height(166.dp), Arrangement.Center) {
             when (tab) {
-                Tab.READY -> Ready(ready, edit, onEdit)
+                Tab.READY -> Ready(ready, actions.hunt, edit, onEdit)
                 Tab.LOOK -> Looks(previews, actions.own, edit, onEdit)
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
                 Tab.EFFECT -> Effects(actions.focus != null, lens, { lens = it }, edit, onEdit)
                 Tab.CROP -> Crop(edit, canStraighten, onEdit)
+                Tab.CLEAN -> Clean(actions.wiping, brush) { brush = it }
                 Tab.BORDER -> Borders(edit, onEdit)
             }
         }
-        // Sieben Werkzeuge, alle immer zu sehen
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(54.dp)) {
+        // Acht Werkzeuge, alle immer zu sehen
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(54.dp)) {
             Tab.entries.forEach { t ->
                 val on = t == tab
                 Column(Modifier.weight(1f).fillMaxHeight().clip(Corner).selectable(on, role = Role.Tab) { tab = t }, Arrangement.Center, Alignment.CenterHorizontally) {
@@ -220,6 +243,82 @@ private fun FocusPicker(photo: Bitmap, focus: (Float, Float) -> Unit) = BoxWithC
     ) { Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
 }
 
+/** Pinseldicke auf dem Bildschirm. */
+private fun brushSize(v: Float) = (7 + 33 * v).dp
+
+/** Das ganze Foto zum Drübermalen: ein Finger malt, zwei Finger zoomen und schieben. Loslassen putzt. */
+@Composable
+private fun WipeArea(w: Wiping, brush: Dp, modifier: Modifier) = BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp).clipToBounds(), Alignment.Center) {
+    val photo = w.photo
+    if (photo == null) {
+        CircularProgressIndicator(color = Yellow)
+        return@BoxWithConstraints
+    }
+    val fit = minOf(maxWidth / photo.width.toFloat(), maxHeight / photo.height.toFloat())
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var shift by remember { mutableStateOf(Offset.Zero) }
+    // Der Strich bleibt stehen, bis die Stelle geputzt ist
+    val path = remember { mutableStateListOf<Offset>() }
+    val now by rememberUpdatedState(w)
+    val radius by rememberUpdatedState(with(LocalDensity.current) { brush.toPx() } / 2)
+    LaunchedEffect(w.busy, photo) { if (!w.busy) path.clear() }
+    Box(
+        Modifier.size(fit * photo.width.toFloat(), fit * photo.height.toFloat()).semantics { contentDescription = "Wegmalen" }.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                var two = false
+                val busy = now.busy
+                fun at(p: Offset) = Offset(size.width / 2f, size.height / 2f).let { m -> (p - m - shift) / zoom + m }
+                if (!busy) {
+                    path.clear()
+                    path += at(down.position)
+                }
+                while (true) {
+                    val e = awaitPointerEvent()
+                    val fingers = e.changes.count { it.pressed }
+                    if (fingers > 1) {
+                        // Zwei Finger: doch kein Strich
+                        if (!two && !busy) path.clear()
+                        two = true
+                        val m = Offset(size.width / 2f, size.height / 2f)
+                        val z = (zoom * e.calculateZoom()).coerceIn(1f, 6f)
+                        val c = e.calculateCentroid(useCurrent = false) - m
+                        val moved = c + e.calculatePan() - (c - shift) * (z / zoom)
+                        zoom = z
+                        shift = Offset(moved.x.coerceIn(-m.x * (z - 1), m.x * (z - 1)), moved.y.coerceIn(-m.y * (z - 1), m.y * (z - 1)))
+                    } else if (!two && !busy) e.changes.firstOrNull { it.id == down.id }?.let { path += at(it.position) }
+                    e.changes.forEach { it.consume() }
+                    if (fingers == 0) break
+                }
+                if (!two && !busy && path.isNotEmpty()) now.wipe(Stroke(path.map { it.x / size.width to it.y / size.height }, radius / zoom / size.width))
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x; translationY = shift.y }) {
+            Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            Canvas(Modifier.fillMaxSize()) {
+                if (path.isEmpty()) return@Canvas
+                val line = Path().apply { path.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+                // Ein einzelner Tipp ist auch ein Strich
+                if (path.size == 1) line.lineTo(path[0].x + 0.1f, path[0].y)
+                drawPath(line, Yellow, 0.55f, Pen(2 * radius / zoom, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+        if (w.busy) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Paper)
+    }
+}
+
+@Composable
+private fun Clean(w: Wiping, brush: Float, onBrush: (Float) -> Unit) {
+    Text(
+        if (w.busy) "Ich male die Stelle neu …" else if (w.spots == 0) "Mal über das, was stört. Beim Loslassen ist es weg." else "Weg ist es. Den Filter siehst du in den anderen Werkzeugen.",
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), style = Label, color = Soft,
+    )
+    KnobSlider("Pinsel", brush, false, onChange = onBrush)
+    // Der Platz bleibt frei, damit nichts springt
+    Box(Modifier.height(48.dp).padding(horizontal = 4.dp)) { if (w.spots > 0 && !w.busy) QuietButton("Letzten Strich zurück", color = Yellow, onClick = w.undo) }
+}
+
 /** Unschärfe und alles, was alte Filme ausmacht. */
 @Composable
 private fun Effects(canBlur: Boolean, lens: Boolean, onLens: (Boolean) -> Unit, edit: Edit, onEdit: (Edit) -> Unit) {
@@ -251,7 +350,7 @@ private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Bo
 
 /** Versionen nebeneinander: antippen, fertig. Auto steht immer vorne; [ready] beginnt mit der Empfehlung, die trägt „Tipp“. */
 @Composable
-private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edit) -> Unit) {
+private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, hunt: Hunt, edit: Edit, onEdit: (Edit) -> Unit) {
     when {
         ready == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = Yellow)
@@ -260,12 +359,26 @@ private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edi
         ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
         else -> Pictures {
             val best = ready.first().first
-            ready.sortedByDescending { it.first.look == Look.AUTO && !it.first.model }.forEach { (p, image) ->
-                Picture(image, if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
+            @Composable
+            fun search() = hunt.start?.let { start -> Tile(Icons.Rounded.ImageSearch, "Im Foto suchen", "Weitere Ausschnitte in diesem Foto suchen", Modifier.size(84.dp, 112.dp), hunt.busy, start) }
+            // Funde stehen direkt hinter Auto, sonst sieht man sie nicht
+            ready.sortedByDescending { (p, _) -> if (p.find != null) 1 else if (p.look == Look.AUTO && !p.model) 2 else 0 }.forEachIndexed { i, (p, image) ->
+                if (i == 1) search()
+                Picture(image, p.find?.let { it.name ?: motifText(it.motif) } ?: if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), if (p.find != null) "Fund" else "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
         }
     }
 }
+
+/** Ein Knopf in derselben Form wie die Bilder daneben. */
+@Composable
+private fun Tile(icon: ImageVector, title: String, label: String, size: Modifier, busy: Boolean, onClick: () -> Unit) =
+    Column(Modifier.clip(Corner).clickable(enabled = !busy, onClickLabel = label, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(size.padding(4.dp).background(Panel), Alignment.Center) {
+            if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = Yellow) else Icon(icon, null, Modifier.size(28.dp), tint = Yellow)
+        }
+        Text(title, Modifier.padding(top = 2.dp, bottom = 4.dp), style = Label, color = Yellow, maxLines = 1)
+    }
 
 @Composable
 private fun Pictures(content: @Composable () -> Unit) =
@@ -291,12 +404,7 @@ private fun Looks(previews: Map<Look, Bitmap>, own: OwnFilters, edit: Edit, onEd
     Pictures {
         one(Look.AUTO)
         // Farben von irgendeinem Bild holen, das einem gefällt
-        Column(Modifier.clip(Corner).clickable(enabled = !own.busy, onClickLabel = "Bild aussuchen, dessen Farben du haben willst", onClick = own.add), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(size.padding(4.dp).background(Panel), Alignment.Center) {
-                if (own.busy) CircularProgressIndicator(Modifier.size(24.dp), color = Yellow) else Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(28.dp), tint = Yellow)
-            }
-            Text("Aus Bild", Modifier.padding(top = 2.dp, bottom = 4.dp), style = Label, color = Yellow, maxLines = 1)
-        }
+        Tile(Icons.Rounded.AddPhotoAlternate, "Aus Bild", "Bild aussuchen, dessen Farben du haben willst", size, own.busy, own.add)
         own.all.forEach { (f, image) ->
             val on = edit.palette == f.palette
             Picture(image, f.name, on, size, label = if (on) "Filter löschen" else "Filter wählen") { if (on) asked = f else onEdit(edit.use(f.palette)) }
@@ -376,7 +484,7 @@ private fun Curve(points: List<Float>, onChange: (List<Float>) -> Unit) {
             val p = Offset(size.width * i / 80, size.height * (1 - curveAt(points, i / 80f)))
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }
-        drawPath(path, Yellow, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(path, Yellow, style = Pen(2.5.dp.toPx(), cap = StrokeCap.Round))
         points.forEachIndexed { i, y -> drawCircle(Paper, 6.dp.toPx(), Offset(size.width * i / 4, size.height * (1 - y))) }
     }
 }

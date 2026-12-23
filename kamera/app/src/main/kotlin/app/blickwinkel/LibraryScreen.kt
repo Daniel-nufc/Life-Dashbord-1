@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import app.blickwinkel.composer.Collage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -58,11 +61,21 @@ fun LibraryScreen(
     onOpen: (Shot) -> Unit,
     onDelete: (Shot) -> Unit,
     onImport: () -> Unit,
+    onCollage: (List<Shot>) -> Unit,
     go: (Place) -> Unit,
 ) {
+    // Auswahl für eine Collage, in der Reihenfolge des Antippens; null = normal öffnen
+    var picked by remember { mutableStateOf<List<Shot>?>(null) }
+    BackHandler(picked != null) { picked = null }
     var asked by remember { mutableStateOf<Shot?>(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead("Fotos") { WordButton(Icons.Rounded.AddPhotoAlternate, "Aus der Galerie", onClick = onImport) }
+        PageHead(if (picked == null) "Fotos" else "2 bis 4 Fotos") {
+            if (picked != null) QuietButton("Abbrechen") { picked = null }
+            else {
+                if ((shots?.size ?: 0) > 1) WordButton(Icons.Rounded.AutoAwesomeMosaic, "Collage") { picked = emptyList() }
+                WordButton(Icons.Rounded.AddPhotoAlternate, "Galerie", onClick = onImport)
+            }
+        }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(
             "Noch ist hier nichts", "Mach dein erstes Foto, oder hol eins aus der Galerie und bearbeite es hier. Das Original bleibt dabei, wie es ist.", Modifier.weight(1f),
@@ -82,14 +95,23 @@ fun LibraryScreen(
                 }
                 items(all, { it.uri.toString() }) { s ->
                     val image by produceState<Bitmap?>(null, s) { value = thumb(s) }
+                    val at = picked?.indexOf(s) ?: -1
                     Box(
-                        Modifier.aspectRatio(3f / 4).background(Panel).combinedClickable(onClickLabel = "Öffnen", onLongClickLabel = "Löschen", onLongClick = { asked = s }) { onOpen(s) },
+                        Modifier.aspectRatio(3f / 4).background(Panel).combinedClickable(
+                            onClickLabel = if (picked == null) "Öffnen" else "Auswählen", onLongClickLabel = if (picked == null) "Löschen" else null,
+                            onLongClick = if (picked == null) ({ asked = s }) else null,
+                        ) { picked?.let { p -> picked = if (s in p) p - s else if (p.size < Collage.MOST) p + s else p } ?: onOpen(s) }.marked(at >= 0),
                         Alignment.Center,
-                    ) { image?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                    ) {
+                        image?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        if (at >= 0) Text("${at + 1}", Modifier.align(Alignment.TopStart).padding(10.dp).background(Yellow, FrameCorner).padding(horizontal = 8.dp, vertical = 1.dp), style = Label, color = Ink)
+                    }
                 }
             }
         }
-        NavBar(Place.PHOTOS, go)
+        val p = picked
+        if (p == null) NavBar(Place.PHOTOS, go)
+        else ActionButton("Collage machen", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), strong = true, enabled = p.size >= 2) { picked = null; onCollage(p) }
     }
     asked?.let { s -> DeleteDialog(s.imported, { asked = null }) { onDelete(s) } }
 }

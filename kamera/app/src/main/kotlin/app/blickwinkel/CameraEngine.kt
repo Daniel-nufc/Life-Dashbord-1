@@ -45,6 +45,12 @@ import androidx.lifecycle.LifecycleOwner
 import app.blickwinkel.composer.Composer
 import app.blickwinkel.composer.FaceReader
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.varied
+import app.blickwinkel.composer.Motion
+import app.blickwinkel.composer.Director
+import app.blickwinkel.composer.Stroke
+import app.blickwinkel.composer.Patch
+import app.blickwinkel.composer.Eraser
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
 import app.blickwinkel.composer.Guide
@@ -109,7 +115,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class SoloView(val text: String, val round: Int, val rounds: Int, val count: Int? = null, val shots: Int = 0)
 
 /** Ein Bild daraus, noch nicht in der Galerie. */
-class SoloShot(val file: File, val image: Bitmap, val tilt: Tilt?, val template: String? = null, val flip: Boolean = false, val format: Format = Format.CLASSIC)
+class SoloShot(val file: File, val image: Bitmap, val tilt: Tilt?, val template: String? = null, val flip: Boolean = false, val format: Format = Format.CLASSIC, val picked: Boolean = false) {
+    /** Adresse in der Galerie, sobald es dort liegt. */
+    var saved: Uri? = null
+}
 
 /** Verbindet Kamera, Bewegungssensor und Ausschnitt-Suche. Alle öffentlichen Funktionen auf dem Haupt-Thread aufrufen. */
 class CameraEngine(private val context: Context, private val scope: CoroutineScope, private val journal: Journal = Journal(context)) {
@@ -231,7 +240,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var reader: FaceReader? = null
     private val looking = Mutex()
     private var closed = false
-    private var session: Session? = null
+    private var session: Director? = null
     private var voice: Voice? = null
     private val soloShots = mutableListOf<Take>()
     private var burst: Job? = null
@@ -422,7 +431,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
         if (capturing) return
         guardLight(now)
-        if (composer != null && camera != null && guide.wantsSearch(now)) search(now)
+        if (composer != null && camera != null && session == null && guide.wantsSearch(now)) search(now)
         val before = view.phase
         view = guide.update(r, now)
         if (distant && !wantFrame.get() && guide.settled(now)) {
@@ -458,9 +467,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         if (!wantFrame.compareAndSet(true, false)) {
             val want = target
-            if (want != null && watching && now - trackedAt > TRACK_MS) {
+            if ((want != null || session is Motion) && watching && now - trackedAt > TRACK_MS) {
                 trackedAt = now
-                track(proxy, want)
+                if (want != null) track(proxy, want) else watch(proxy)
             } else proxy.close()
             return
         }
@@ -519,6 +528,25 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Ohne Vorbild: nur schauen, ob jemand da ist. */
+    private fun watch(proxy: ImageProxy) {
+        val img = proxy.use { it.toRgb(front, 3) }
+        val seen = try {
+            (finder ?: BodyFinder(files).also { finder = it }).track(img) != null
+        } catch (e: Throwable) {
+            log("Shooting", e)
+            scope.launch(Dispatchers.Main) {
+                stopSolo()
+                message = "Ich kann gerade niemanden erkennen. Versuch es noch mal."
+            }
+            return
+        }
+        scope.launch(Dispatchers.Main) {
+            val s = session as? Motion ?: return@launch
+            s.update(SystemClock.uptimeMillis(), null, voice?.speaking == true, seen)?.let(::perform)
+        }
+    }
+
     /** Vorbild über die Kamera legen; null = wieder normal. */
     fun useTemplate(t: Template?, flip: Boolean = false) {
         stopSolo()
@@ -541,6 +569,28 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             message = "Auf diesem Vorbild erkenne ich keine Haltung. Nimm für „Allein“ ein anderes."
             return
         }
+        moved = false
+        begin { Session(t.tip, t.away) }
+    }
+
+    /** Die letzte Sitzung war „Shooting“; „Noch mal“ beginnt sie gleich wieder. */
+    var moved = false
+        private set
+
+    /** „Shooting“: ohne Vorbild, dafür mit Ansagen zum Laufen, Umdrehen, Lachen. Startet nur auf Knopfdruck. */
+    fun startMotion() {
+        if (session != null || capturing) return
+        if (tour != null) stopTour()
+        useTemplate(null)
+        moved = true
+        begin { Motion() }
+    }
+
+    private fun begin(make: () -> Director) {
+        if (capture == null) {
+            message = "Die Kamera startet noch. Versuch es gleich noch mal."
+            return
+        }
         if (pro.raw) {
             message = "Allein geht nicht mit RAW. Schalte es unter Werkzeuge, Profi aus."
             return
@@ -549,7 +599,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         voice = v
         if (v.mute) message = "Dein Handy ist stumm. Mach den Ton an, dann hörst du meine Ansagen."
         soloShots.clear()
-        val s = Session(t.tip, t.away)
+        // Beim Fotografieren ohne Helfer steht das Bild: keine Suche, kein Zoom, keine Schärfe auf einen festen Punkt
+        searchId++
+        wantFrame.set(false)
+        guide.reset(SystemClock.uptimeMillis(), if (widened) 1f else guide.baseZoom)
+        clearTarget()
+        val s = make()
         session = s
         solo = SoloView("", 0, s.rounds)
         perform(s.begin(SystemClock.uptimeMillis()))
@@ -571,10 +626,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
             Act.Shoot -> burst = scope.launch(Dispatchers.Main) {
                 voice?.beep(last = true)
-                repeat(SOLO_BURST) {
+                repeat(s.burst) {
                     if (session !== s) return@launch
-                    soloTake()
-                    if (session === s) show("Weiter halten")
+                    soloTake(s.round)
+                    if (session === s) show(if (s is Motion) "Mach weiter" else "Weiter halten")
                 }
                 if (session === s) perform(s.shot(SystemClock.uptimeMillis()))
             }
@@ -589,7 +644,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
-    private suspend fun soloTake() {
+    private suspend fun soloTake(round: Int) {
         val cap = capture ?: return
         try {
             val folder = File(context.filesDir, SOLO_FOLDER).apply { mkdirs() }
@@ -601,6 +656,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 it.template = template?.id
                 it.flip = flipped
                 it.format = format
+                it.round = round
                 soloShots += it
                 withContext(Dispatchers.IO) { runCatching { it.note() } }
             }
@@ -647,7 +703,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val want = model?.body?.let { if (all.first().flip) it.mirrored() else it }
             val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
             val match = try {
-                BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> want?.let { coach(it, me, model.away, t.front, true).match } } ?: 0f } }
+                BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> if (want == null) 1f else coach(want, me, model.away, t.front, true).match } ?: 0f } }
             } catch (e: Exception) {
                 log("Auswahl", e)
                 images.map { 0f }
@@ -658,8 +714,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 log("Augen", e)
                 images.map { 0f } to images.map { 0f }
             }
-            rank(match, sharp, closed).map { i ->
-                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }, t.template, t.flip, t.format) }
+            val order = rank(match, sharp, closed)
+            // In Bewegung zählt Abwechslung: das beste jeder Ansage liegt vorn und ist schon gewählt
+            val moving = want == null && images.any { it.first.round > 0 }
+            val picks = if (moving) order.distinctBy { images[it].first.round }.take(MOTION_PICKS) else order.take(1)
+            (if (moving) varied(order, images.map { it.first.round }) else order).map { i ->
+                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }, t.template, t.flip, t.format, i in picks) }
             }
         }
         picks = found.ifEmpty { null }
@@ -670,7 +730,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun keepPicks(chosen: List<SoloShot>): List<Uri> {
         val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
         val out = chosen.mapIndexed { i, s ->
-            PhotoStore.publish(context, s.file, "Blickwinkel_${name}_${i + 1}").also { uri ->
+            // Klappt es beim dritten nicht mehr, sind die ersten schon in der Galerie und kommen nicht doppelt dazu
+            s.saved ?: PhotoStore.publish(context, s.file, "Blickwinkel_${name}_${i + 1}").also { uri ->
+                s.saved = uri
+                withContext(Dispatchers.IO) { s.file.delete() }
                 s.tilt?.let { PhotoStore.rememberTilt(context, uri, it) }
                 if (s.format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = s.format))
                 s.template?.let { Library.saveTemplate(context, uri, it, s.flip) }
@@ -701,6 +764,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         } catch (e: Exception) {
             log("Wie das Vorbild", e)
             null
+        }
+    }
+
+    private var eraser: Eraser? = null
+    private val erasing = Mutex()
+
+    /** Störendes wegputzen; null, wenn der Strich zu viel verdeckt. [photo] möglichst groß, gerechnet wird nur rund um die Stelle. */
+    suspend fun erase(photo: Bitmap, stroke: Stroke): Patch? = withContext(Dispatchers.Default) {
+        erasing.withLock {
+            check(!closed)
+            (eraser ?: Eraser(files, 4).also { eraser = it }).erase(photo.width, photo.height, stroke) { x, y, w, h -> IntArray(w * h).also { photo.getPixels(it, 0, w, x, y, w, h) } }
         }
     }
 
@@ -938,6 +1012,27 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Was steckt noch in diesem Foto? [side]: lange Seite des Originals in Pixeln, so weit lässt sich hineinzoomen. Null = Fehler. */
+    suspend fun hunt(photo: Bitmap, side: Int): List<Proposal>? = withContext(Dispatchers.Default) {
+        try {
+            composer?.finds(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+        } catch (e: Exception) {
+            log("Suche im Foto", e)
+            null
+        }
+    }
+
+    /** Was in der Collage nicht abgeschnitten werden darf: bei Menschen das Gesicht, sonst etwa die Mitte. */
+    suspend fun piece(photo: Bitmap): Piece = withContext(Dispatchers.Default) {
+        val head = try {
+            BodyFinder(files, 4).use { it.find(PhotoStore.rgb(photo)) }?.joints?.take(5)?.filter { it.score > 0.3f }
+        } catch (e: Exception) {
+            log("Collage", e)
+            null
+        }
+        if (head.isNullOrEmpty()) Piece(photo) else Piece(photo, head.map { it.x }.average().toFloat(), head.map { it.y }.average().toFloat())
+    }
+
     /** Nah und fern im Foto; null, wenn die KI fehlt. */
     suspend fun layers(photo: Bitmap): Layers? = withContext(Dispatchers.Default) {
         val k = 700f / maxOf(photo.width, photo.height)
@@ -1122,9 +1217,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         var template: String? = null
         var flip = false
         var format = Format.CLASSIC
+        var round = 0
 
         /** Angaben neben das Bild legen, damit eine Sitzung auch dann nicht verloren ist, wenn Android die App beendet. */
-        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty()).joinToString("\n"))
+        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty(), round).joinToString("\n"))
 
         companion object {
             private const val NOTE = ".txt"
@@ -1132,7 +1228,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             fun read(file: File): Take = runCatching {
                 val (zoom, front, template, flip, format) = File(file.path + NOTE).readLines()
                 val pose = File(file.path + NOTE).readLines().getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.toFloatArray()
-                Take(file, pose).also { it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format) }
+                Take(file, pose).also { it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format); it.round = File(file.path + NOTE).readLines().getOrNull(6)?.toIntOrNull() ?: 0 }
             }.getOrElse { Take(file, null) }
         }
     }
@@ -1252,6 +1348,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     reader?.close()
                     reader = null
                 }
+                erasing.withLock {
+                    eraser?.close()
+                    eraser = null
+                }
             }
         }
         worker.shutdown()
@@ -1310,7 +1410,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
         /** Abstand zwischen zwei Blicken auf die Haltung. */
         const val TRACK_MS = 140L
-        const val SOLO_BURST = 3
+
+        /** So viele verschiedene Bilder sind nach „Shooting“ schon gewählt. */
+        const val MOTION_PICKS = 4
         const val SOLO_FOLDER = "allein"
         const val PICK_SIDE = 1100
 

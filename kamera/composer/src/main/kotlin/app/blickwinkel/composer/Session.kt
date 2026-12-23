@@ -16,18 +16,35 @@ sealed interface Act {
     data object GiveUp : Act
 }
 
+/** Führt durch eine Sitzung ohne Helfer. */
+interface Director {
+    /** Runde, 0 bis [rounds] - 1. */
+    val round: Int
+    val rounds: Int
+    /** So viele Bilder macht eine Runde. */
+    val burst: Int
+
+    fun begin(now: Long): Act
+
+    /** Mehrmals pro Sekunde aufrufen. [coach]: Vergleich mit dem Vorbild, [seen]: Ist jemand zu sehen? [speaking]: Die letzte Ansage läuft noch. */
+    fun update(now: Long, coach: Coach?, speaking: Boolean, seen: Boolean = coach != null): Act?
+
+    /** Die Bilder dieser Runde sind gemacht. */
+    fun shot(now: Long): Act
+}
+
 /**
  * Regie, wenn das Handy irgendwo steht und niemand abdrückt: wartet auf die Person, sagt ihr laut, was sie ändern soll,
  * zählt herunter und macht mehrere Runden mit kleinen Abwandlungen. Gestartet wird immer von Hand.
  */
-class Session(private val tip: String, private val away: Boolean, val rounds: Int = ROUNDS) {
+class Session(private val tip: String, private val away: Boolean, override val rounds: Int = ROUNDS) : Director {
     enum class Phase { ENTER, POSE, COUNT, SHOOT, DONE }
 
     var phase = Phase.ENTER
         private set
-    /** Runde, 0 bis [rounds] - 1. */
-    var round = 0
+    override var round = 0
         private set
+    override val burst = 3
     private var start = 0L
     private var since = 0L
     private var goodSince = 0L
@@ -37,7 +54,7 @@ class Session(private val tip: String, private val away: Boolean, val rounds: In
     private var left = 0
     private var seenAt = 0L
 
-    fun begin(now: Long): Act {
+    override fun begin(now: Long): Act {
         start = now
         since = now
         saidAt = now
@@ -45,8 +62,7 @@ class Session(private val tip: String, private val away: Boolean, val rounds: In
         return Act.Say("Stell das Handy fest hin und geh ins Bild.")
     }
 
-    /** Mehrmals pro Sekunde aufrufen. [coach]: null = niemand zu sehen. [speaking]: Die letzte Ansage läuft noch. */
-    fun update(now: Long, coach: Coach?, speaking: Boolean): Act? {
+    override fun update(now: Long, coach: Coach?, speaking: Boolean, seen: Boolean): Act? {
         if (coach != null) seenAt = now
         // Einzelne Aussetzer der Erkennung zählen nicht, wer weggeht schon
         val here = now - seenAt < AWAY
@@ -99,8 +115,7 @@ class Session(private val tip: String, private val away: Boolean, val rounds: In
         }
     }
 
-    /** Die Bilder dieser Runde sind gemacht. */
-    fun shot(now: Long): Act {
+    override fun shot(now: Long): Act {
         round++
         if (round >= rounds) {
             phase = Phase.DONE
@@ -136,6 +151,90 @@ class Session(private val tip: String, private val away: Boolean, val rounds: In
             listOf("Stark. Jetzt dreh den Kopf ein bisschen zur Seite.", "Und jetzt einen kleinen Schritt, ganz langsam."),
         )
     }
+}
+
+/**
+ * In Bewegung statt in Pose: Die App sagt an, was man tun soll, und fotografiert dabei viele Bilder. Bewegung sieht fast immer
+ * echter aus als Stillhalten, und wer etwas zu tun hat, denkt nicht über seine Hände nach.
+ */
+class Motion(private val moves: List<String> = MOVES) : Director {
+    override var round = 0
+        private set
+    override val rounds = moves.size
+    override val burst = 5
+    private var entered = false
+    private var moving = false
+    private var done = false
+    private var since = 0L
+    private var saidAt = 0L
+    private var seenSince = 0L
+    private var seenAt = 0L
+    private var quietSince = 0L
+
+    override fun begin(now: Long): Act {
+        since = now
+        saidAt = now
+        seenAt = now
+        return Act.Say("Stell das Handy fest hin. Geh ein paar Schritte weg, bis du ganz drauf bist.")
+    }
+
+    override fun update(now: Long, coach: Coach?, speaking: Boolean, seen: Boolean): Act? {
+        if (seen) {
+            seenAt = now
+            if (seenSince == 0L) seenSince = now
+        } else if (now - seenAt > 800) seenSince = 0
+        if (speaking) quietSince = 0 else if (quietSince == 0L) quietSince = now
+        if (done || moving) return null
+        if (now - seenAt > Session.PATIENCE) return Act.GiveUp.also { done = true }
+        if (speaking || now - saidAt < 900) return null
+        if (!entered) {
+            if (seenSince == 0L || now - seenSince < 700) return null
+            entered = true
+            return say(moves[0], now)
+        }
+        // Kein Foto ohne jemanden darauf. Wer durchs Bild läuft, darf aber kurz draußen sein
+        if (now - seenAt > AWAY) return if (now - saidAt < Session.REPEAT) null else say("Ich sehe dich nicht. " + moves[round], now)
+        // Einen Moment zum Loslaufen, dann knipsen
+        if (now - quietSince < LEAD || !seen) return null
+        moving = true
+        return Act.Shoot
+    }
+
+    override fun shot(now: Long): Act {
+        moving = false
+        round++
+        if (round >= rounds) {
+            done = true
+            round = rounds - 1
+            return Act.Done
+        }
+        return say(moves[round], now)
+    }
+
+    private fun say(text: String, now: Long): Act {
+        saidAt = now
+        quietSince = 0
+        return Act.Say(text)
+    }
+
+    companion object {
+        const val LEAD = 1100L
+        const val AWAY = 3500L
+        /** Ansagen, wie Fotografen sie geben: etwas zu tun statt etwas darzustellen. */
+        val MOVES = listOf(
+            "Geh langsam auf die Kamera zu und schau an ihr vorbei.",
+            "Lauf jetzt einmal quer durchs Bild, ganz locker, Blick nach vorn.",
+            "Geh weg von der Kamera und schau dabei über die Schulter zurück.",
+            "Bleib stehen und zieh deine Jacke oder deinen Ärmel zurecht. Schau nach unten.",
+            "Und jetzt lach, als hätte jemand etwas richtig Dummes gesagt.",
+        )
+    }
+}
+
+/** Aus vielen Bildern verschiedene: erst das beste jeder Runde, dann der Rest. [order]: beste zuerst, [rounds]: Runde je Bild. */
+fun varied(order: List<Int>, rounds: List<Int>): List<Int> {
+    val first = order.distinctBy { rounds[it] }
+    return first + (order - first.toSet())
 }
 
 /** Ordnet Bilder einer Sitzung, das beste zuerst. [match]: wie gut die Pose sitzt (0..1), [sharp]: Schärfe; nur im Vergleich miteinander wichtig. */

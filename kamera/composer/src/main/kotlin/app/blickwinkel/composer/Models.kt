@@ -223,7 +223,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
                 val motif = when (best) {
                     0 -> Motif.PERSON
                     in 14..23 -> if (score < 0.55f) continue else Motif.ANIMAL // Felsen sind keine Bären
-                    1, 2, 3, 5, 6, 7 -> Motif.VEHICLE
+                    1, 2, 3, 4, 5, 6, 7 -> Motif.VEHICLE
+                    33 -> Motif.DECOR
                     8 -> Motif.BOAT
                     in 46..55 -> Motif.FOOD
                     10, 13, 24, 25, 32, in 36..38, 39, 40, 41, 56, 58, 73, 74, 75, 77 -> Motif.OBJECT
@@ -237,7 +238,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
                 val t = ((cy - bh / 2) / h).coerceIn(0f, 1f)
                 val r = ((cx + bw / 2) / w).coerceIn(0f, 1f)
                 val b = ((cy + bh / 2) / h).coerceIn(0f, 1f)
-                if (r - l > 0.01f && b - t > 0.01f) found += Detection(motif, score, Frame(l, t, r - l, b - t))
+                if (r - l > 0.01f && b - t > 0.01f) found += Detection(motif, score, Frame(l, t, r - l, b - t), when (best) { 4 -> "Flugzeug"; 33 -> "Drachen"; else -> null })
             }
         }
         return distinct(found)

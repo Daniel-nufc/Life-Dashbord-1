@@ -59,7 +59,9 @@ import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Patch
 import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Stroke
 import java.util.Date
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
@@ -68,6 +70,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -250,12 +254,12 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     // Der Rundumblick legt das Vorbild weg
     LaunchedEffect(engine.template) { if (engine.template == null) ghost = null }
     LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
-    LaunchedEffect(engine) { engine.recover() }
+    LaunchedEffect(engine) { engine.recover(); Library.sweep(context) }
     LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt) {
             open = null
             engine.restart()
         }
@@ -279,7 +283,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
                     }
                 }
             },
-            onAgain = { scope.launch { engine.dropPicks() } },
+            onAgain = { scope.launch { engine.dropPicks(); if (engine.moved) engine.startMotion() } },
             onDiscard = { scope.launch { engine.dropPicks() } },
         )
         return
@@ -317,7 +321,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        LibraryRoute({ open = it }, ::go)
+        LibraryRoute(engine::piece, { open = it }, ::go)
         return
     }
 
@@ -332,6 +336,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
                 if (engine.template?.id == t.id) changeGhost(null)
                 scope.launch { own = withContext(Dispatchers.IO) { Templates.remove(context, t); Templates.own(context) } }
             },
+            onMotion = { place = Place.CAMERA; changeGhost(null); engine.startMotion() },
             go = ::go,
         )
         return
@@ -371,6 +376,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
                 settings = { page = Page.SETTINGS },
                 go = ::go,
                 ghost = ::changeGhost,
+                motion = { changeGhost(null); engine.startMotion() },
                 solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },
             )
         },
@@ -387,7 +393,7 @@ private fun versionOf(context: Context) = context.packageManager.getPackageInfo(
 private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
-private fun LibraryRoute(onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
+private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
     BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -400,6 +406,11 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
             if (Library.edit(context, uri) == Edit()) Library.saveEdit(context, uri, Edit(look = Look.ORIGINAL))
             onOpen(uri)
         }
+    }
+    var laid by remember { mutableStateOf<List<Shot>?>(null) }
+    laid?.let {
+        CollageRoute(it, piece) { laid = null }
+        return
     }
     LibraryScreen(
         shots,
@@ -416,12 +427,68 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
             }
         },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onCollage = { laid = it },
         go = go,
     )
 }
 
 @Composable
-private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, onBack: () -> Unit) {
+private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var format by remember { mutableStateOf(Format.STORY) }
+    var paper by remember { mutableStateOf(Paperstock.WHITE) }
+    var busy by remember { mutableStateOf(false) }
+    val pieces by produceState<List<Piece>?>(null) {
+        val all = shots.mapNotNull { s -> currentCoroutineContext().ensureActive(); runCatching { piece(Darkroom.open(context, s.uri, 1800).render(Library.edit(context, s.uri), border = false)) }.getOrNull() }
+        currentCoroutineContext().ensureActive()
+        if (all.size >= 2) value = all
+        else {
+            Toast.makeText(context, "Diese Fotos lassen sich nicht mehr öffnen.", Toast.LENGTH_LONG).show()
+            onBack()
+        }
+    }
+    val image by produceState<Bitmap?>(null, pieces, format, paper) { value = pieces?.let { withContext(Dispatchers.Default) { drawCollage(it, format, paper, COLLAGE_WIDTH) } } }
+
+    fun finish(then: suspend (Bitmap) -> Unit) {
+        val b = image ?: return
+        busy = true
+        scope.launch {
+            try {
+                then(b)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+    CollageScreen(
+        image, shots.size, format, paper, busy, { format = it }, { paper = it },
+        onSave = { finish { PhotoStore.save(context, it); Toast.makeText(context, "Liegt in deiner Galerie", Toast.LENGTH_SHORT).show() } },
+        onShare = { finish { sendPhoto(context, PhotoStore.share(context, it), null) } },
+        onInstagram = { finish { sendPhoto(context, PhotoStore.share(context, PhotoStore.forInstagram(it)), "com.instagram.android") } },
+        onBack = onBack,
+    )
+}
+
+/** Eine Collage, so breit in Bildpunkten: genug für Instagram und zum Ausdrucken in klein. */
+private const val COLLAGE_WIDTH = 1620
+
+private fun sendPhoto(context: Context, out: Uri, app: String?) {
+    val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(if (app == null) Intent.createChooser(send, null) else send.setPackage(app))
+    } catch (e: ActivityNotFoundException) {
+        if (app == null) return
+        Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
+        sendPhoto(context, out, null)
+    }
+}
+
+@Composable
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -438,20 +505,26 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             null
         }
     }
-    // Vom unbearbeiteten Foto, einmal gerechnet und gemerkt
-    val layers by produceState<Layers?>(null, raw) {
-        val r = raw ?: return@produceState
-        value = withContext(Dispatchers.IO) { DepthStore.load(context, uri) } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it) } }
+    // Das ganze Foto ohne Filter, aber ohne das schon Weggeputzte. Darauf bauen alle Vorschläge auf
+    val cleaned by produceState<Pair<Bitmap, List<Spot>>?>(null, raw, edit.spots) {
+        val spots = edit.spots
+        value = raw?.let { r -> withContext(Dispatchers.IO) { PatchStore.apply(context, uri, r, spots) } to spots }
     }
-    val previews by produceState(emptyMap<Look, Bitmap>(), raw, edit.straight, edit.format, edit.turns, edit.flip) {
-        val r = raw ?: return@produceState
+    val pic = cleaned?.first
+    // Einmal gerechnet und gemerkt
+    val layers by produceState<Layers?>(null, pic) {
+        val (r, spots) = cleaned ?: return@produceState
+        value = withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } }
+    }
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, edit.format, edit.turns, edit.flip) {
+        val r = pic ?: return@produceState
         val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
     }
     var own by remember { mutableStateOf(Library.filters(context)) }
-    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), raw, own, edit.straight, edit.format, edit.turns, edit.flip) {
-        val r = raw ?: return@produceState
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, edit.straight, edit.format, edit.turns, edit.flip) {
+        val r = pic ?: return@produceState
         if (own.isEmpty()) return@produceState
         val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
@@ -476,9 +549,9 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     }
     // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
     val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
-    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, raw, edit.straight, edit.turns, edit.flip) {
+    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, edit.straight, edit.turns, edit.flip) {
         value = null
-        val r = raw ?: return@produceState
+        val r = pic ?: return@produceState
         val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
         val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
         val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
@@ -494,11 +567,36 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         }
         value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette) }
     }
+    // Auf Knopfdruck: Was steckt noch in diesem Foto?
+    var finds by remember(pic, edit.straight, edit.turns, edit.flip) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
+    var hunting by remember { mutableIntStateOf(0) }
+    var huntId by remember { mutableIntStateOf(0) }
+    // Gedreht, gespiegelt oder geputzt: Eine laufende Suche passt nicht mehr zum Bild
+    LaunchedEffect(pic, edit.straight, edit.turns, edit.flip) { hunting = 0 }
+
+    fun startHunt() {
+        val r = pic ?: return
+        if (hunting != 0) return
+        val id = ++huntId
+        hunting = id
+        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
+        scope.launch {
+            val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
+            val found = hunt(b, PhotoStore.longSide(context, uri))
+            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount) }
+            if (hunting != id) return@launch
+            hunting = 0
+            finds = shown
+            if (found == null) Toast.makeText(context, "Die Suche hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+            else if (found.isEmpty()) Toast.makeText(context, "Mehr steckt hier nicht drin. So wie es ist, ist es am stärksten.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Hebt sich das Motiv klar ab, gibt es die Empfehlung noch einmal mit unscharfem Hintergrund
     val deep by produceState<Pair<Proposal, Bitmap>?>(null, ready, layers) {
         value = null
         val l = layers?.takeIf { it.clear } ?: return@produceState
-        val r = raw ?: return@produceState
+        val r = pic ?: return@produceState
         val p = ready?.firstOrNull { !it.first.model }?.first?.copy(blur = 0.6f) ?: return@produceState
         val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
         val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
@@ -508,7 +606,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     var before by remember(uri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(raw, layers) {
         val r = raw ?: return@LaunchedEffect
-        val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), layers = layers)
+        val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), layers = layers) { b, spots -> PatchStore.apply(context, uri, b, spots) }
         // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
         snapshotFlow { edit }.conflate().collect {
             // Erst beide rechnen, dann zusammen zeigen, sonst passen die Hälften kurz nicht zueinander
@@ -520,6 +618,37 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     }
     // Jede Änderung merken; das Original bleibt unberührt
     LaunchedEffect(uri) { snapshotFlow { edit }.drop(1).collect { Library.saveEdit(context, uri, it) } }
+
+    var wiping by remember { mutableStateOf(false) }
+    LaunchedEffect(uri) { withContext(Dispatchers.IO) { PatchStore.tidy(context, uri, edit.spots) } }
+
+    fun wipe(stroke: Stroke) {
+        if (wiping) return
+        wiping = true
+        scope.launch {
+            try {
+                // Groß gerechnet, damit die Stelle auch im gespeicherten Foto scharf ist
+                // Ein Strich quer durchs ganze Bild braucht viel Umgebung, dafür reicht etwas weniger Auflösung
+                val long = stroke.points.let { p -> max(p.maxOf { it.first } - p.minOf { it.first }, p.maxOf { it.second } - p.minOf { it.second }) }
+                val large = PhotoStore.load(context, uri, if (long > 0.3f) 2600 else 4000)
+                val clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, large, edit.spots) }
+                val patch = erase(clean, stroke)
+                if (patch == null) Toast.makeText(context, "Das ist zu viel auf einmal. Mal nur über das, was stört.", Toast.LENGTH_LONG).show()
+                else {
+                    val spot = withContext(Dispatchers.IO) { PatchStore.save(context, uri, patch) }
+                    edit = edit.copy(spots = edit.spots + spot)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Das hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+            } catch (e: OutOfMemoryError) {
+                Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
+            } finally {
+                wiping = false
+            }
+        }
+    }
 
     /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
     suspend fun export(insta: Boolean, share: Boolean): Uri {
@@ -546,19 +675,10 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         }
     }
 
-    fun send(out: Uri, app: String?) {
-        val send = Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, out).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            context.startActivity(if (app == null) Intent.createChooser(send, null) else send.setPackage(app))
-        } catch (e: ActivityNotFoundException) {
-            if (app == null) return
-            Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
-            send(out, null)
-        }
-    }
+    fun send(out: Uri, app: String?) = sendPhoto(context, out, app)
 
     ResultScreen(
-        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) }, edit, canStraighten, busy || shown == null,
+        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten, busy || shown == null,
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
         onEdit = { edit = it },
         actions = ResultActions(
@@ -581,6 +701,17 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
                 remove = { f ->
                     Library.removeFilter(context, f)
                     own = Library.filters(context)
+                },
+            ),
+            hunt = Hunt(hunting != 0, if (finds == null) ::startHunt else null),
+            wiping = Wiping(
+                pic, wiping, edit.spots.size, ::wipe,
+                undo = {
+                    val last = edit.spots.lastOrNull()
+                    if (last != null) {
+                        edit = edit.copy(spots = edit.spots.dropLast(1))
+                        scope.launch(Dispatchers.IO) { PatchStore.remove(context, uri, last) }
+                    }
                 },
             ),
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },

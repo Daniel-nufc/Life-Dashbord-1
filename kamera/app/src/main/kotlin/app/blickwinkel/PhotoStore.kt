@@ -77,6 +77,13 @@ object PhotoStore {
         }
     }
 
+    /** Lange Seite des Originals in Pixeln. */
+    suspend fun longSide(context: Context, uri: Uri): Int = withContext(Dispatchers.IO) {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) } }
+        max(o.outWidth, o.outHeight)
+    }
+
     private fun small(src: Bitmap, side: Int = 256): RgbImage {
         val s = min(1f, side.toFloat() / max(src.width, src.height))
         val w = max(8, (src.width * s).roundToInt())

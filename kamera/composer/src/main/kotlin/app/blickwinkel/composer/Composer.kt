@@ -92,7 +92,7 @@ class Composer(private val models: Models) {
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
-        fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else 4f * max(0f, star.strength - (s?.strength ?: 0.3f))
+        fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else MISSED * max(0f, star.strength - (s?.strength ?: 0.3f))
         val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
         val best = finalists.mapIndexed { i, c ->
             val beauty = marks[i]
@@ -136,7 +136,7 @@ class Composer(private val models: Models) {
         val window = Frame.centered(f.centerX, f.centerY, size)
         val all = floatArrayOf(0.82f, 0.9f, 1f, 1.12f, 1.25f).flatMap { k ->
             // Nicht so weit aufmachen, dass sich gegenüber dem Sucherbild kaum noch etwas ändert
-            val s = (f.width * k).coerceIn(1f / maxZoom, max(f.width, 0.78f))
+            val s = (f.width * k).coerceIn(1f / maxZoom, max(f.width, WIDEST))
             (-2..2).flatMap { x -> (-2..2).map { y ->
                 Frame(
                     (f.centerX - s / 2 + x * 0.08f * f.width).coerceIn(window.left, max(window.left, window.right - s)),
@@ -173,6 +173,47 @@ class Composer(private val models: Models) {
             val c = if (i % 2 == 0) wide else close
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
         }
+    }
+
+    /**
+     * In einem fertigen Foto suchen wie sonst durch die Kamera: Was steckt noch drin? Der beste Fund zuerst, höchstens drei.
+     * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate.
+     */
+    fun finds(img: RgbImage, maxZoom: Float): List<Proposal> {
+        val wide = img.width > img.height
+        val part = if (wide) min(1f, 0.75f * img.height / img.width) else 1f
+        val windows = if (part > 0.9f) listOf(Frame.FULL) else listOf(0f, 0.5f, 1f).map { Frame((1 - part) * it, 0f, part, 1f) }
+        val format = if (wide) Format.SQUARE else Format.CLASSIC
+        val all = windows.flatMap { w ->
+            val h = min(1440, img.height)
+            val view = if (w == Frame.FULL) img else img.resample(w, h * 3 / 4, h)
+            suggest(view, maxZoom, 3).filter { it.score > 5f && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
+                val f = s.frame
+                s to Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height)
+            }
+        }.sortedByDescending { it.first.score }
+        val out = mutableListOf<Pair<Proposal, Frame>>()
+        for ((s, f) in all) {
+            val base = format.cut(img.width, img.height, 0f, 0f, 1f)
+            val zoom = max(1f, min(base.width / f.width, base.height / f.height))
+            val whole = format.cut(img.width, img.height, 0f, 0f, zoom)
+            fun place(center: Float, size: Float) = if (size > 0.999f) 0f else ((center - size / 2) / (1 - size) * 2 - 1).coerceIn(-1f, 1f)
+            val x = place(f.centerX, whole.width)
+            val y = place(f.centerY, whole.height)
+            val cut = format.cut(img.width, img.height, x, y, zoom)
+            if (out.any { it.second.nested(cut) > SAME_PLACE }) continue
+            val t = traitsOf(img.resample(cut, 300, 400))
+            val mood = when (s.motif) {
+                Motif.FOOD -> Mood.FOOD
+                Motif.FLOWER -> Mood.FLOWER
+                Motif.PERSON -> Mood.PEOPLE
+                else -> t.mood
+            }
+            val (look, amount) = looksFor(mood, t).first()
+            out += Proposal(look, amount, format, x, y, zoom, mood, find = s) to cut
+            if (out.size == 3) break
+        }
+        return out.map { it.first }
     }
 
     /**
@@ -379,7 +420,7 @@ class Composer(private val models: Models) {
             score += if (m.motif == Motif.SUN) 1.0f * bell(ln(f.zoom / 1.9f), 0.35f) // die Sonne braucht Umgebung
             else 1.0f * bell(rel - (if (m.motif == Motif.BUILDING) 0.75f else 0.60f), 0.17f)
             // Ein Kranz auf dem Tisch wirkt erst, wenn man wirklich hinzoomt
-            if (m.name != null && m.motif != Motif.PERSON) score -= 5f * max(0f, 0.42f - rel)
+            if (m.name != null && m.motif != Motif.PERSON) score -= NEAR * max(0f, 0.42f - rel)
             // Alles andere Kleine geht sonst in der Weite unter; ganz Fernes lässt sich nicht beliebig heranholen
             else if (m.motif in CLOSER) score -= NEAR * max(0f, min(0.40f, 5f * max(b.width, b.height)) - rel)
         }
@@ -424,6 +465,12 @@ class Composer(private val models: Models) {
         val CLOSER = setOf(Motif.PERSON, Motif.ANIMAL, Motif.STATUE, Motif.VEHICLE, Motif.BOAT, Motif.TOWER, Motif.FOUNTAIN, Motif.FLOWER)
         const val NEAR = 5f
 
+        /** Abzug, wenn ein Ausschnitt an dem vorbeigeht, was hier am meisten zählt. */
+        const val MISSED = 4f
+
+        /** Weiter wird beim Feinschliff nicht aufgemacht, sonst ändert sich gegenüber dem Sucherbild nichts. */
+        const val WIDEST = 0.78f
+
         const val SOFT = 0.02f
 
         /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
@@ -450,6 +497,9 @@ class Composer(private val models: Models) {
 
         /** Ab hier zeigen zwei Rahmen dieselbe Stelle. */
         const val SAME_PLACE = 0.45f
+
+        /** Ein Fund im fertigen Foto muss sich lohnen, ein Hauch näher ist keiner. */
+        const val NEW_ZOOM = 1.35f
 
         /** So viel besser muss ein Zuschnitt beim Auffrischen mindestens sein. */
         const val SURE_GAIN = 1f
@@ -749,7 +799,7 @@ class Scene(
             for (d in nice.filter { it.box.area > 0.002f && it.box.area < 0.6f && !onScreen(it.box) }.sortedByDescending { it.score * it.value }) {
                 add(d.motif, d.box, sqrt(min(1f, d.score / 0.35f)), d.name, d.value * (1.25f - 0.25f * min(1f, sqrt(d.box.area) / 0.35f)))
             }
-            for (d in things.filter { !ordinary(it.box) }.filter { it.box.area > (if (it.motif == Motif.VEHICLE || it.motif == Motif.BOAT) 0.0012f else 0.004f) }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f))
+            for (d in things.filter { !ordinary(it.box) }.filter { it.box.area > (if (it.motif == Motif.VEHICLE || it.motif == Motif.BOAT) 0.0012f else 0.004f) }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f), d.name)
 
             for (blob in blobs { MOTIFS[cls[it]] == Motif.BUILDING || cls[it] == TOWER }) {
                 val b = blob.box

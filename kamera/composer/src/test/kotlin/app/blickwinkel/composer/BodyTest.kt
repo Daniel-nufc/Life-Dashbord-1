@@ -179,6 +179,48 @@ class BodyTest {
         assertFalse(all.any { it is Act.Say && "Komm zurück" in it.text })
     }
 
+    /** Spielt „In Bewegung“ durch; jede Ansage dauert zwei Sekunden. */
+    private fun move(see: (Long) -> Boolean): List<Act> {
+        val m = Motion()
+        val all = mutableListOf(m.begin(0))
+        var now = 0L
+        var talk = 2000L
+        while (all.last() != Act.Done && all.last() != Act.GiveUp && now < 300_000) {
+            now += 150
+            val a = m.update(now, null, now < talk, see(now)) ?: continue
+            all += a
+            if (a == Act.Shoot) {
+                assertTrue(see(now), "Foto ohne Person bei $now")
+                now += 2500
+                all += m.shot(now)
+            }
+            if (all.last() is Act.Say) talk = now + 2000
+        }
+        return all
+    }
+
+    @Test
+    fun `in Bewegung sagt fünf Dinge an und fotografiert jedes`() {
+        val all = move { it > 4000 }
+        assertEquals(5, all.count { it == Act.Shoot })
+        assertEquals(Act.Done, all.last())
+        assertEquals(Motion.MOVES, all.filterIsInstance<Act.Say>().drop(1).map { it.text })
+    }
+
+    @Test
+    fun `in Bewegung darf man kurz aus dem Bild laufen, aber nicht wegbleiben`() {
+        assertEquals(5, move { it > 1000 && it % 5000 < 3000 }.count { it == Act.Shoot })
+        val gone = move { it in 1000..9000 }
+        assertEquals(Act.GiveUp, gone.last())
+        assertTrue(gone.any { it is Act.Say && it.text.startsWith("Ich sehe dich nicht") })
+        assertFalse(Act.Shoot in move { false })
+    }
+
+    @Test
+    fun `aus jeder Runde liegt zuerst das beste Bild vorn`() {
+        assertEquals(listOf(4, 1, 2, 3, 0), varied(listOf(4, 3, 1, 0, 2), listOf(0, 0, 2, 1, 1)))
+    }
+
     @Test
     fun `von hinten heißt es zuerst umdrehen`() {
         fun face(score: Float) = Body(List(17) { i -> Joint(0.5f + (if (i % 2 == 1) 0.05f else -0.05f), 0.1f + i * 0.05f, if (i < 3) score else 0.9f) })

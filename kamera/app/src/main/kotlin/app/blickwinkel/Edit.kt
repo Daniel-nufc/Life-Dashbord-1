@@ -32,6 +32,8 @@ data class Edit(
     val focusY: Float? = null,
     /** Eigener Filter aus den Farben eines anderen Fotos; geht vor [look]. */
     val palette: Palette? = null,
+    /** Weggeputzte Stellen, die älteste zuerst. */
+    val spots: List<Spot> = emptyList(),
 ) {
     /** Fertigen Filter wählen. */
     fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
@@ -62,7 +64,8 @@ data class Edit(
         .put("look", look.name).put("amount", amount.toDouble()).put("tune", tune.encode()).put("straight", straight)
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
-        .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode()).toString()
+        .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
+        .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
 
     companion object {
         /** Fehlende oder unbekannte Werte fallen auf den Standard zurück. */
@@ -78,12 +81,13 @@ data class Edit(
                 Math.floorMod(o.optInt("turns"), 4), o.optBoolean("flip"),
                 Border.entries.find { it.name == o.optString("border") } ?: d.border, o.optBoolean("stamp"),
                 num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o), Palette.decode(o.optString("palette")),
+                o.optString("spots").split(';').mapNotNull(Spot::decode),
             )
         }
 
         private fun place(k: String, o: JSONObject): Float? = o.optDouble(k).takeIf { !it.isNaN() }?.toFloat()?.coerceIn(0f, 1f)
 
-        const val MAX_CROP_ZOOM = 4f
+        const val MAX_CROP_ZOOM = 6f
         /** Etwas weniger als alles, dann bleibt es ein Foto und wird keine Kopie. */
         const val OWN_AMOUNT = 0.85f
     }

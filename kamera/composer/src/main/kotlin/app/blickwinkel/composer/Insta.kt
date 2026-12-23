@@ -14,6 +14,8 @@ data class Proposal(
     val model: Boolean = false,
     /** Farben eines anderen Fotos statt [look]. */
     val palette: Palette? = null,
+    /** Was die Suche in diesem Foto entdeckt hat; null = normaler Vorschlag. */
+    val find: Suggestion? = null,
 )
 
 /** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */

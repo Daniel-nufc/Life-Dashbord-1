@@ -54,7 +54,7 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 - Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest (auch stürzende Linien) rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“.
 - **Nie überbelichten:** automatisch wird nur die Schärfe aufs Motiv gelegt, die Helligkeit kommt vom ganzen Bild (0.2 maß auf dem Motiv und ließ bei dunklen Motiven alles ausbrennen).
   `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
-- **Niemals automatisch auslösen.** Einzige Ausnahme ist „Allein“ (siehe Posen), und das startet nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
+- **Niemals automatisch auslösen.** Einzige Ausnahmen sind „Allein“ und „Shooting“ (siehe Posen), und beide starten nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
 - Filter „Auto“ ist voreingestellt und muss sichtbar anders sein als das Original; alle Filter müssen sich deutlich unterscheiden (`LookTest`). Daniel mag es warm und nach Kino.
 - „Neu suchen“ lehnt den gezeigten Ausschnitt ab (`Guide.reject`) und bietet den nächsten an. Erst wenn alles gezeigt wurde, geht es mit Hinweis von vorn los. Gemerkt wird zwei Minuten und nur solange die Kamera offen ist, weil der Lagesensor danach neu anfängt.
 - Wer zur Seite schaut, bekommt etwas mehr Platz vor dem Gesicht (`Body.gaze`, `GAZE`). An 92 benoteten Fotos gemessen: nur bei klarem Profil und nur ein kleiner Effekt (r = 0,09).
@@ -65,6 +65,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 - **Eigenes Vorbild:** aus der Galerie oder über „Teilen“ aus einer anderen App (`ACTION_SEND`). `Templates.add` schneidet auf 3:4 um die Person, stellt sie frei und merkt sich die Haltung.
 - **In der Kamera:** Foto, nur Person oder Umriss, Deckkraft, Spiegeln. `CameraEngine.track` vergleicht etwa siebenmal pro Sekunde, `coach` nennt immer nur das Wichtigste. Links und rechts gelten **aus Sicht der Person**; Selfie-Kamera und Rückenansicht drehen das um (`BodyTest`). Mit Vorbild ist die automatische Suche aus.
 - **„Allein“:** Handy hinstellen, Stimme (Sprachausgabe des Handys, ohne Deutsch nur Piepen und großer Text) führt in die Pose, 3-2-1, drei Runden mit je drei Bildern und kleinen Abwandlungen. Ist 60 Sekunden niemand da, hört es auf, und ohne Person im Bild wird nie ausgelöst. Die Bilder liegen bis zur Auswahl nur in der App (`files/allein`, mit Angaben daneben; beendet Android die App, kommt die Auswahl beim nächsten Start), das schärfste mit der besten Haltung steht vorn, danach öffnet sich gleich der Editor.
+- **„Shooting“ (seit 1.8):** ohne Vorbild. `Motion` sagt fünf Dinge an (auf die Kamera zugehen, quer durchs Bild laufen, über die Schulter schauen …) und macht zu jedem fünf Bilder. Bei der Auswahl liegt das beste jeder Ansage vorn (`varied`), vier sind schon gewählt. Ohne Person im Bild wird nicht ausgelöst.
 - **„Vorbild“ unter Ideen:** gleicher Platz und gleiche Größe wie auf dem Vorbild (`align`), dazu die Farben des Vorbilds selbst (`Palette`). Schwarz-Weiß nur bei farblosem Vorbild.
 
 ## Modelle (`app/src/main/assets`)
@@ -74,6 +75,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `facepoints.onnx`, `facetraits.onnx` | MediaPipe Face Landmarker, 478 Punkte und Gesichtsausdruck | Apache 2.0 |
 | `body.onnx` | MoveNet SinglePose Lightning, huggingface.co/Xenova/movenet-singlepose-lightning | Apache 2.0 |
 | `person.onnx` | MODNet (halbe Genauigkeit), huggingface.co/Xenova/modnet; die 8-Bit-Fassung schneidet Löcher in dunkle Kleidung | Apache 2.0 |
+| `erase.onnx` | MI-GAN (Picsart AI Research), fertige Kette v2; Eingang Bild und Maske als 8-Bit-Zahlen, 0 = Loch | MIT |
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
@@ -136,6 +138,11 @@ Geprüft an 200 Fotos mit 17 000 Ausschnitten, die Menschen benotet haben (GAIC-
 Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 · Goldener Schnitt 0,34 · Drittelpunkt 0,18 · Linien allein etwa 0.
 - Darum: Gold statt Drittel in `rate`, Abzug für unruhigen Rand mehr als verdoppelt (`EDGE`), Linien nur als kleiner Bonus. Die Gestaltungs-KI (`beauty`) vergleicht verschiedene Stellen, für den genauen Rahmen taugt sie kaum (0,17).
 - Hilfslinien (Werkzeuge, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, wachsen die gefundenen Linien als gestrichelte Pfeile ins Bild. Keine Texte daran, das will Daniel nicht.
+
+## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
+- **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
+- **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
+- **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).
 
 ## Aussehen (seit 1.3)
 Daniel: Knöpfe waren schwer zu finden, es fehlten Menü und Struktur, und es soll „menschlich“ aussehen, nicht nach KI.

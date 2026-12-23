@@ -6,13 +6,17 @@ import android.net.Uri
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Tilt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Entwickelt ein Foto Schritt für Schritt: gerade und zugeschnitten, Filter, eigene Regler, Stempel und Rahmen.
  * Merkt sich die Zwischenstände, damit beim Ziehen an einem Regler nur das Nötige neu gerechnet wird.
  * [insta]: gleich in der Größe entwickeln, die Instagram zeigt.
  */
-class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info, private val insta: Boolean = false, private val layers: Layers? = null) {
+class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info, private val insta: Boolean = false, private val layers: Layers? = null, private val clean: (Bitmap, List<Spot>) -> Bitmap = { b, _ -> b }) {
+    private var cleanKey = emptyList<Spot>()
+    private var cleaned = raw
     private var blurKey: Any? = null
     private var blurred = raw
     private var baseKey: Any? = null
@@ -22,19 +26,29 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     private var lookKey: Any? = null
     private var looked = raw
 
-    /** Zuerst die Unschärfe: Filter und Körnung liegen darüber, wie bei einem echten Foto. */
+    /** Ganz am Anfang: Was weggeputzt wurde, ist für alles Weitere nie da gewesen. */
+    private suspend fun clean(e: Edit): Bitmap {
+        if (e.spots.isEmpty()) return raw
+        if (e.spots != cleanKey) {
+            cleaned = withContext(Dispatchers.IO) { clean(raw, e.spots) }
+            cleanKey = e.spots
+        }
+        return cleaned
+    }
+
+    /** Dann die Unschärfe: Filter und Körnung liegen darüber, wie bei einem echten Foto. */
     private suspend fun lens(e: Edit): Bitmap {
-        if (e.blur <= 0f || layers == null) return raw
-        val key = listOf(e.blur, e.focusX, e.focusY)
+        if (e.blur <= 0f || layers == null) return clean(e)
+        val key = listOf(e.blur, e.focusX, e.focusY, e.spots)
         if (key != blurKey) {
-            blurred = PhotoStore.lensBlur(raw, layers, e)
+            blurred = PhotoStore.lensBlur(clean(e), layers, e)
             blurKey = key
         }
         return blurred
     }
 
     suspend fun base(e: Edit): Bitmap {
-        val key = listOf(e.blur, e.focusX, e.focusY, e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
         if (key != baseKey) {
             // Vor dem Filter verkleinern: Körnung bleibt sichtbar und wird nicht mitgeschärft
             base = place(lens(e), e).let { if (insta) PhotoStore.forInstagram(it) else it }
@@ -66,13 +80,13 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     /** Dasselbe Bild ohne Filter und Regler, deckungsgleich mit [render] für den Vorher-Nachher-Vergleich. */
     suspend fun before(e: Edit): Bitmap {
-        var out = if (e.blur > 0f) place(raw, e) else base(e)
+        var out = if (e.blur > 0f) place(clean(e), e) else base(e)
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
         return PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
     }
 
     companion object {
         suspend fun open(context: Context, uri: Uri, maxSide: Int, insta: Boolean = false) =
-            Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), insta, DepthStore.load(context, uri))
+            Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), insta, Library.edit(context, uri).spots.let { s -> DepthStore.load(context, uri, s) ?: DepthStore.load(context, uri) }) { b, spots -> PatchStore.apply(context, uri, b, spots) }
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -192,6 +193,7 @@ class CameraActions(
     val ghost: (Ghost?) -> Unit = {},
     /** Sitzung ohne Helfer starten oder abbrechen. */
     val solo: () -> Unit = {},
+    val motion: () -> Unit = {},
 )
 
 private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID }
@@ -280,7 +282,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                         Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 12.dp))
                         Sheet.TOOLS -> ToolSheet(
                             ui, bottom, { sheet = it },
-                            { sheet = Sheet.NONE; actions.tour() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() },
+                            { sheet = Sheet.NONE; actions.tour() }, { sheet = Sheet.NONE; actions.motion() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() },
                         )
                         Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, actions.ghost, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
@@ -368,7 +370,7 @@ fun DrawScope.searchMark(part: Float) {
 }
 
 @Composable
-private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, auto: () -> Unit, settings: () -> Unit) = Column(
+private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, motion: () -> Unit, auto: () -> Unit, settings: () -> Unit) = Column(
     modifier.fillMaxWidth().background(Ink.copy(alpha = 0.9f)).pointerInput(Unit) { detectTapGestures { } }.padding(8.dp),
 ) {
     Row {
@@ -381,8 +383,7 @@ private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, t
         val m = Modifier.weight(1f)
         BigTool(Icons.Rounded.CenterFocusStrong, "Selbst suchen", if (ui.auto) "An" else "Aus", ui.auto, m, auto)
         BigTool(Icons.Rounded.Settings, "Einstellungen", "und Hilfe", false, m, settings)
-        // Gleiche Spalten wie darüber
-        Spacer(m)
+        BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Allein, mit Ansage", false, m, motion)
     }
 }
 
