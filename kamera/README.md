@@ -54,6 +54,7 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 | d (nur einmal, ganz am Schluss benutzt) | 1.8 → **1.9** | 44 → **45/50** | – | – |
 | b (Kontrolle) | 1.7 und 1.8 | 44/56 | 15/18 | 23/39 |
 | b | **1.9** | 44/56 | 14/18 | 23/39 |
+| a, b, d, e | **2.0** | wie 1.9 | wie 1.9 | wie 1.9 |
 | c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
 
 - **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
