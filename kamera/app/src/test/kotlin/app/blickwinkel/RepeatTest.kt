@@ -1,0 +1,251 @@
+package app.blickwinkel
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.content.res.AssetFileDescriptor
+import android.database.MatrixCursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.blickwinkel.composer.Fresh
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
+
+/** Die Galerie des Handys zum Nachstellen: Dateien mit Größe, Album und Papierkorb. */
+class FakeGallery : ContentProvider() {
+    class Item(val id: Long, val file: File, val folder: String, val time: Long, var trashed: Boolean = false)
+
+    val items = mutableListOf<Item>()
+    val stubborn = mutableSetOf<Long>()
+    val asked = mutableListOf<List<Long>>()
+
+    override fun onCreate() = true
+    override fun query(uri: Uri, columns: Array<String>?, selection: String?, args: Array<String>?, sort: String?) = query(uri, columns, null as Bundle?, null)
+    override fun query(uri: Uri, columns: Array<String>?, args: Bundle?, signal: CancellationSignal?) = MatrixCursor(columns!!).apply {
+        val one = uri.lastPathSegment?.toLongOrNull()
+        if ("video" in uri.path!!) return@apply
+        val trash = args?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) == MediaStore.MATCH_INCLUDE
+        items.filter { (one == null || it.id == one) && (trash || !it.trashed) }.forEach { i ->
+            addRow(columns.map { c ->
+                when (c) {
+                    MediaStore.MediaColumns._ID -> i.id
+                    MediaStore.MediaColumns.DISPLAY_NAME -> i.file.name
+                    MediaStore.MediaColumns.RELATIVE_PATH -> i.folder
+                    MediaStore.MediaColumns.SIZE -> i.file.length()
+                    MediaStore.MediaColumns.DATE_TAKEN -> i.time
+                    MediaStore.MediaColumns.IS_FAVORITE -> 0
+                    else -> null
+                }
+            })
+        }
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(items.first { it.id == ContentUris.parseId(uri) }.file, ParcelFileDescriptor.MODE_READ_ONLY)
+    override fun openTypedAssetFile(uri: Uri, type: String, opts: Bundle?) = AssetFileDescriptor(openFile(uri, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+    override fun call(authority: String, method: String, arg: String?, extras: Bundle?) = call(method, arg, extras)
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (!method.startsWith("create_")) return null
+        val clip = extras!!.getParcelable("clip_data", android.content.ClipData::class.java)!!
+        val ids = (0 until clip.itemCount).map { ContentUris.parseId(clip.getItemAt(it).uri) }
+        asked += ids
+        val went = items.filter { it.id in ids && it.id !in stubborn }
+        if ("delete" in method) items.removeAll(went) else went.forEach { it.trashed = extras.getParcelable("content_values", ContentValues::class.java)!!.getAsInteger("is_trashed") == 1 }
+        return Bundle().apply { putParcelable("result", PendingIntent.getActivity(context, 0, Intent("test"), PendingIntent.FLAG_IMMUTABLE)) }
+    }
+
+    override fun getType(uri: Uri) = "image/jpeg"
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
+class RepeatTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val gallery = FakeGallery()
+    private var visit by mutableIntStateOf(0)
+
+    private val photo: Bitmap by lazy { Bitmap.createScaledBitmap(BitmapFactory.decodeFile(System.getProperty("photo")), 600, 800, true) }
+
+    private fun add(id: Long, b: Bitmap, folder: String = "DCIM/Camera/", quality: Int = 92) {
+        val f = File(rule.activity.cacheDir, "f$id.jpg")
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }
+        gallery.items += FakeGallery.Item(id, f, folder, 1_760_000_000_000 + id * 86_400_000L)
+    }
+
+    private fun turned(d: Float) = Bitmap.createBitmap(photo, 0, 0, 600, 800, android.graphics.Matrix().apply { postRotate(d) }, true)
+
+    @Before
+    fun vorbereiten() {
+        shadowOf(rule.activity.application).grantPermissions(*Gallery.permissions)
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, gallery.apply { attachInfo(rule.activity, ProviderInfo().apply { authority = MediaStore.AUTHORITY }) })
+    }
+
+    private fun open() {
+        Print.thumbnail = { c, u -> Bitmap.createScaledBitmap(BitmapFactory.decodeStream(c.contentResolver.openInputStream(u)), 384, 512, true) }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    dispatchResult(requestCode, Activity.RESULT_OK, null)
+                }
+            }
+        }
+        rule.show { CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) { key(visit) { CleanupRoute({ Fresh(emptyList(), null, null) }, {}) } } }
+    }
+
+    private fun wait(text: String) = try {
+        rule.waitUntil(5000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    } catch (e: ComposeTimeoutException) {
+        val there = rule.onAllNodesWithText("", substring = true).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+        throw AssertionError("„$text“ fehlt, zu sehen ist: $there")
+    }
+
+    private fun again() {
+        visit++
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun kopienKommenNurEinmal() {
+        for (i in 1L..5L) add(i, photo, "DCIM/Album $i/")
+        add(9, turned(90f), quality = 40)
+        open()
+        wait("5× auf dem Handy")
+        wait("noch 2")
+        rule.onNodeWithText("Weg").performClick()
+        wait("5 aussortiert")
+        wait("noch 1")
+        // Zurück holt alle fünf wieder
+        rule.onNodeWithText("Zurück").performClick()
+        wait("5× auf dem Handy")
+        assertEquals(0, Gallery.queue(rule.activity).size)
+        rule.onNodeWithText("Weg").performClick()
+        wait("5 aussortiert")
+        rule.onNodeWithText("5 aussortiert", substring = true).performClick()
+        wait("Papierkorb 5")
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), gallery.asked.single().toSet())
+        // Eine neue Kopie unter neuer Nummer, in einem anderen Album
+        add(77, photo, "Pictures/Von woanders/")
+        again()
+        wait("1 aussortiert")
+        wait("noch 1")
+        assertEquals("Nur vorgemerkt, nicht gelöscht", 1, gallery.asked.size)
+    }
+
+    @Test
+    fun behaltenesUndAehnliches() {
+        add(1, photo)
+        add(2, turned(180f), quality = 80)
+        open()
+        wait("noch 2")
+        rule.onNodeWithText("Behalten").performClick()
+        wait("noch 1")
+        rule.onNodeWithText("Weg").performClick()
+        wait("Hier bist du durch")
+        // Dasselbe wie das Behaltene (gleiche Datei) und dasselbe wie das Weggewischte (schlechter gespeichert)
+        add(3, photo)
+        add(4, turned(180f), quality = 95)
+        add(5, turned(90f), quality = 30)
+        again()
+        wait("noch 2")
+        rule.onAllNodesWithText("Sieht aus wie eins, das du aussortiert hast.").fetchSemanticsNodes().let { assertTrue("Erst das neue Foto", it.isEmpty()) }
+        rule.onNodeWithText("Behalten").performClick()
+        wait("Sieht aus wie eins, das du aussortiert hast.")
+        assertEquals("Ähnliches geht nie ungefragt weg", 1, Gallery.queue(rule.activity).size)
+    }
+
+    @Test
+    fun wasNichtGehtKommtTrotzdemNichtWieder() {
+        add(1, photo)
+        add(2, turned(180f), quality = 40)
+        gallery.stubborn += 1L
+        open()
+        wait("noch 2")
+        rule.onNodeWithText("Weg").performClick()
+        wait("1 aussortiert")
+        rule.onNodeWithText("1 aussortiert", substring = true).performClick()
+        rule.waitUntil(8000) { gallery.asked.isNotEmpty() }
+        rule.waitForIdle()
+        assertTrue(Gallery.trash(rule.activity).isEmpty())
+        again()
+        wait("noch 1")
+        wait("1 aussortiert")
+        // Bis Version 1.4 stand so etwas trotzdem im Papierkorb
+        val c = rule.activity
+        val a = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 2)
+        c.getSharedPreferences("gallery", 0).edit().putString("trash:$a", "5|${System.currentTimeMillis()}").commit()
+        again()
+        wait("2 aussortiert")
+        wait("Hier bist du durch")
+        // Sicher gelöscht und dann in der Galerie zurückgeholt: gilt als behalten
+        Gallery.trashed(c, Gallery.queue(c).filter { it.uri == a })
+        again()
+        wait("1 aussortiert")
+        wait("Hier bist du durch")
+        assertTrue(Gallery.trash(c).isEmpty())
+    }
+
+    @Test
+    fun reihenfolge() {
+        for (i in 1L..3L) add(i, turned(i * 90f), quality = 40 + 15 * i.toInt())
+        open()
+        wait("noch 3")
+        rule.onNodeWithText("Größte zuerst").performClick()
+        wait("In welcher Reihenfolge?")
+        val v = rule.activity.window.decorView
+        rule.onNodeWithText("Neueste zuerst").performClick()
+        wait("Neueste zuerst")
+        wait("12. Oktober 2025")
+        again()
+        wait("Neueste zuerst")
+        assertEquals(Order.NEW, Gallery.order(rule.activity))
+        val all = (1..60).map { Media(Uri.parse("content://m/$it"), "$it", if (it % 2 == 0) PhotoStore.FOLDER else "DCIM/", it.toLong(), it.toLong(), false) }
+        assertFalse(Gallery.sort(all, Order.RANDOM) == Gallery.sort(all, Order.RANDOM))
+        assertEquals(all.toSet(), Gallery.sort(all, Order.RANDOM).toSet())
+        assertEquals("Neueste wirklich zuerst, auch eigene", all.reversed(), Gallery.sort(all, Order.NEW))
+        assertEquals(all, Gallery.sort(all, Order.OLD))
+        assertTrue(v.isAttachedToWindow)
+    }
+}

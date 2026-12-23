@@ -100,13 +100,19 @@ class CleanupTest {
         var ui by mutableStateOf(SortUi(Gallery.Access.SOME, rest = all, albums = albums, total = 4))
         var settings = 0
         var picked: String? = null
-        rule.show { SortScreen(ui, { photo }, { false }, SortActions(settings = { settings++ }, album = { picked = it })) }
+        var order: Order? = null
+        rule.show { SortScreen(ui, { photo }, { false }, SortActions(settings = { settings++ }, order = { order = it }, album = { picked = it })) }
         shot("43_teilfreigabe")
         rule.onNodeWithText("Einstellungen öffnen").performClick()
         assertEquals(1, settings)
         rule.onNodeWithText("Mit diesen Fotos weitermachen").performClick()
         rule.onNodeWithContentDescription("Wischkarte").assertExists()
-        ui = ui.copy(access = Gallery.Access.ALL)
+        ui = ui.copy(access = Gallery.Access.ALL, copies = 4)
+        shot("44_kopien")
+        rule.onNodeWithText("Größte zuerst").performClick()
+        shot("45_reihenfolge")
+        rule.onNodeWithText("Gemischt").performClick()
+        assertEquals(Order.RANDOM, order)
         rule.onNodeWithText("Alle Alben").performClick()
         rule.onNodeWithText("WhatsApp Images").performClick()
         assertEquals("WhatsApp Images", picked)
@@ -169,7 +175,7 @@ class CleanupTest {
         assertTrue(Gallery.trash(c, now).isEmpty())
         Gallery.trashed(c, Gallery.queue(c), now)
         assertTrue(Gallery.queue(c).isEmpty())
-        assertEquals(listOf(Gallery.Gone(a, 5, now)), Gallery.trash(c, now + 1000))
+        assertEquals(listOf(Gallery.Gone(a, 5, now, sure = true)), Gallery.trash(c, now + 1000))
         assertTrue("Nach 30 Tagen hat Android ihn geleert", Gallery.trash(c, now + 31 * 86_400_000L).isEmpty())
         Gallery.forget(c, Gallery.trash(c, now))
         assertTrue(Gallery.trash(c, now).isEmpty())

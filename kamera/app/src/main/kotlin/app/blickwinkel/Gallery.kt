@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,12 @@ data class Album(val name: String, val count: Int, val size: Long)
 
 enum class Pile(val title: String) { PHOTOS("Fotos"), SCREENSHOTS("Screenshots"), VIDEOS("Videos") }
 
-enum class Order(val title: String) { BIG("Größte zuerst"), OLD("Älteste zuerst"), NEW("Neueste zuerst") }
+enum class Order(val title: String, val hint: String) {
+    BIG("Größte zuerst", "Macht am schnellsten Platz"),
+    RANDOM("Gemischt", "Jedes Mal neu durcheinander"),
+    NEW("Neueste zuerst", "Von heute nach früher"),
+    OLD("Älteste zuerst", "Von früher nach heute"),
+}
 
 /**
  * Die Galerie zum Aufräumen. Die App selbst löscht nie: Aussortiertes wird nur vorgemerkt,
@@ -32,11 +38,12 @@ enum class Order(val title: String) { BIG("Größte zuerst"), OLD("Älteste zuer
  */
 object Gallery {
     /** Aussortiert, aber noch in der Galerie ([time] = 0), oder seit [time] im Papierkorb. */
-    data class Gone(val uri: Uri, val size: Long, val time: Long)
+    data class Gone(val uri: Uri, val size: Long, val time: Long, /** Nachgesehen: Die Datei war danach wirklich weg. */ val sure: Boolean = false)
 
     private const val KEPT = "kept"
     private const val QUEUE = "queue:"
     private const val TRASH = "trash:"
+    private const val ORDER = "order"
     private const val DAY = 24 * 3600 * 1000L
 
     /** So lange hebt Android den Papierkorb auf. */
@@ -66,17 +73,31 @@ object Gallery {
 
     /** Alles, worüber noch nicht entschieden wurde. */
     suspend fun open(context: Context, pile: Pile, order: Order): List<Media> = withContext(Dispatchers.IO) {
+        val all = all(context, pile)
+        settle(context, all.mapTo(HashSet()) { it.uri })
         val kept = prefs(context).getStringSet(KEPT, null).orEmpty()
         val queued = queue(context).mapTo(HashSet()) { it.uri }
-        sort(all(context, pile).filter { it.uri.toString() !in kept && it.uri !in queued }, order)
+        sort(all.filter { it.uri.toString() !in kept && it.uri !in queued }, order)
     }
 
-    /** Fotos aus dieser App sind groß und neu und würden sonst immer vorne stehen, darum kommen sie zuletzt. */
+    /** Was laut Merkliste im Papierkorb liegt, aber in der Galerie noch da ist, darf nicht wieder zum Wischen kommen. */
+    internal fun settle(context: Context, visible: Set<Uri>) = trash(context).filter { it.uri in visible }.forEach { g ->
+        forget(context, listOf(g))
+        // War es sicher im Papierkorb, hat es jemand zurückgeholt. Sonst hat das Löschen nicht geklappt (bis Version 1.4 ungeprüft).
+        if (g.sure) keep(context, g.uri) else discard(context, g.uri, g.size)
+    }
+
+    fun order(context: Context) = prefs(context).getString(ORDER, null).let { n -> Order.entries.find { it.name == n } } ?: Order.BIG
+
+    fun setOrder(context: Context, order: Order) = prefs(context).edit().putString(ORDER, order.name).apply()
+
+    /** Fotos aus dieser App sind groß und würden nach Größe immer vorne stehen, nur dort kommen sie zuletzt. */
     fun sort(all: List<Media>, order: Order) = when (order) {
-        Order.BIG -> all.sortedByDescending { it.size }
-        Order.OLD -> all.sortedBy { it.time }
+        Order.BIG -> all.sortedWith(compareBy<Media> { it.own }.thenByDescending { it.size })
+        Order.RANDOM -> all.shuffled()
         Order.NEW -> all.sortedByDescending { it.time }
-    }.sortedBy { it.own }
+        Order.OLD -> all.sortedBy { it.time }
+    }
 
     /** Alben, das mit dem meisten Speicher zuerst. */
     fun albums(all: List<Media>) = all.groupBy { it.album }.map { (name, m) -> Album(name, m.size, m.sumOf { it.size }) }.sortedByDescending { it.size }
@@ -129,7 +150,7 @@ object Gallery {
     fun trash(context: Context, now: Long = System.currentTimeMillis()): List<Gone> = prefs(context).all.mapNotNull { (k, v) ->
         if (!k.startsWith(TRASH) || v !is String) return@mapNotNull null
         val (size, time) = v.split('|').map { it.toLong() }
-        Gone(Uri.parse(k.removePrefix(TRASH)), size, time).takeIf { now - time < TRASH_DAYS * DAY }
+        Gone(Uri.parse(k.removePrefix(TRASH)), size, time, v.count { it == '|' } > 1).takeIf { now - time < TRASH_DAYS * DAY }
     }.sortedByDescending { it.time }
 
     fun askTrash(context: Context, all: List<Gone>): PendingIntent = MediaStore.createTrashRequest(context.contentResolver, all.map { it.uri }, true)
@@ -138,15 +159,23 @@ object Gallery {
 
     fun askDelete(context: Context, all: List<Gone>): PendingIntent = MediaStore.createDeleteRequest(context.contentResolver, all.map { it.uri })
 
-    /** Erst aufrufen, wenn Android die Rückfrage mit Ja beantwortet hat. */
+    /** Android meldet auch dann „erledigt“, wenn einzelne Dateien nicht gingen. Liefert, was noch da ist. */
+    suspend fun stillThere(context: Context, all: List<Gone>, trashToo: Boolean): Set<Uri> = withContext(Dispatchers.IO) {
+        val args = Bundle().apply { if (trashToo) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+        all.map { it.uri }.filterTo(HashSet()) { u -> runCatching { context.contentResolver.query(u, arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { it.count > 0 } }.getOrNull() ?: false }
+    }
+
+    /** Erst aufrufen, wenn Android die Rückfrage mit Ja beantwortet hat und die Dateien wirklich weg sind. */
     fun trashed(context: Context, all: List<Gone>, now: Long = System.currentTimeMillis()) = prefs(context).edit().apply {
-        all.forEach { remove(QUEUE + it.uri).putString(TRASH + it.uri, "${it.size}|$now") }
+        all.forEach { remove(QUEUE + it.uri).putString(TRASH + it.uri, "${it.size}|$now|1") }
     }.apply()
 
     fun forget(context: Context, all: List<Gone>) = prefs(context).edit().apply { all.forEach { remove(QUEUE + it.uri).remove(TRASH + it.uri) } }.apply()
 
     /** Einträge, deren Datei es nicht mehr gibt (z. B. in der Samsung-Galerie gelöscht), aus der Merkliste nehmen. */
     suspend fun clean(context: Context) = withContext(Dispatchers.IO) {
+        // Ohne vollen Zugriff fehlt eine Datei nur scheinbar, dann nichts vergessen
+        if (access(context) != Access.ALL) return@withContext
         forget(context, queue(context).filter { g ->
             runCatching { context.contentResolver.query(g.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count == 0 } }.getOrNull() ?: false
         })

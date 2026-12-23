@@ -106,8 +106,10 @@ Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
 - Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
 
 ## Galerie aufräumen (seit 0.6)
+- **Nie zweimal dasselbe (seit 1.5, `Memory.kt`, Test `RepeatTest` mit nachgestellter Galerie):** Jedes entschiedene Bild wird am Inhalt wiedererkannt (`Print.id`). Genau gleiche Dateien werden zu einer Karte („5× auf dem Handy“) und zusammen entschieden. Taucht ein aussortiertes Bild als neue Datei wieder auf, wird es still vorgemerkt, ein behaltenes still behalten. Dasselbe Bild in anderer Qualität (`looksLike`) kommt ganz zum Schluss und mit Hinweis, nie ungefragt weg.
+- Nach Androids „erledigt“ wird nachgesehen (`Gallery.stillThere`). Was noch da ist, bleibt aussortiert. Holt jemand ein Foto in der Samsung-Galerie zurück, gilt es als behalten.
 Daniels Handy ist voll. Unten „Aufräumen“: `Gallery.kt` (Galerie lesen, Merkliste, Papierkorb), `Refresher.kt` (klein speichern), `CleanupScreen.kt` (Oberfläche), `CleanupRoute.kt` (Ablauf).
-- Links wischen = vormerken, rechts = behalten (kommt nicht wieder). Fotos, Screenshots, Videos; größte zuerst. Vorgemerktes geht gesammelt per `createTrashRequest` in den Papierkorb, **frei wird der Platz erst durch „Endgültig löschen“** oder nach 30 Tagen.
+- Links wischen = vormerken, rechts = behalten (kommt nicht wieder). Fotos, Screenshots, Videos; Reihenfolge wählbar (größte, gemischt, neueste, älteste) und bleibt gespeichert. Vorgemerktes geht gesammelt per `createTrashRequest` in den Papierkorb, **frei wird der Platz erst durch „Endgültig löschen“** oder nach 30 Tagen.
 - „Überarbeiten“: `Composer.freshen` schlägt vier Filter vor und selten einen Zuschnitt (höchstens 1,3-fach, nichts Erkanntes darf angeschnitten werden, aus, bis man ihn antippt). Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir`.
 - Gespeichert wird als HEIC (sonst JPEG), höchstens 4096 Punkte lang, mit Datum, Ort und Kameradaten, möglichst im selben Album. Die Datei wird wieder eingelesen und verglichen (`Refresher.same`).
 - **Feste Regel von Daniel:** Ein Original darf nur weg, wenn er es ausdrücklich bestätigt (Haken im Dialog, danach die Rückfrage von Android). Die App löscht nie selbst fremde Dateien. Nicht `MANAGE_MEDIA` beantragen, das würde die Rückfrage abschalten.
@@ -140,6 +142,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.5: Aufräumen zeigt kein Foto mehr zweimal. Daniel bekam dasselbe Foto fünfmal, obwohl es schon gelöscht war. Bis 1.4 merkte sich die App nur die Nummer der Datei, nicht das Bild, und prüfte nicht, ob Android wirklich gelöscht hat. Auf dem Gerät noch nicht bestätigt, welche der beiden Ursachen es war.
 Version 1.4: Posen mit echten Vorbildern, „Allein“, Auswahl, Editor nach Vorbild, Platz in Blickrichtung. Auf dem Gerät noch nicht geprüft, vor allem Stimme, Ansagen aus ein paar Metern Entfernung und wie schnell die Haltung verfolgt wird. Alltagsfotos unverändert (38 und 59 von 79, Doppelte 0 von 63); bei Profilblick ist in 70 % statt 63 % der ersten Vorschläge vor dem Gesicht mindestens so viel Platz wie dahinter.
 Version 1.3: neues Aussehen mit Menü, Tiefe, Unschärfe, eigenes Symbol. Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und der Unschärfe. Alltagsfotos: erster Vorschlag trifft 38 von 79 (1.2: 39), irgendeiner 59 (57), Doppelte 0 von 63. Die Gestaltungs-KI rechnet vier Rahmen auf einmal, das ist ein Drittel schneller.
 Version 1.2: Daniel bekam fast jedes Foto zweimal. Auf dem Gerät noch nicht geprüft. Vier Ursachen, alle behoben:

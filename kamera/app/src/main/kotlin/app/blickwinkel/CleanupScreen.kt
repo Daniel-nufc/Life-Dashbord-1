@@ -97,6 +97,10 @@ data class SortUi(
     val album: String? = null,
     /** Alle Dateien dieses Stapels, auch die in anderen Alben. */
     val total: Int = 0,
+    /** So viele genau gleiche Kopien des vordersten Fotos gibt es noch. */
+    val copies: Int = 0,
+    /** Das vorderste Foto sieht aus wie ein aussortiertes, ist aber eine andere Datei. */
+    val similar: Boolean = false,
 )
 
 class SortActions(
@@ -121,18 +125,20 @@ class SortActions(
 @Composable
 fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions) {
     var choosing by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
     var fewIsFine by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         PageHead("Aufräumen") { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, actions.openTrash) }
-        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { SortBody(ui, picture, motion, actions, fewIsFine, { fewIsFine = it }) { choosing = true } }
+        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { SortBody(ui, picture, motion, actions, fewIsFine, { fewIsFine = it }, { sorting = true }) { choosing = true } }
         NavBar(Place.SORT, actions.go)
     }
+    if (sorting) OrderDialog(ui.order, { sorting = false }, actions.order)
     if (choosing) AlbumDialog(ui, { choosing = false }, actions.album)
 }
 
 @Composable
 private fun ColumnScope.SortBody(
-    ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions, fewIsFine: Boolean, onFew: (Boolean) -> Unit, onAlbums: () -> Unit,
+    ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions, fewIsFine: Boolean, onFew: (Boolean) -> Unit, onOrder: () -> Unit, onAlbums: () -> Unit,
 ) {
         if (ui.access == Gallery.Access.NONE) {
             Notice("Darf ich deine Galerie sehen?", "Dann zeige ich dir Fotos und Videos zum Durchwischen. Alles bleibt auf deinem Handy, und gelöscht wird nur, was du bestätigst.\n\nTippe im nächsten Fenster auf „Alle zulassen“.") {
@@ -151,7 +157,7 @@ private fun ColumnScope.SortBody(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(22.dp)) { Pile.entries.forEach { p -> TabWord(p.title, p == ui.pile) { actions.pile(p) } } }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, onAlbums)
-            WordButton(Icons.Rounded.SwapVert, ui.order.title) { actions.order(Order.entries[(ui.order.ordinal + 1) % Order.entries.size]) }
+            WordButton(Icons.Rounded.SwapVert, ui.order.title, onClick = onOrder)
         }
         if (ui.access == Gallery.Access.SOME) Text(
             "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
@@ -174,6 +180,8 @@ private fun ColumnScope.SortBody(
             }
         }
         if (now != null) {
+            if (ui.copies > 0) Text("${ui.copies + 1}× auf dem Handy, gilt für alle", Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), color = Yellow, style = Label, textAlign = TextAlign.Center)
+            else if (ui.similar) Text("Sieht aus wie eins, das du aussortiert hast.", Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), color = Yellow, style = Label, textAlign = TextAlign.Center)
             Text(
                 listOf(sizeText(now.size), SimpleDateFormat("d. MMMM yyyy", Locale.GERMANY).format(Date(now.time)), "noch ${rest.size}").joinToString("  ·  "),
                 style = Label, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -191,6 +199,24 @@ private fun ColumnScope.SortBody(
         )
         else if (ui.trashed > 0) QuietButton("Papierkorb leeren macht ${sizeText(ui.trashedSize)} frei", color = Yellow, onClick = actions.openTrash)
 }
+
+@Composable
+private fun OrderDialog(now: Order, onClose: () -> Unit, onPick: (Order) -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = { QuietButton("Schließen", onClick = onClose) },
+    title = { Text("In welcher Reihenfolge?") },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Order.entries.forEach { o ->
+                Column(Modifier.fillMaxWidth().clip(Corner).clickable { onClose(); onPick(o) }.padding(horizontal = 8.dp, vertical = 11.dp)) {
+                    Text(o.title, color = if (o == now) Yellow else Paper, style = Heading)
+                    Text(o.hint, style = Label, color = Soft)
+                }
+            }
+        }
+    },
+    containerColor = Panel, shape = Corner,
+)
 
 @Composable
 private fun AlbumDialog(ui: SortUi, onClose: () -> Unit, onPick: (String?) -> Unit) = AlertDialog(
@@ -299,6 +325,8 @@ data class ReviseUi(
     val busy: Boolean = false,
     /** Fertig gespeichert und geprüft, jetzt entscheidet der Mensch über das Original. */
     val saved: Refresher.Saved? = null,
+    /** Genau gleiche Kopien des Originals, sie gehen mit ihm. */
+    val copies: Int = 0,
 )
 
 class ReviseActions(
@@ -350,7 +378,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             enabled = !ui.busy && ui.after != null && f != null, onClick = actions.save,
         )
     }
-    ui.saved?.let { ReplaceDialog(ui.media, it, ui.motion, actions) }
+    ui.saved?.let { ReplaceDialog(ui.media, it, ui.motion, ui.copies, actions) }
 }
 
 /** Vorher links, Nachher rechts, der Strich folgt dem Finger. Ganz am Rand verschwindet er. */
@@ -393,7 +421,7 @@ internal fun Compare(before: Bitmap, after: Bitmap, split: Float, onSplit: (Floa
 
 /** Das Original geht nur weg, wenn das ausdrücklich angekreuzt wurde. */
 @Composable
-private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, actions: ReviseActions) {
+private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, copies: Int, actions: ReviseActions) {
     var sure by remember { mutableStateOf(false) }
     AlertDialog(
         // Danebentippen darf nichts entscheiden
@@ -404,6 +432,7 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, actio
                 Text(
                     "Original ${sizeText(m.size)}, neu ${sizeText(new.size)}." + (if (new.size < m.size) " Ohne das Original sparst du ${sizeText(m.size - new.size)}." else " Das neue ist nicht kleiner."),
                 )
+                if (copies > 0) Text("Das Original liegt ${copies + 1}× auf dem Handy. Alle Kopien davon gehen mit weg.", Modifier.padding(top = 8.dp), color = Yellow)
                 if (motion) Text("Das Original ist ein Bewegungsfoto. Das kurze Video darin wäre weg.", Modifier.padding(top = 8.dp), color = Yellow)
                 Row(Modifier.padding(top = 12.dp).clip(Corner).clickable { sure = !sure }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(sure, { sure = it }, colors = CheckboxDefaults.colors(checkedColor = Yellow, checkmarkColor = Color.Black))

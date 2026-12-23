@@ -1,0 +1,129 @@
+package app.blickwinkel
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import android.util.Size
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.security.MessageDigest
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Woran ein Bild wiederzuerkennen ist: [id] am Inhalt der Datei, [tiny] (16 × 16 grau) am Aussehen. */
+class Print(val id: String, val ratio: Float = 1f, val tiny: ByteArray? = null) {
+    /** Dasselbe Bild, nur anders gespeichert. An 88 Fotos gemessen: neu gespeichert höchstens 1,1 und 8, um 1 % verschoben mindestens 15 in der Spitze. */
+    fun looksLike(o: Print): Boolean {
+        val a = tiny ?: return false
+        val b = o.tiny ?: return false
+        if (abs(ratio / o.ratio - 1) > 0.02f) return false
+        var sum = 0
+        for (i in a.indices) {
+            val d = abs((a[i].toInt() and 255) - (b[i].toInt() and 255))
+            if (d > 9) return false
+            sum += d
+        }
+        return sum < 1.5f * a.size
+    }
+
+    companion object {
+        private const val PART = 1 shl 20
+        const val N = 16
+
+        /** Austauschbar, weil sich das in Tests nicht nachstellen lässt. */
+        internal var thumbnail: (Context, Uri) -> Bitmap = { c, uri -> c.contentResolver.loadThumbnail(uri, Size(512, 512), null) }
+
+        suspend fun of(context: Context, m: Media): Print? = withContext(Dispatchers.IO) {
+            val id = runCatching { context.contentResolver.openFileDescriptor(m.uri, "r")!!.use { fd -> FileInputStream(fd.fileDescriptor).use { id(it.channel) } } }.getOrElse {
+                Log.w("Blickwinkel", "Datei nicht lesbar", it)
+                return@withContext null
+            }
+            val small = runCatching { thumbnail(context, m.uri) }.getOrNull()
+            if (small == null) Print(id) else Print(id, small.width.toFloat() / small.height, tiny(small))
+        }
+
+        /** Länge plus je ein Megabyte vom Anfang, aus der Mitte und vom Ende; so geht es auch bei langen Videos schnell. */
+        fun id(c: FileChannel): String {
+            val size = c.size()
+            val hash = MessageDigest.getInstance("SHA-256").apply { update("$size".toByteArray()) }
+            val starts = if (size <= 3L * PART) (0 until size step PART.toLong()).toList() else listOf(0L, (size - PART) / 2, size - PART)
+            for (s in starts) {
+                val b = ByteBuffer.allocate(PART)
+                while (b.hasRemaining() && c.read(b, s + b.position()) > 0) Unit
+                b.flip()
+                hash.update(b)
+            }
+            return Base64.encodeToString(hash.digest(), Base64.NO_WRAP)
+        }
+
+        /** Mittlere Helligkeit in 16 × 16 Feldern. */
+        fun tiny(b: Bitmap): ByteArray? {
+            if (b.width < N || b.height < N) return null
+            val soft = if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            val p = IntArray(b.width * b.height).also { soft.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            val sum = LongArray(N * N)
+            val count = IntArray(N * N)
+            for (y in 0 until b.height) for (x in 0 until b.width) {
+                val c = p[y * b.width + x]
+                val i = y * N / b.height * N + x * N / b.width
+                sum[i] += (299 * (c shr 16 and 255) + 587 * (c shr 8 and 255) + 114 * (c and 255)).toLong()
+                count[i]++
+            }
+            return ByteArray(N * N) { (sum[it] / count[it] / 1000).toInt().toByte() }
+        }
+    }
+}
+
+/**
+ * Merkt sich entschiedene Bilder dauerhaft, damit keines ein zweites Mal kommt, auch nicht als Kopie in einem
+ * anderen Album oder unter neuer Nummer. Bleibt nur auf dem Handy, das Bild selbst wird nicht aufgehoben.
+ */
+class Memory(context: Context) {
+    private class Entry(val keep: Boolean, val uri: String, val print: Print)
+
+    private val file = File(context.filesDir, "entschieden.txt")
+    private val all = LinkedHashMap<String, Entry>()
+
+    init {
+        runCatching { file.takeIf { it.exists() }?.forEachLine { line -> parse(line)?.let { all[it.print.id] = it } } }
+    }
+
+    private fun parse(line: String): Entry? = runCatching {
+        val (k, uri, id, ratio, tiny) = line.split('|')
+        Entry(k == "k", uri, Print(id, ratio.toFloat(), tiny.ifEmpty { null }?.let { Base64.decode(it, Base64.NO_WRAP) }))
+    }.getOrNull()
+
+    private fun Entry.line() = listOf(if (keep) "k" else "w", uri, print.id, print.ratio, print.tiny?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()).joinToString("|") + "\n"
+
+    fun add(uri: Uri, print: Print, keep: Boolean) {
+        val e = Entry(keep, uri.toString(), print)
+        all[print.id] = e
+        runCatching { file.appendText(e.line()) }
+    }
+
+    /** true = behalten, false = aussortiert, null = darüber wurde noch nicht entschieden. */
+    fun kept(print: Print): Boolean? = all[print.id]?.keep
+
+    /** Sieht aus wie etwas Aussortiertes, ist aber eine andere Datei. */
+    fun like(print: Print) = print.tiny != null && all.values.any { !it.keep && it.print.looksLike(print) }
+
+    fun drop(print: Print) = remove { it.print.id == print.id }
+
+    fun drop(uris: Collection<Uri>) = uris.mapTo(HashSet()) { it.toString() }.let { gone -> remove { it.uri in gone } }
+
+    fun dropKept() = remove { it.keep }
+
+    private fun remove(which: (Entry) -> Boolean) {
+        if (!all.values.removeAll(which)) return
+        runCatching {
+            val new = File(file.path + ".neu")
+            new.bufferedWriter().use { w -> all.values.forEach { w.write(it.line()) } }
+            check(new.renameTo(file))
+        }
+    }
+}
