@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
+fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -116,7 +116,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
             )
         }
         else -> {
-            BackHandler(onBack = onBack)
+            BackHandler { go(Place.CAMERA) }
             SortScreen(
                 SortUi(access, pile, order, rest, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0),
                 picture = { m ->
@@ -124,7 +124,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, onBack: () -> Unit) {
                 },
                 motion = { m -> produceState(false, m.uri) { value = !m.video && Gallery.isMotionPhoto(context, m.uri) }.value },
                 SortActions(
-                    back = onBack, allow = { allow.launch(Gallery.permissions) }, pile = { pile = it; album = null }, order = { order = it },
+                    go = go, allow = { allow.launch(Gallery.permissions) }, pile = { pile = it; album = null }, order = { order = it },
                     keep = { decide(it, true) }, discard = { decide(it, false) },
                     undo = {
                         history.removeLastOrNull()?.let { m ->

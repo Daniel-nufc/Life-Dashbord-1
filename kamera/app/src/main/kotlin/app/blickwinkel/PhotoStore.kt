@@ -20,6 +20,8 @@ import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Leveling
 import androidx.core.content.FileProvider
+import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.LensBlur
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
@@ -64,8 +66,8 @@ object PhotoStore {
         }
     }
 
-    private fun small(src: Bitmap): RgbImage {
-        val s = 256f / max(src.width, src.height)
+    private fun small(src: Bitmap, side: Int = 256): RgbImage {
+        val s = min(1f, side.toFloat() / max(src.width, src.height))
         val w = max(8, (src.width * s).roundToInt())
         val h = max(8, (src.height * s).roundToInt())
         val b = Bitmap.createScaledBitmap(src, w, h, true)
@@ -100,6 +102,13 @@ object PhotoStore {
         if (tune.neutral) return src
         val r = withContext(Dispatchers.Default) { Retoucher(tune, small(src), src.width, src.height) }
         return striped(src) { px, y -> r.apply(px, y) }
+    }
+
+    /** Alles vor und hinter dem Motiv unscharf, wie mit einer großen Kamera. */
+    suspend fun lensBlur(src: Bitmap, layers: Layers, e: Edit): Bitmap {
+        val focus = if (e.focusX != null && e.focusY != null) layers.at(e.focusX, e.focusY) else layers.focus
+        val lens = withContext(Dispatchers.Default) { LensBlur(small(src, 1280), layers, focus, e.blur, src.width, src.height) }
+        return striped(src) { px, y -> lens.apply(px, y) }
     }
 
     /** Drehen, spiegeln und auf das gewählte Format schneiden. */

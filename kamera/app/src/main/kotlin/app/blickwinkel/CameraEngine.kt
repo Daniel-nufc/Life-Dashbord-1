@@ -57,6 +57,7 @@ import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.withAuto
+import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
@@ -92,7 +93,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Verbindet Kamera, Bewegungssensor und Ausschnitt-Suche. Alle öffentlichen Funktionen auf dem Haupt-Thread aufrufen. */
-class CameraEngine(private val context: Context, private val scope: CoroutineScope) {
+class CameraEngine(private val context: Context, private val scope: CoroutineScope, private val journal: Journal = Journal(context)) {
     val pose = PoseTracker(context)
     private val guide = Guide()
     private val worker = Executors.newSingleThreadExecutor()
@@ -188,13 +189,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     init {
         scope.launch(Dispatchers.Default) {
             try {
-                // Einblenden statt kopieren: Die Modelle sind zusammen über 150 MB groß (dafür unkomprimiert in der APK)
+                // Einblenden statt kopieren: Die Modelle sind zusammen fast 200 MB groß (dafür unkomprimiert in der APK)
                 fun asset(name: String): ByteBuffer = context.assets.openFd(name).use { fd ->
                     FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length)
                 }
                 composer = Composer(Models(ModelFiles(::asset)))
             } catch (e: Throwable) { // auch fehlende Systembibliothek: Kamera soll trotzdem laufen
-                Log.e(TAG, "KI-Modelle", e)
+                log("KI-Modelle", e)
                 withContext(Dispatchers.Main) { message = "Die KI konnte nicht geladen werden. Du kannst den Rahmen selbst ziehen." }
             }
         }
@@ -260,7 +261,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 applyManual()
                 return
             } catch (e: Exception) {
-                Log.w(TAG, "Kamera starten (Format $output)", e)
+                log("Kamera starten (Format $output)", e)
             }
         }
         message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
@@ -368,8 +369,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             closer = true
             wantFrame.set(true)
         }
-        // Nach der Zoomfahrt schaut eine andere Linse: in der Mitte neu scharfstellen
-        if (view.phase == Phase.READY && before != Phase.READY) focus(0.5f, 0.5f)
+        // Nach der Zoomfahrt schaut eine andere Linse: auf das Motiv (nicht auf ein Blatt davor) neu scharfstellen
+        if (view.phase == Phase.READY && before != Phase.READY) heart.let { h -> focus(h?.first ?: 0.5f, h?.second ?: 0.5f) }
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
             if (widened) guide.reset(now, 1f)
             clearTarget()
@@ -413,9 +414,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
             composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format).orEmpty()
         } catch (e: Exception) {
-            Log.e(TAG, "Suche", e)
+            log("Suche", e)
             emptyList()
         }
+        journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + if (it.weak) ", schwach" else "" }.orEmpty())
         scope.launch(Dispatchers.Main) {
             // Kurz „suchen“ zeigen, damit das Auge mitkommt
             delay((MIN_SEARCH_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
@@ -433,7 +435,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val s = try {
             composer?.closer(img, minOf(MAX_SHARP, zoomRange.endInclusive) / zoom, format)
         } catch (e: Exception) {
-            Log.e(TAG, "Zweiter Blick", e)
+            log("Zweiter Blick", e)
             null
         } ?: return
         scope.launch(Dispatchers.Main) {
@@ -445,7 +447,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             motifName = s.name
             tip = Tip.HIDDEN
             guide.refine(s.frame, r, zoomRange.endInclusive, SystemClock.uptimeMillis())
-            focus(s.frame.centerX, s.frame.centerY)
+            aim(s)
             exposure(s.exposure)
         }
     }
@@ -537,7 +539,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         // Ist das Motiv schon klar, wäre ein zweiter Blick nur dasselbe Foto von näher dran
         distant = s.frame.zoom > DISTANT && s.open && !front
-        focus(s.frame.centerX, s.frame.centerY)
+        aim(s)
         // Heller Himmel: etwas dunkler, sonst wird er weiß
         exposure(s.exposure)
     }
@@ -575,21 +577,29 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         guide.adjust(dx, dy, scale, zoomRange.endInclusive)
     }
 
-    fun toggleAi() {
-        val now = SystemClock.uptimeMillis()
+    /** Auf „Suchen“ getippt: hier und jetzt (noch mal) schauen, auch wenn die Automatik aus ist. */
+    fun searchNow() {
+        if (capturing) return
         searchId++
-        // Wer selbst tippt, will hier wirklich noch mal suchen
         guide.forget()
-        if (guide.phase == Phase.IDLE && !auto) {
-            auto = true
-            guide.auto = true
-            guide.requestSearch(now)
-        } else {
-            auto = false
-            guide.auto = false
-            guide.reset(now, if (widened) 1f else guide.baseZoom)
-        }
+        val zoom = if (widened) 1f else guide.baseZoom
         clearTarget()
+        val now = SystemClock.uptimeMillis()
+        guide.reset(now, zoom)
+        guide.requestSearch(now)
+        if (composer == null) message = "Einen Moment, die Bilderkennung lädt noch."
+    }
+
+    /** Von selbst suchen, sobald das Handy ruhig ist? */
+    fun changeAuto(on: Boolean) {
+        auto = on
+        if (tour != null) return
+        guide.auto = on
+        if (on || guide.phase == Phase.READY) return
+        searchId++
+        val zoom = if (widened) 1f else guide.baseZoom
+        clearTarget()
+        guide.reset(SystemClock.uptimeMillis(), zoom)
     }
 
     fun zoomTo(ratio: Float) {
@@ -633,8 +643,20 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try {
             composer?.propose(PhotoStore.rgb(small), format).orEmpty()
         } catch (e: Exception) {
-            Log.e(TAG, "Versionen", e)
+            log("Versionen", e)
             emptyList()
+        }
+    }
+
+    /** Nah und fern im Foto; null, wenn die KI fehlt. */
+    suspend fun layers(photo: Bitmap): Layers? = withContext(Dispatchers.Default) {
+        val k = 700f / maxOf(photo.width, photo.height)
+        val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
+        try {
+            composer?.layers(PhotoStore.rgb(small))
+        } catch (e: Exception) {
+            log("Tiefe", e)
+            null
         }
     }
 
@@ -644,7 +666,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try {
             composer?.freshen(img)
         } catch (e: Exception) {
-            Log.e(TAG, "Auffrischen", e)
+            log("Auffrischen", e)
             null
         } ?: Look.traits(img).let { Fresh(withAuto(looksFor(it.mood, it)), null, it.mood) }
     }
@@ -665,6 +687,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         guard.aim(pro.ev ?: 0f, SystemClock.uptimeMillis(), byHand = true)
         sendExposure(pro.ev ?: 0f)
     }
+
+    /** Scharf auf das Motiv im Vorschlag, nicht auf die Mitte: Dort hängt vielleicht gerade ein Zweig davor. */
+    private fun aim(s: Suggestion) = focus(s.frame.left + (s.heart?.first ?: 0.5f) * s.frame.width, s.frame.top + (s.heart?.second ?: 0.5f) * s.frame.height)
 
     /**
      * Nur die Schärfe. Die Helligkeit kommt immer vom ganzen Bild: Auf ein dunkles Motiv
@@ -755,6 +780,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val format = format
         val lens = guide.lens
         val subject = motif
+        val how = when {
+            view.phase != Phase.READY && view.phase != Phase.GUIDING -> "frei, Zoom %.1f".format(Locale.GERMANY, zoom)
+            suggestions.isEmpty() -> "eigener Rahmen"
+            else -> "Vorschlag ${suggestionIndex + 1}, ${motifName ?: motif}, " + if (view.phase == Phase.READY) "getroffen" else "unterwegs"
+        }
 
         fun done(uri: Uri, r: FloatArray?) {
             val current = shot == shotId
@@ -762,13 +792,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             r?.let { Tilt.of(it, lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
             if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
             r?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
+            journal.add(Journal.SHOT, how)
             lastPhoto = uri
             // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
             if (current) onSaved(uri)
         }
 
         fun failed(e: Exception) {
-            Log.e(TAG, "Foto", e)
+            log("Foto", e)
             // Bei RAW kann die zweite Datei scheitern, wenn das Foto selbst schon da ist
             if (shot != shotId || !capturing) return
             finish()
@@ -812,7 +843,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             takes += try {
                 withTimeoutOrNull(left) { take(cap, File(folder, "${shotId}_${takes.size}.jpg"), meta) }
             } catch (e: ImageCaptureException) {
-                Log.w(TAG, "Serie", e)
+                log("Serie", e)
                 null
             } ?: break
         }
@@ -822,7 +853,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 val turns = takes.map { t -> t.pose?.let { p -> first?.let { turnBetween(it, p) } } ?: 0f }
                 bestShot(takes.map { PhotoStore.sharpnessOf(it.file) }, turns, zoom)
             } catch (e: Exception) {
-                Log.w(TAG, "Schärfe", e)
+                log("Schärfe", e)
                 0
             }
         }
@@ -905,6 +936,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
         }
         return RgbImage(width, height, out)
+    }
+
+    private fun log(what: String, e: Throwable) {
+        Log.e(TAG, what, e)
+        journal.add("Fehler", "$what: ${Journal.trace(e)}")
     }
 
     private companion object {

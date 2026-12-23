@@ -26,12 +26,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +40,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,34 +47,35 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Grid
+import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
+import java.util.Date
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Journal(this).watchCrashes()
         val black = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(black, black)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Yellow, background = Ink, surface = Ink)) { Root() }
+            BlickwinkelTheme { Root() }
         }
     }
 }
@@ -94,26 +90,32 @@ private fun Root() {
         granted = it
         denied = !it
     }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
+    // Wer die App schon kennt, braucht die Erklärung nicht mehr
+    var intro by remember { mutableStateOf(!granted && !prefs.contains("intro")) }
+    LaunchedEffect(intro) { if (!granted && !intro) ask.launch(Manifest.permission.CAMERA) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { granted = allowed() } }
 
-    if (granted) CameraRoute()
-    else Column(Modifier.fillMaxSize().background(Ink).padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text("Ohne Kamera geht es nicht", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(
-            "Blickwinkel braucht die Kamera, um deinen Ausschnitt zu finden. Alle Bilder bleiben auf deinem Handy.",
-            Modifier.padding(vertical = 16.dp), color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center,
-        )
-        Button(
-            {
-                if (denied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                else ask.launch(Manifest.permission.CAMERA)
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Color.Black),
-        ) { Text(if (denied) "Einstellungen öffnen" else "Kamera erlauben") }
+    when {
+        granted -> CameraRoute()
+        intro -> IntroScreen("Kamera erlauben und los") {
+            prefs.edit().putBoolean("intro", true).apply()
+            intro = false
+        }
+        else -> Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), Arrangement.Center) {
+            Notice("Ohne Kamera geht es nicht", "Blickwinkel braucht die Kamera, um deinen Ausschnitt zu finden. Alle Bilder bleiben auf deinem Handy.") {
+                ActionButton(if (denied) "Einstellungen öffnen" else "Kamera erlauben", Modifier.fillMaxWidth(), strong = true) {
+                    if (denied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    else ask.launch(Manifest.permission.CAMERA)
+                }
+            }
+        }
     }
 }
+
+/** Seiten, die über der Kamera aufgehen. */
+private enum class Page { SETTINGS, HELP, LICENSES }
 
 @Composable
 private fun CameraRoute() {
@@ -151,27 +153,67 @@ private fun CameraRoute() {
 
     val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
     var grid by remember { mutableStateOf(Grid.entries.find { it.name == prefs.getString("grid", null) } ?: Grid.GOLDEN) }
-    var library by remember { mutableStateOf(false) }
-    var cleanup by remember { mutableStateOf(false) }
+    var place by remember { mutableStateOf(Place.CAMERA) }
+    var page by remember { mutableStateOf<Page?>(null) }
+    fun changeGrid(g: Grid) {
+        grid = g
+        prefs.edit().putString("grid", g.name).apply()
+    }
+    fun changeAuto(on: Boolean) {
+        engine.changeAuto(on)
+        prefs.edit().putBoolean("auto", on).apply()
+    }
+    fun go(to: Place) {
+        if (to == Place.CAMERA) {
+            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
+            engine.restart()
+        }
+        place = to
+    }
+    LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers) {
             open = null
             engine.restart()
         }
         return
     }
-    if (cleanup) {
-        CleanupRoute(engine::freshen) { cleanup = false }
+    when (page) {
+        Page.SETTINGS -> {
+            BackHandler { page = null }
+            val journal = remember { Journal(context) }
+            SettingsScreen(
+                engine.auto, ::changeAuto, grid, ::changeGrid, versionOf(context), remember { journal.summary() },
+                onHelp = { page = Page.HELP },
+                onReport = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journal.report(versionOf(context)))
+                    context.startActivity(Intent.createChooser(send, null))
+                },
+                onLicenses = { page = Page.LICENSES },
+                onBack = { page = null },
+            )
+            return
+        }
+        Page.HELP -> {
+            BackHandler { page = Page.SETTINGS }
+            IntroScreen("Verstanden") { page = Page.SETTINGS }
+            return
+        }
+        Page.LICENSES -> {
+            BackHandler { page = Page.SETTINGS }
+            TextScreen("Lizenzen", remember { context.assets.open("lizenzen.txt").bufferedReader().use { it.readText() } }) { page = Page.SETTINGS }
+            return
+        }
+        null -> Unit
+    }
+    if (place == Place.SORT) {
+        CleanupRoute(engine::freshen, ::go)
         return
     }
-    if (library) {
-        LibraryRoute({ open = it }, { cleanup = true }) {
-            library = false
-            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
-            engine.restart()
-        }
+    if (place == Place.PHOTOS) {
+        LibraryRoute({ open = it }, ::go)
         return
     }
 
@@ -189,22 +231,21 @@ private fun CameraRoute() {
                     androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                     engine.shoot { open = it }
                 },
-                toggleAi = engine::toggleAi,
                 next = engine::nextSuggestion,
                 zoom = engine::zoomTo,
                 flash = engine::toggleFlash,
                 focus = { x, y -> engine.tapFocus(x, y) },
                 ownFrame = engine::lockOwn,
-                openLibrary = { library = true },
                 adjust = engine::adjust,
                 format = engine::changeFormat,
                 flipCamera = { if (engine.flipCamera()) rebind++ },
                 pro = { if (engine.changePro(it)) rebind++ },
                 tour = engine::toggleTour,
-                grid = {
-                    grid = grid.next()
-                    prefs.edit().putString("grid", grid.name).apply()
-                },
+                grid = ::changeGrid,
+                search = engine::searchNow,
+                auto = ::changeAuto,
+                settings = { page = Page.SETTINGS },
+                go = ::go,
             )
         },
     ) {
@@ -214,12 +255,14 @@ private fun CameraRoute() {
     }
 }
 
+private fun versionOf(context: Context) = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+
 /** Fertige Vorschaubilder der Bibliothek, je knapp 1 MB. */
 private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
-private fun LibraryRoute(onOpen: (Uri) -> Unit, onCleanup: () -> Unit, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+private fun LibraryRoute(onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
+    BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shots by remember { mutableStateOf<List<Shot>?>(null) }
@@ -247,13 +290,12 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, onCleanup: () -> Unit, onBack: (
             }
         },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onBack = onBack,
-        onCleanup = onCleanup,
+        go = go,
     )
 }
 
 @Composable
-private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, onBack: () -> Unit) {
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -269,6 +311,11 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             onBack()
             null
         }
+    }
+    // Vom unbearbeiteten Foto, einmal gerechnet und gemerkt
+    val layers by produceState<Layers?>(null, raw) {
+        val r = raw ?: return@produceState
+        value = withContext(Dispatchers.IO) { DepthStore.load(context, uri) } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it) } }
     }
     val previews by produceState(emptyMap<Look, Bitmap>(), raw, edit.straight, edit.format, edit.turns, edit.flip) {
         val r = raw ?: return@produceState
@@ -294,11 +341,21 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         }
         value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount) }
     }
+    // Hebt sich das Motiv klar ab, gibt es die Empfehlung noch einmal mit unscharfem Hintergrund
+    val deep by produceState<Pair<Proposal, Bitmap>?>(null, ready, layers) {
+        value = null
+        val l = layers?.takeIf { it.clear } ?: return@produceState
+        val r = raw ?: return@produceState
+        val p = ready?.firstOrNull()?.first?.copy(blur = 0.6f) ?: return@produceState
+        val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
+        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
+        value = p to Darkroom(small, PhotoStore.tiltOf(context, uri), PhotoStore.Info("", Date()), layers = l).render(turned.with(p))
+    }
     var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
     var before by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(raw) {
+    LaunchedEffect(raw, layers) {
         val r = raw ?: return@LaunchedEffect
-        val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri))
+        val room = Darkroom(r, PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), layers = layers)
         // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
         snapshotFlow { edit }.conflate().collect {
             // Erst beide rechnen, dann zusammen zeigen, sonst passen die Hälften kurz nicht zueinander
@@ -348,13 +405,23 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     }
 
     ResultScreen(
-        shown ?: placeholder, before, previews, ready, edit, canStraighten, busy || shown == null,
+        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) }, edit, canStraighten, busy || shown == null,
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstOrNull()?.first?.mood?.let { "Erkannt: ${it.title}" } },
         onEdit = { edit = it },
         actions = ResultActions(
             back = onBack,
             save = { run { Toast.makeText(context, if (it == uri) "Ist schon in deiner Galerie" else "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
             share = { run(share = true) { send(it, null) } },
+            delete = {
+                scope.launch {
+                    Library.all(context).firstOrNull { it.uri == uri }?.let { Library.remove(context, it) }
+                    onBack()
+                }
+            },
+            imported = remember(uri) { Library.isImported(context, uri) },
+            focus = raw?.takeIf { layers != null }?.let { r ->
+                { x, y -> edit.original(x, y, r.width, r.height).let { (u, v) -> edit = edit.copy(focusX = u, focusY = v, blur = if (edit.blur > 0f) edit.blur else 0.6f) } }
+            },
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
         ),
     )

@@ -24,7 +24,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -57,6 +56,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import app.blickwinkel.composer.Layers
+import androidx.compose.ui.test.click
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,7 +97,7 @@ class ScreenshotTest {
         val target = Frame(0.13f, 0.52f, 0.36f, 0.36f)
         var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f))
         var shown by mutableStateOf(photo)
-        rule.setContent {
+        rule.show {
             CameraScreen(ui, CameraActions()) { Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         shot("1_start")
@@ -112,7 +113,7 @@ class ScreenshotTest {
         shot("8_weiter")
         ui = ui.copy(tour = TourView(3, listOf("Adventskranz", "Lampe", "Pflanze")), tip = null)
         shot("9_rundum")
-        rule.onNodeWithText("Adventskranz · Lampe · Pflanze").assertExists()
+        rule.onNodeWithText("Adventskranz, Lampe, Pflanze").assertExists()
         ui = ui.copy(tour = null, name = "Adventskranz", motif = Motif.DECOR, view = v)
         shot("9_kranz")
     }
@@ -122,21 +123,25 @@ class ScreenshotTest {
         rule.mainClock.autoAdvance = false
         val lines = Lines.guiding(Lines.find(PhotoStore.rgb(Bitmap.createScaledBitmap(photo, 300, 400, true))))
         var ui by mutableStateOf(CameraUi(GuideView(Phase.GUIDING, Hint.LEFT, 1f, 0f, 0f, 0.9f, 1f), lines = lines, heart = 0.7f to 0.7f))
-        rule.setContent {
-            CameraScreen(ui, CameraActions(grid = { ui = ui.copy(grid = ui.grid.next()) })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        rule.show {
+            CameraScreen(ui, CameraActions(grid = { ui = ui.copy(grid = it) })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         rule.mainClock.advanceTimeBy(200)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 1f, 0f, 0f, 1f, 1f))
         rule.mainClock.advanceTimeBy(1800)
+        // Linien aussuchen: zwei Tipps, und das Ergebnis ist sofort im Bild zu sehen
+        rule.onNodeWithContentDescription("Werkzeuge").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithContentDescription("Hilfslinien").performClick()
         for (g in Grid.entries) {
+            rule.mainClock.advanceTimeBy(300)
+            rule.onNodeWithText(if (g == Grid.OFF) "Aus" else g.title).performSemanticsAction(SemanticsActions.OnClick)
             assertEquals(g, ui.grid)
             shot("50_linien_${g.name.lowercase()}")
-            rule.onNodeWithContentDescription("Hilfslinien").performClick()
-            rule.mainClock.advanceTimeBy(100)
-            rule.onNodeWithText(g.next().title).assertExists()
-            rule.mainClock.advanceTimeBy(1700)
-            rule.onNodeWithText(g.next().title).assertDoesNotExist()
         }
+        rule.onNodeWithText("Fertig").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Fertig").assertDoesNotExist()
         ui = ui.copy(view = GuideView(Phase.IDLE, Hint.TAKEN, 1f), lines = emptyList())
         shot("51_schon_gemacht")
         rule.onNodeWithText("Das hast du schon. Dreh dich weiter").assertExists()
@@ -168,9 +173,13 @@ class ScreenshotTest {
         var shown by mutableStateOf(runBlocking { room.render(edit) })
         val ready = withAuto(looksFor(Mood.SKY)).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
             .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
+        var deleted = 0
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
         var plain by mutableStateOf(runBlocking { room.before(edit) })
-        rule.setContent { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions()) }
+        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(delete = { deleted++ })) }
+        rule.onNodeWithContentDescription("Löschen").performClick()
+        rule.onNodeWithText("Behalten").performClick()
+        assertEquals("Löschen fragt erst nach", 0, deleted)
         fun next(name: String) {
             shown = runBlocking { room.render(edit) }
             plain = runBlocking { room.before(edit) }
@@ -192,14 +201,14 @@ class ScreenshotTest {
         shot("28_auto")
         rule.onNodeWithText("Auto").performClick()
         assertEquals(Look.AUTO, edit.look)
-        rule.onNodeWithText("Dia").performScrollTo().performClick()
+        rule.onNodeWithText("Dia").performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(edit.matches(ready[3].first))
         next("30_fertig")
         assertEquals(Format.POST.ratio, shown.width.toFloat() / shown.height, 0.01f)
         edit = Edit()
         rule.onNodeWithText("Filter").performClick()
         next("5_filter")
-        rule.onNodeWithText("Gold").performScrollTo().performClick()
+        rule.onNodeWithText("Gold").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Look.GOLD, edit.look)
 
         rule.onNodeWithText("Licht").performClick()
@@ -207,7 +216,7 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Schatten").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         assertEquals(0.5f, edit.tune[Knob.SHADOWS], 0.02f)
         next("6_licht")
-        rule.onNodeWithText("Kurve").performScrollTo().performClick()
+        rule.onNodeWithText("Kurve").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithContentDescription("Kurve").performTouchInput {
             down(Offset(width * 0.25f, height * 0.75f)); moveBy(Offset(0f, height * 0.08f)); moveBy(Offset(0f, height * 0.04f)); up()
         }
@@ -215,30 +224,30 @@ class ScreenshotTest {
         next("7_kurve")
 
         rule.onNodeWithText("Farbe").performClick()
-        rule.onNodeWithText("Mischer").performScrollTo().performClick()
+        rule.onNodeWithText("Mischer").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithContentDescription("Blau").performClick()
         rule.onNodeWithContentDescription("Sättigung").performSemanticsAction(SemanticsActions.SetProgress) { it(-0.6f) }
         assertEquals(-0.6f, edit.tune.mix.getValue(MixColor.BLUE).saturation, 0.02f)
         next("8_mischer")
 
         rule.onNodeWithText("Effekte").performClick()
-        rule.onNodeWithText("Lichtleck").performScrollTo().performClick()
+        rule.onNodeWithText("Lichtleck").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithContentDescription("Lichtleck").performSemanticsAction(SemanticsActions.SetProgress) { it(0.7f) }
         next("9_effekte")
 
-        rule.onNodeWithText("Schnitt").performScrollTo().performClick()
+        rule.onNodeWithText("Schnitt").performClick()
         rule.onNodeWithText("Gerade").performClick()
         assertEquals(false, edit.straight)
         rule.onNodeWithText("1:1").performClick()
         next("10_zuschnitt")
         assertEquals(shown.width, shown.height)
 
-        rule.onNodeWithText("Rahmen").performScrollTo().performClick()
+        rule.onNodeWithText("Rahmen").performClick()
         rule.onNodeWithText("Datum aufs Foto").performClick()
         rule.onNodeWithText("Papier").performClick()
         assertEquals(Border.PAPER, edit.border)
         next("11_rahmen")
-        rule.onNodeWithText("Story 9:16").performScrollTo().performClick()
+        rule.onNodeWithText("Story 9:16").performSemanticsAction(SemanticsActions.OnClick)
         next("12_story")
         assertEquals(1080 to 1920, shown.width to shown.height)
         assertEquals(edit, Edit.decode(edit.encode()))
@@ -332,7 +341,7 @@ class ScreenshotTest {
     @Test
     fun posen() {
         assertEquals(POSES.size, POSES.map { it.title }.distinct().size)
-        rule.setContent {
+        rule.show {
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF335544))) { POSES.forEach { PoseIcon(it, false, androidx.compose.ui.graphics.Color.White, Modifier.size(60.dp, 84.dp)) } }
         }
         shot("posen")
@@ -340,10 +349,17 @@ class ScreenshotTest {
 
     @Test
     fun kameraWerkzeuge() {
+        val log = mutableListOf<String>()
         var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f, limits = ProLimits(50f..3200f, 1e5f..5e8f, true)))
         rule.mainClock.autoAdvance = false // vor setContent, sonst verschluckt die Test-Uhr Klicks
-        rule.setContent {
-            CameraScreen(ui, CameraActions(format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) })) {
+        rule.show {
+            CameraScreen(
+                ui,
+                CameraActions(
+                    format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, tour = { log += "rundum" }, go = { log += it.title },
+                ),
+            ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
@@ -355,10 +371,35 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Format").tap()
         assertEquals(Format.POST, ui.format)
         ui = ui.copy(format = Format.STORY)
+        // Suche und Aufräumen sind von der Kamera aus mit einem Tipp erreichbar
+        rule.onNodeWithContentDescription("Ausschnitt suchen").tap()
+        rule.onNodeWithText("Suchen").assertExists()
+        rule.onNodeWithText("Aufräumen").tap()
+        rule.onNodeWithText("Fotos").tap()
+        rule.onNodeWithContentDescription("Deine Fotos").tap()
+        assertEquals(listOf("suche", "Aufräumen", "Fotos", "Fotos"), log)
+        val tools = rule.onNodeWithContentDescription("Werkzeuge")
+        tools.tap()
+        shot("23_werkzeuge")
+        rule.onNodeWithContentDescription("Selbst suchen").tap()
+        assertFalse(ui.auto)
+        rule.onNodeWithContentDescription("Hilfslinien").tap()
+        rule.onNodeWithText("Goldene Spirale").tap()
+        assertEquals(Grid.SPIRAL, ui.grid)
+        rule.onNodeWithText("Fertig").tap()
+        tools.tap()
+        rule.onNodeWithContentDescription("Rundumblick").tap()
+        rule.onNodeWithContentDescription("Rundumblick").assertDoesNotExist()
+        tools.tap()
+        rule.onNodeWithContentDescription("Einstellungen").tap()
+        assertEquals(listOf("rundum", "einstellungen"), log.takeLast(2))
+        tools.tap()
         rule.onNodeWithContentDescription("Posen").tap()
         rule.onNodeWithText("Arme verschränkt").tap()
         rule.onNodeWithText("Kinn leicht runter, Schultern locker").assertExists()
         shot("20_posen")
+        rule.onNodeWithText("Fertig").tap()
+        tools.tap()
         rule.onNodeWithContentDescription("Profi").tap()
         rule.onNodeWithText("ISO Auto").tap()
         rule.onNodeWithContentDescription("ISO").performSemanticsAction(SemanticsActions.SetProgress) { it(kotlin.math.ln(800f)) }
@@ -366,6 +407,7 @@ class ScreenshotTest {
         rule.onNodeWithText("RAW").tap()
         assertTrue(ui.pro.raw)
         shot("21_profi")
+        rule.onNodeWithText("Fertig").tap()
         rule.onNodeWithContentDescription("Selfie-Kamera").tap()
         assertTrue(ui.front)
         assertEquals("1/250", timeText(4_000_000))
@@ -398,7 +440,7 @@ class ScreenshotTest {
         var zoom = 1f
         var ui by mutableStateOf(CameraUi(GuideView(Phase.GUIDING, Hint.LEFT, 1f, 0f, 0f, 0.5f, 1f), auto = false))
         rule.mainClock.autoAdvance = false
-        rule.setContent {
+        rule.show {
             CameraScreen(ui, CameraActions(adjust = { x, y, s -> moved += Offset(x, y); scale *= s }, ownFrame = { own = it }, zoom = { zoom = it })) {}
         }
         rule.mainClock.advanceTimeBy(100)
@@ -439,10 +481,11 @@ class ScreenshotTest {
         assertNull(Edit.decode("kaputt"))
 
         val looks = runBlocking { listOf(Look.AUTO, Look.GOLD, Look.KINO, Look.NOIR, Look.DIA, Look.NACHTFILM, Look.PORTRAET).map { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 240, 320, true), it) } }
-        val shots = looks.indices.map { Shot(android.net.Uri.parse("content://x/$it"), it.toLong(), it == 2) }
+        val shots = looks.indices.map { Shot(android.net.Uri.parse("content://x/$it"), System.currentTimeMillis() - (if (it < 4) 0 else 86_400_000L), it == 2) }
+        var list by mutableStateOf(shots)
         var opened: Shot? = null
         var deleted: Shot? = null
-        rule.setContent { LibraryScreen(shots, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, {}) }
         shot("22_bibliothek")
         rule.onAllNodesWithContentDescription("Foto")[1].performClick()
         assertEquals(shots[1], opened)
@@ -450,6 +493,49 @@ class ScreenshotTest {
         assertNull("Löschen fragt erst nach", deleted)
         rule.onNodeWithText("Entfernen").performClick()
         assertEquals(shots[2], deleted)
+        rule.onNodeWithText("Gestern").assertExists()
+        list = emptyList()
+        shot("24_leer")
+        rule.onNodeWithText("Aus der Galerie holen").assertExists()
+    }
+
+    @Test
+    fun einstellungen() {
+        val day = java.time.LocalDate.of(2026, 12, 23)
+        val utc = java.time.ZoneOffset.UTC
+        fun at(y: Int, m: Int, d: Int) = java.time.LocalDate.of(y, m, d).atTime(12, 0).toInstant(utc).toEpochMilli()
+        assertEquals(listOf("Heute", "Gestern", "3. Mai", "3. Mai 2024"), listOf(at(2026, 12, 23), at(2026, 12, 22), at(2026, 5, 3), at(2024, 5, 3)).map { dayText(it, day, utc) })
+
+        val file = File(rule.activity.cacheDir, "tagebuch-test.txt").apply { delete() }
+        val journal = Journal(file)
+        assertNull(journal.summary())
+        journal.add(Journal.SEARCH, "1840 ms, 5 Vorschläge")
+        journal.add(Journal.SHOT, "Vorschlag 1, Turm, getroffen")
+        journal.add(Journal.SHOT, "frei, Zoom 1,0")
+        journal.add("Fehler", "Suche: ${Journal.trace(IllegalStateException("kaputt\nzweite Zeile"))}")
+        assertEquals("1 Suchen, im Mittel 1,8 Sekunden. 1 von 2 Fotos nach einem Vorschlag.", journal.summary())
+        assertTrue(journal.report("1.3").let { "kaputt | zweite Zeile" in it && "ScreenshotTest.kt" in it })
+        repeat(3000) { journal.add("Test", "x".repeat(60)) }
+        assertTrue("bleibt klein", file.length() < 150_000)
+
+        var page by mutableStateOf(0)
+        var auto by mutableStateOf(true)
+        rule.show {
+            when (page) {
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", { page = 1 }, {}, { page = 2 }, {})
+                1 -> IntroScreen("Verstanden") { page = 0 }
+                else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
+            }
+        }
+        shot("25_einstellungen")
+        rule.onNodeWithText("Selbst suchen").performClick()
+        assertFalse(auto)
+        rule.onNodeWithText("So geht’s").performClick()
+        shot("26_erklaerung")
+        rule.onNodeWithText("Verstanden").performClick()
+        rule.onNodeWithText("Lizenzen").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        assertEquals(0, page)
     }
 
     @Test
@@ -473,7 +559,7 @@ class ScreenshotTest {
     fun ausloeser() {
         var shots = 0
         rule.mainClock.autoAdvance = false
-        rule.setContent {
+        rule.show {
             CameraScreen(CameraUi(GuideView(Phase.READY, Hint.READY, 2f), capturing = true, frozen = photo.asImageBitmap()), CameraActions(shoot = { shots++ })) {}
         }
         rule.mainClock.advanceTimeBy(300)
@@ -489,7 +575,7 @@ class ScreenshotTest {
         var focus: Pair<Float, Float>? = null
         var shots = 0
         rule.mainClock.autoAdvance = false
-        rule.setContent {
+        rule.show {
             CameraScreen(
                 CameraUi(GuideView(Phase.IDLE, Hint.POINT, 1f), auto = false),
                 CameraActions(shoot = { shots++ }, ownFrame = { own = it }, focus = { x, y -> focus = x to y }),
@@ -514,5 +600,61 @@ class ScreenshotTest {
         assertEquals(1 / 3f, f.width, 0.01f)
         assertEquals(1 / 3f, f.left, 0.01f)
         assertEquals("Galaxy S25", PhotoStore.deviceName("SM-S931B"))
+    }
+
+    /** Eine einfache Tiefenkarte: unten nah, oben fern, das Laub oben rechts ganz vorn. */
+    private fun depthOfPhoto() = Layers(60, 80, FloatArray(60 * 80) { i -> if (i / 60 < 13 && i % 60 > 26) 1f else maxOf(0f, (i / 60 - 30) / 50f) }, 0.4f..0.55f, true)
+
+    @Test
+    fun tiefe() {
+        val room = Darkroom(photo, null, info, layers = depthOfPhoto())
+        var edit by mutableStateOf(Edit(look = Look.ORIGINAL, blur = 0.7f))
+        var shown by mutableStateOf(runBlocking { room.render(edit) })
+        assertFalse(shown.sameAs(photo))
+        assertTrue("Vorher zeigt das Foto ohne Unschärfe", runBlocking { room.before(edit) }.sameAs(photo))
+        assertTrue(runBlocking { room.render(edit.copy(blur = 0f)) }.sameAs(photo))
+        var tapped: Pair<Float, Float>? = null
+        rule.show { ResultScreen(shown, photo, emptyMap(), emptyList(), edit, false, false, null, { edit = it }, ResultActions(focus = { x, y -> tapped = x to y })) }
+        rule.onNodeWithText("Effekte").performClick()
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Schärfe setzen").performTouchInput { click(Offset(width * 0.25f, height * 0.75f)) }
+        assertEquals(0.25f, tapped!!.first, 0.02f)
+        assertEquals(0.75f, tapped!!.second, 0.02f)
+        shot("29_tiefe")
+    }
+
+    @Test
+    fun `antippen trifft auch im gedrehten und beschnittenen Foto dieselbe Stelle`() = runBlocking {
+        val w = 300
+        val h = 400
+        val plain = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        for (y in 176 until 184) for (x in 116 until 124) plain.setPixel(x, y, Color.WHITE)
+        for (e in listOf(Edit(), Edit(turns = 1), Edit(turns = 3, flip = true), Edit(format = Format.POST, cropZoom = 1.4f, cropX = -0.5f, cropY = 0.2f), Edit(turns = 1, flip = true, cropZoom = 1.3f, cropX = 0.3f))) {
+            val b = PhotoStore.cut(plain, e)
+            val hits = (0 until b.width * b.height).filter { Color.red(b.getPixel(it % b.width, it / b.width)) > 128 }
+            assertTrue("$e", hits.isNotEmpty())
+            val (u, v) = e.original((hits.map { it % b.width }.average().toFloat() + 0.5f) / b.width, (hits.map { it / b.width }.average().toFloat() + 0.5f) / b.height, w, h)
+            assertEquals("$e", 0.4f, u, 0.02f)
+            assertEquals("$e", 0.45f, v, 0.02f)
+        }
+    }
+
+    @Test
+    fun `Tiefe und Unschärfe werden gemerkt`() {
+        val uri = android.net.Uri.parse("content://media/external/images/media/77")
+        assertNull(DepthStore.load(rule.activity, uri))
+        val l = depthOfPhoto()
+        DepthStore.save(rule.activity, uri, l)
+        val back = DepthStore.load(rule.activity, uri)!!
+        assertEquals(l.focus, back.focus)
+        assertTrue(back.clear && back.w == l.w && back.near.indices.all { kotlin.math.abs(back.near[it] - l.near[it]) < 0.003f })
+        DepthStore.forget(rule.activity, uri)
+        assertNull(DepthStore.load(rule.activity, uri))
+        val e = Edit(blur = 0.5f, focusX = 0.2f, focusY = 0.9f)
+        assertEquals(e, Edit.decode(e.encode()))
+        assertEquals(Edit(), Edit.decode(Edit().encode()))
+        // Bearbeitungen aus älteren Versionen kennen die Felder nicht
+        assertEquals(0f, Edit.decode("{\"look\":\"FILM\"}")!!.blur)
     }
 }

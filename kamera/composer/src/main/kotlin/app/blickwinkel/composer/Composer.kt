@@ -45,16 +45,19 @@ data class Suggestion(
 class Composer(private val models: Models) {
 
     fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> {
-        val scene = Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img))
+        val scene = understand(img)
         return suggest(img, scene, maxZoom, count, format)
     }
+
+    private fun understand(img: RgbImage, segments: IntArray = models.segment(img)) =
+        Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img)).also { it.look(models.depth(img)) }
 
     /**
      * Zweiter Blick: [img] ist schon herangezoomt. Aus der Nähe zeigt sich, was vorher nur ein Punkt war – ein Musiker
      * unter den Palmen, ein Reh am Waldrand. Null, wenn das Bild so bleiben soll, wie es ist.
      */
     fun closer(img: RgbImage, maxZoom: Float, format: Format = Format.CLASSIC): Suggestion? =
-        closer(img, Scene.analyse(img, models.saliency(img), models.segment(img), models.detect(img), models.spot(img)), maxZoom, format)
+        closer(img, understand(img), maxZoom, format)
 
     internal fun closer(img: RgbImage, scene: Scene, maxZoom: Float, format: Format): Suggestion? {
         if (maxZoom < MIN_ZOOM) return null
@@ -84,7 +87,7 @@ class Composer(private val models: Models) {
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
-        fun missed(s: Subject?) = if (star == null || s === star) 0f else 4f * max(0f, star.strength - (s?.strength ?: 0.3f))
+        fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else 4f * max(0f, star.strength - (s?.strength ?: 0.3f))
         val best = finalists.map { c ->
             val beauty = models.beauty(img, format.crop(c.frame))
             Suggestion(
@@ -116,7 +119,7 @@ class Composer(private val models: Models) {
     private fun same(a: Pair<Suggestion, Subject?>, b: Pair<Suggestion, Subject?>): Boolean {
         if (b.second != null && a.second === b.second) return true
         if (a.first.frame.nested(b.first.frame) < SAME_PLACE) return false
-        val hidden = a.second == null && b.second != null && b.first.motif in CLOSER && b.first.motif != a.first.motif && b.first.frame.width < 0.5f * a.first.frame.width
+        val hidden = (a.second == null || a.second?.motif == Motif.TREE) && b.second != null && b.first.motif in CLOSER && b.first.motif != a.first.motif && b.first.frame.width < 0.5f * a.first.frame.width
         return !hidden
     }
 
@@ -144,7 +147,7 @@ class Composer(private val models: Models) {
      */
     fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
         val segments = models.segment(img)
-        val scene = Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img))
+        val scene = understand(img, segments)
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         class Cut(val x: Float, val y: Float, val zoom: Float) {
             val frame = format.cut(img.width, img.height, x, y, zoom)
@@ -171,7 +174,7 @@ class Composer(private val models: Models) {
      */
     fun freshen(img: RgbImage): Fresh {
         val segments = models.segment(img)
-        val scene = Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img))
+        val scene = understand(img, segments)
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         val traits = traitsOf(img)
         val mood = moodOf(traits, segments, scene)
@@ -189,6 +192,27 @@ class Composer(private val models: Models) {
             .filterIndexed { i, (_, gain) -> marks[i + 1] > marks[0] && gain > SURE_GAIN }.maxByOrNull { it.second }?.first
             ?.takeIf { models.beauty(img, it.frame) > models.beauty(img, Frame.FULL) - 0.01f }
         return Fresh(withAuto(looksFor(mood, traits)), crop, mood)
+    }
+
+    /** Nah und fern in einem fertigen Foto, scharf auf das, was zuerst ins Auge fällt. */
+    fun layers(img: RgbImage): Layers {
+        val (w, h, near) = models.depth(img)
+        val n = Models.SALIENCY_SIZE
+        val sal = models.saliency(img)
+        val cells = near.indices.map { i -> near[i] to sal[((i / w + 0.5f) * n / h).toInt() * n + ((i % w + 0.5f) * n / w).toInt()].let { it * it } }.sortedBy { it.first }
+        // Vom Motiv zählt die ganze Tiefe: Kopf und Rücken eines Pferds sind verschieden weit weg
+        val total = cells.sumOf { it.second.toDouble() }
+        fun part(p: Double): Float {
+            var sum = 0.0
+            return cells.firstOrNull { sum += it.second; sum >= total * p }?.first ?: 0.5f
+        }
+        val mid = part(0.5)
+        val focus = part(0.12).coerceIn(mid - 0.18f, mid)..part(0.88).coerceIn(mid, mid + 0.18f)
+        val plain = Layers(w, h, near, focus)
+        // Das Motiv muss aus einem Guss sein und darf nicht das halbe Bild füllen
+        val solid = cells.sumOf { if (it.first in focus.start - 0.05f..focus.endInclusive + 0.05f) it.second.toDouble() else 0.0 } / max(total, 1e-6)
+        val room = near.count { it in focus } / near.size.toFloat()
+        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f)
     }
 
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))
@@ -279,6 +303,21 @@ class Composer(private val models: Models) {
             score -= 2.2f * strongest
         }
 
+        // Unscharfes Nahes am Rand rahmt das ferne Motiv ein: Blätter, ein Zaun, eine Tür. Mitten davor steht es im Weg
+        val view = subject?.view
+        var framed = 0f
+        if (view != null) {
+            val m = 0.2f
+            val inner = Frame(f.left + m * f.width, f.top + m * f.height, (1 - 2 * m) * f.width, (1 - 2 * m) * f.height)
+            val core = view.front.mean(inner)
+            val ring = (view.front.sum(f) - view.front.sum(inner)) / ((f.area - inner.area) * Scene.W * Scene.H)
+            framed = smooth(ring / 0.16f) * smooth((0.75f - ring) / 0.2f) * smooth((0.22f - core) / 0.14f)
+            score += FRAMED * framed - 2f * max(0f, core - 0.15f)
+        }
+        // Was als Rahmen dient, zählt nicht als Unruhe
+        fun calm(plain: HeatMap, free: (Scene.View) -> HeatMap, of: (HeatMap) -> Float) =
+            of(plain).let { a -> if (framed > 0f) a + framed * (min(a, of(free(view!!))) - a) else a }
+
         s.horizon?.let { h ->
             val y = (h.y - f.top) / f.height
             if (y in 0f..1f) {
@@ -294,16 +333,16 @@ class Composer(private val models: Models) {
         score += (if (subject == null) 0.5f else 0.2f) * lead
 
         // Ruhiger Rand: laut den Noten das Wichtigste überhaupt; oben abgeschnittene Dächer und Gipfel fallen am stärksten auf
-        score -= EDGE * min(s.interest.edgeShare(f), 1.5f)
+        score -= EDGE * min(calm(s.interest, Scene.View::interest) { it.edgeShare(f) }, 1.5f)
         if (subject == null) score -= 0.7f * min(s.interest.cutAtTop(f), 1f)
         score -= 1.5f * max(0f, s.flat.mean(f) - 0.40f)
         // Eine halbe Wiese oder Straße im Bild macht jedes Foto langweilig
         score -= 3f * max(0f, s.ground.mean(f) - 0.40f)
         // Wandkante oder Pfosten, der am Rand ins Bild ragt
         score -= 5f * s.blocked.mean(f)
-        score -= 2.5f * max(0f, s.dark.mean(f) - 0.35f)
+        score -= 2.5f * max(0f, calm(s.dark, Scene.View::dark) { it.mean(f) } - 0.35f)
         // Gestrüpp ist selten ein Motiv – außer es gibt sonst nichts
-        score -= 2.5f * max(0f, s.clutter.mean(f) - 0.30f)
+        score -= 2.5f * max(0f, calm(s.clutter, Scene.View::clutter) { it.mean(f) } - 0.30f)
 
         for (d in s.subjects) if (d !== subject && d.motif != Motif.BUILDING && d.motif != Motif.TREE) {
             val inside = inside(f, d.box)
@@ -378,6 +417,9 @@ class Composer(private val models: Models) {
         /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
         const val CLOSER_ZOOM = 2.4f
         const val CLOSER_GAIN = 0.8f
+
+        /** Bonus für einen Rahmen aus etwas Nahem. */
+        const val FRAMED = 1.2f
 
         /** Abzug für Unruhe am Bildrand. */
         const val EDGE = 0.7f
@@ -459,6 +501,9 @@ class Horizon(val y: Float, val strength: Float)
 
 /** Ein mögliches Motiv. [cutOff] = ragt links oder rechts aus dem Kamerabild. */
 class Subject(val motif: Motif, val box: Frame, val strength: Float, val name: String? = null) {
+    /** Was deutlich näher ist als dieses Motiv; null = nichts oder unbekannt. */
+    var view: Scene.View? = null
+
     val cutOff = (box.left < 0.015f || box.right > 0.985f) && motif != Motif.BUILDING && motif != Motif.DETAIL && motif != Motif.TREE && motif != Motif.SUN
 }
 
@@ -476,6 +521,28 @@ class Scene(
     val subjects: List<Subject>,
     val lines: List<Line> = emptyList(),
 ) {
+    /** [front]: alles, was deutlich näher ist als ein Motiv. Die anderen Karten sind dort leer. */
+    class View(val front: HeatMap, val interest: HeatMap, val dark: HeatMap, val clutter: HeatMap)
+
+    /** [near] wie bei [Models.depth]: Breite, Höhe, Nähe. */
+    internal fun look(near: Triple<Int, Int, FloatArray>) {
+        val (w, h, v) = near
+        val n = FloatArray(W * H) { v[((it / W + 0.5f) * h / H).toInt() * w + ((it % W + 0.5f) * w / W).toInt()] }
+        for (s in subjects) {
+            // Nur die Mitte des Kastens: Am Rand gehört schon viel zum Hintergrund
+            val b = s.box
+            val inside = (0 until W * H).filter { i -> abs((i % W + 0.5f) / W - b.centerX) < max(b.width * 0.3f, 0.6f / W) && abs((i / W + 0.5f) / H - b.centerY) < max(b.height * 0.3f, 0.6f / H) }
+            if (inside.isEmpty()) continue
+            val at = inside.map { n[it] }.sorted()[inside.size / 2]
+            val front = FloatArray(W * H) { if (n[it] > at + 0.2f) 1f else 0f }
+            // Der Boden vor den Füßen wird auch immer näher, ist aber kein Rahmen
+            for (i in front.indices) if (ground.v[i] > 0f) front[i] = 0f
+            if (front.sum() < 0.01f * W * H) continue
+            fun free(m: HeatMap) = HeatMap(W, H, FloatArray(W * H) { m.v[it] * (1 - front[it]) })
+            s.view = View(HeatMap(W, H, front), free(interest), free(dark), free(clutter))
+        }
+    }
+
     val interestTotal = max(interest.total(), 1e-3f)
 
     /** Lohnt sich der Himmel? Warmes Licht über dem Horizont. */
@@ -664,7 +731,7 @@ class Scene(
             for (d in nice.filter { it.box.area > 0.002f && it.box.area < 0.6f && !onScreen(it.box) }.sortedByDescending { it.score * it.value }) {
                 add(d.motif, d.box, sqrt(min(1f, d.score / 0.35f)), d.name, d.value * (1.25f - 0.25f * min(1f, sqrt(d.box.area) / 0.35f)))
             }
-            for (d in things.filter { !ordinary(it.box) }.filter { it.box.area > 0.004f }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f))
+            for (d in things.filter { !ordinary(it.box) }.filter { it.box.area > (if (it.motif == Motif.VEHICLE || it.motif == Motif.BOAT) 0.0012f else 0.004f) }.sortedByDescending { it.score * it.motif.weight }) add(d.motif, d.box, min(1f, d.score + 0.2f))
 
             for (blob in blobs { MOTIFS[cls[it]] == Motif.BUILDING || cls[it] == TOWER }) {
                 val b = blob.box

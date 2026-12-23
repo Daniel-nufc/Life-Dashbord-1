@@ -59,6 +59,8 @@ object Library {
         prefs(context).edit().putLong(IMPORT + uri, System.currentTimeMillis()).apply()
     }
 
+    fun isImported(context: Context, uri: Uri) = prefs(context).contains(IMPORT + uri)
+
     /** Eigene Aufnahmen werden wirklich gelöscht, importierte Fotos nur aus der Bibliothek genommen. */
     suspend fun remove(context: Context, shot: Shot) = withContext(Dispatchers.IO) {
         if (shot.imported) runCatching { context.contentResolver.releasePersistableUriPermission(shot.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -73,6 +75,7 @@ object Library {
         }
         prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).apply()
         PhotoStore.forgetTilt(context, shot.uri)
+        DepthStore.forget(context, shot.uri)
     }
 
     private const val EDIT = "edit:"

@@ -1,6 +1,8 @@
 package app.blickwinkel
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -8,13 +10,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,15 +27,23 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FilterBAndW
+import androidx.compose.material.icons.rounded.FilterFrames
+import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,20 +53,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Look
@@ -66,16 +82,21 @@ import app.blickwinkel.composer.curveAt
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private enum class Tab(val title: String) { READY("Fertig"), LOOK("Filter"), LIGHT("Licht"), COLOR("Farbe"), EFFECT("Effekte"), CROP("Schnitt"), BORDER("Rahmen") }
-
-private val Panel = Color(0xFF1E1E22)
-private val Dim = Color.White.copy(alpha = 0.75f)
+private enum class Tab(val title: String, val icon: ImageVector) {
+    READY("Ideen", Icons.Rounded.Lightbulb), LOOK("Filter", Icons.Rounded.FilterBAndW), LIGHT("Licht", Icons.Rounded.WbSunny), COLOR("Farbe", Icons.Rounded.Palette),
+    EFFECT("Effekte", Icons.Rounded.Grain), CROP("Schnitt", Icons.Rounded.Crop), BORDER("Rahmen", Icons.Rounded.FilterFrames)
+}
 
 class ResultActions(
     val back: () -> Unit = {},
     val save: () -> Unit = {},
     val share: () -> Unit = {},
     val instagram: () -> Unit = {},
+    /** null = hier lässt sich nichts löschen. */
+    val delete: (() -> Unit)? = null,
+    val imported: Boolean = false,
+    /** Auf diese Stelle im Foto scharfstellen; null = ohne Tiefenkarte gibt es keine Unschärfe. */
+    val focus: ((Float, Float) -> Unit)? = null,
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -96,46 +117,55 @@ fun ResultScreen(
     actions: ResultActions,
 ) {
     var tab by remember { mutableStateOf(Tab.READY) }
+    var asked by remember { mutableStateOf(false) }
+    var lens by remember { mutableStateOf(true) }
+    val focusing = tab == Tab.EFFECT && lens && actions.focus != null
+    val done = !busy && photo != null
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PhotoArea(photo, before, note, edit, tab == Tab.CROP, onEdit, Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), Arrangement.SpaceBetween) {
-            Tab.entries.forEach { t ->
-                Box(Modifier.height(44.dp).clip(CircleShape).clickable { tab = t }.padding(horizontal = 9.dp), Alignment.Center) {
-                    Text(t.title, color = if (t == tab) Yellow else Dim, fontSize = 13.sp, fontWeight = if (t == tab) FontWeight.SemiBold else FontWeight.Medium)
-                }
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück", onClick = actions.back)
+            Text(if (tab == Tab.CROP) "Ziehen und zoomen" else if (focusing) "Tipp an, was scharf sein soll" else note.orEmpty(), Modifier.weight(1f).padding(horizontal = 4.dp), style = Small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (actions.delete != null) IconButton(Icons.Rounded.DeleteOutline, "Löschen") { asked = true }
         }
-        Column(Modifier.fillMaxWidth().height(178.dp), Arrangement.Center) {
+        PhotoArea(photo, before, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.weight(1f))
+        Column(Modifier.fillMaxWidth().height(166.dp), Arrangement.Center) {
             when (tab) {
                 Tab.READY -> Ready(ready, edit, onEdit)
                 Tab.LOOK -> Looks(previews, edit, onEdit)
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
-                Tab.EFFECT -> Knobs(listOf(Knob.Group.EFFECT), emptyList(), edit, onEdit)
+                Tab.EFFECT -> Effects(actions.focus != null, lens, { lens = it }, edit, onEdit)
                 Tab.CROP -> Crop(edit, canStraighten, onEdit)
                 Tab.BORDER -> Borders(edit, onEdit)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-            val dark = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Color.White)
-            val m = Modifier.weight(1f).height(50.dp)
-            val tight = PaddingValues(horizontal = 4.dp)
-            val ready = !busy && photo != null
-            Button(actions.back, m, colors = dark, contentPadding = tight) { Text("Zurück", maxLines = 1) }
-            Button(actions.save, m, enabled = ready, colors = dark, contentPadding = tight) { Text("Speichern", maxLines = 1, softWrap = false) }
-            Button(actions.share, m, enabled = ready, colors = dark, contentPadding = tight) { Text("Teilen", maxLines = 1) }
-            Button(actions.instagram, m, enabled = ready, colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Color.Black), contentPadding = tight) { Text("Insta", fontWeight = FontWeight.SemiBold) }
+        // Sieben Werkzeuge, alle immer zu sehen
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(54.dp)) {
+            Tab.entries.forEach { t ->
+                val on = t == tab
+                Column(Modifier.weight(1f).fillMaxHeight().clip(Corner).selectable(on, role = Role.Tab) { tab = t }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    Icon(t.icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(22.dp))
+                    Text(t.title, Modifier.padding(top = 3.dp), style = Small, color = if (on) Yellow else Paper, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
+            val m = Modifier.weight(1f)
+            ActionButton("Speichern", m, enabled = done, onClick = actions.save)
+            ActionButton("Teilen", m, enabled = done, onClick = actions.share)
+            ActionButton("Instagram", m, strong = true, enabled = done, onClick = actions.instagram)
         }
     }
+    if (asked) actions.delete?.let { DeleteDialog(actions.imported, { asked = false }, it) }
 }
 
 @Composable
-private fun PhotoArea(photo: Bitmap?, before: Bitmap?, note: String?, edit: Edit, cropping: Boolean, onEdit: (Edit) -> Unit, modifier: Modifier) {
+private fun PhotoArea(photo: Bitmap?, before: Bitmap?, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
     var split by remember { mutableFloatStateOf(0.5f) }
     val now by rememberUpdatedState(edit)
     val change by rememberUpdatedState(onEdit)
     Box(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).pointerInput(cropping) {
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(cropping) {
             if (cropping) detectTransformGestures { _, pan, zoom, _ ->
                 val e = now
                 change(
@@ -150,48 +180,65 @@ private fun PhotoArea(photo: Bitmap?, before: Bitmap?, note: String?, edit: Edit
         contentAlignment = Alignment.Center,
     ) {
         // Ohne Filter und Regler gibt es nichts zu vergleichen
-        val changed = edit.look != Look.ORIGINAL || !edit.tune.neutral
+        val changed = edit.look != Look.ORIGINAL || !edit.tune.neutral || edit.blur > 0f
         if (photo == null) CircularProgressIndicator(color = Yellow)
-        else if (before != null && changed && !cropping) Compare(before, photo, split, 6.dp) { split = it }
+        else if (focus != null) FocusPicker(photo, focus)
+        else if (before != null && changed && !cropping) Compare(before, photo, split) { split = it }
         else Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        (if (cropping) "Ziehen und zoomen" else note)?.let {
-            Text(
-                it, Modifier.align(Alignment.TopCenter).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
-                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-            )
-        }
     }
 }
 
+/** Das Foto zum Antippen; ein Stiftrahmen zeigt kurz, worauf scharfgestellt wird. */
 @Composable
-private fun Chip(text: String, on: Boolean, marked: Boolean = false, onClick: () -> Unit) {
-    Row(
-        Modifier.height(40.dp).clip(CircleShape).background(if (on) Yellow else Panel).clickable(onClick = onClick).padding(horizontal = 14.dp),
-        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-    ) {
-        Text(text, color = if (on) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        // Punkt: Dieser Regler ist verstellt
-        if (marked) Box(Modifier.size(5.dp).background(if (on) Color.Black else Yellow, CircleShape))
+private fun FocusPicker(photo: Bitmap, focus: (Float, Float) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
+    val s = minOf(maxWidth / photo.width.toFloat(), maxHeight / photo.height.toFloat())
+    val pick by rememberUpdatedState(focus)
+    var at by remember { mutableStateOf<Offset?>(null) }
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(at) {
+        if (at == null) return@LaunchedEffect
+        fade.snapTo(1f)
+        fade.animateTo(0f, tween(500, delayMillis = 900))
     }
+    Box(
+        Modifier.size(s * photo.width.toFloat(), s * photo.height.toFloat()).clip(FrameCorner).semantics { contentDescription = "Schärfe setzen" }.pointerInput(Unit) {
+            detectTapGestures {
+                at = it
+                pick(it.x / size.width, it.y / size.height)
+            }
+        }.drawWithContent {
+            drawContent()
+            val r = 30.dp.toPx()
+            at?.let { if (fade.value > 0f) handStroke(handFrame(Rect(it, r), 2.dp.toPx()), 1f, Yellow.copy(alpha = fade.value), 2.5.dp) }
+        },
+    ) { Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+}
+
+/** Unschärfe und alles, was alte Filme ausmacht. */
+@Composable
+private fun Effects(canBlur: Boolean, lens: Boolean, onLens: (Boolean) -> Unit, edit: Edit, onEdit: (Edit) -> Unit) {
+    val knobs = Knob.entries.filter { it.group == Knob.Group.EFFECT }
+    var knob by remember { mutableStateOf(knobs.first()) }
+    val blurring = lens && canBlur
+    Chips {
+        if (canBlur) Option("Unschärfe", blurring, edit.blur > 0f) { onLens(true) }
+        knobs.forEach { k -> Option(k.title, k == knob && !blurring, edit.tune[k] != 0f) { knob = k; onLens(false) } }
+    }
+    if (blurring) KnobSlider("Unschärfe", edit.blur, false) { onEdit(edit.copy(blur = it)) }
+    else KnobSlider(knob.title, edit.tune[knob], knob.signed) { onEdit(edit.copy(tune = edit.tune.with(knob, it))) }
 }
 
 @Composable
-private fun Chips(content: @Composable () -> Unit) =
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) { content() }
+private fun Chips(content: @Composable () -> Unit) = OptionRow(Modifier.padding(vertical = 5.dp), content)
 
 @Composable
 private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, onChange: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Text(label, Modifier.width(84.dp), color = Dim, fontSize = 13.sp, maxLines = 1)
-        Slider(
-            value, onChange, Modifier.weight(1f).semantics { contentDescription = label }, enabled = enabled,
-            valueRange = (if (signed) -1f else 0f)..1f,
-            colors = SliderDefaults.colors(thumbColor = Yellow, activeTrackColor = if (signed) Color(0xFF3A3A40) else Yellow, inactiveTrackColor = Color(0xFF3A3A40)),
-        )
+    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(label, Modifier.width(80.dp), style = Label, maxLines = 1, softWrap = false)
+        Scale(value, onChange, label, Modifier.weight(1f), if (signed) -1f..1f else 0f..1f, if (signed) 0.5f else 0f, enabled)
         // Antippen setzt zurück
         Text(
-            (value * 100).roundToInt().let { if (signed && it > 0) "+$it" else "$it" },
-            Modifier.width(40.dp).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }, color = Color.White, fontSize = 13.sp, textAlign = TextAlign.End,
+            percentText(value, signed), Modifier.width(44.dp).clip(Corner).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }.padding(vertical = 10.dp, horizontal = 4.dp), style = Label, textAlign = TextAlign.End,
         )
     }
 }
@@ -202,43 +249,36 @@ private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edi
     when {
         ready == null -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = Yellow)
-            Text("Ich mache dir fertige Versionen …", color = Dim, fontSize = 14.sp)
+            Text("Ich mache dir fertige Versionen …", style = Label, color = Soft)
         }
-        ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), color = Dim, fontSize = 14.sp, textAlign = TextAlign.Center)
-        else -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
+        else -> Pictures {
             val best = ready.first().first
             ready.sortedByDescending { it.first.look == Look.AUTO }.forEach { (p, image) ->
-                val on = edit.matches(p)
-                val shape = RoundedCornerShape(12.dp)
-                Column(Modifier.width(80.dp).clip(shape).clickable(onClickLabel = "Version wählen") { onEdit(edit.with(p)) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth().height(116.dp).clip(shape).background(Panel).border(2.5.dp, if (on) Yellow else Color.Transparent, shape)) {
-                        Image(image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (on) 4.dp else 0.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
-                        if (p == best) Text(
-                            "Tipp", Modifier.align(Alignment.TopStart).padding(7.dp).background(Yellow, CircleShape).padding(horizontal = 7.dp, vertical = 1.dp),
-                            color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Text(p.look.title, Modifier.padding(vertical = 6.dp), color = if (on) Yellow else Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
+                Picture(image, if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
         }
     }
 }
 
 @Composable
-private fun Looks(previews: Map<Look, Bitmap>, edit: Edit, onEdit: (Edit) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
-        Look.entries.forEach { l ->
-            val on = l == edit.look
-            Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Filter wählen") { onEdit(edit.copy(look = l)) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                val shape = RoundedCornerShape(12.dp)
-                Box(Modifier.size(66.dp, 86.dp).clip(shape).background(Panel).border(2.5.dp, if (on) Yellow else Color.Transparent, shape)) {
-                    previews[l]?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (on) 4.dp else 0.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop) }
-                }
-                Text(l.title, Modifier.padding(vertical = 6.dp), color = if (on) Yellow else Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            }
+private fun Pictures(content: @Composable () -> Unit) =
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) { content() }
+
+/** Kleines Bild mit Namen; das gewählte ist mit dem Stift umrandet. */
+@Composable
+internal fun Picture(image: Bitmap?, title: String, on: Boolean, size: Modifier, tag: String? = null, label: String, onClick: () -> Unit) =
+    Column(Modifier.clip(Corner).selectable(on, onClick = onClick).semantics { onClick(label, null) }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(size.marked(on).padding(4.dp).background(Panel)) {
+            image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (tag != null) Text(tag, Modifier.align(Alignment.TopStart).padding(5.dp).background(Yellow, FrameCorner).padding(horizontal = 6.dp, vertical = 1.dp), style = Small, color = Ink)
         }
+        Text(title, Modifier.padding(top = 2.dp, bottom = 4.dp), style = Label, color = if (on) Yellow else Paper, maxLines = 1)
     }
+
+@Composable
+private fun Looks(previews: Map<Look, Bitmap>, edit: Edit, onEdit: (Edit) -> Unit) {
+    Pictures { Look.entries.forEach { l -> Picture(previews[l], l.title, l == edit.look, Modifier.size(70.dp, 90.dp), label = "Filter wählen") { onEdit(edit.copy(look = l)) } } }
     KnobSlider("Stärke", edit.amount, false, edit.look != Look.ORIGINAL) { onEdit(edit.copy(amount = it)) }
 }
 
@@ -251,14 +291,14 @@ private fun Knobs(groups: List<Knob.Group>, extra: List<String>, edit: Edit, onE
     val t = edit.tune
     fun set(n: Tune) = onEdit(edit.copy(tune = n))
     Chips {
-        knobs.forEach { k -> Chip(k.title, k == knob, t[k] != 0f) { knob = k; tool = null } }
+        knobs.forEach { k -> Option(k.title, k == knob, t[k] != 0f) { knob = k; tool = null } }
         extra.forEach { x ->
             val used = when (x) {
                 "Kurve" -> t.curve != Tune.FLAT
                 "Mischer" -> t.mix.isNotEmpty()
                 else -> t[Knob.SHADOW_COLOR] != 0f || t[Knob.LIGHT_COLOR] != 0f
             }
-            Chip(x, x == tool, used) { tool = x; knob = null }
+            Option(x, x == tool, used) { tool = x; knob = null }
         }
     }
     knob?.let { k -> KnobSlider(k.title, t[k], k.signed) { set(t.with(k, it)) } }
@@ -275,7 +315,7 @@ private fun Curve(points: List<Float>, onChange: (List<Float>) -> Unit) {
     val now by rememberUpdatedState(points)
     val change by rememberUpdatedState(onChange)
     Canvas(
-        Modifier.fillMaxWidth().height(120.dp).padding(horizontal = 24.dp).semantics { contentDescription = "Kurve" }
+        Modifier.fillMaxWidth().height(112.dp).padding(horizontal = 24.dp).semantics { contentDescription = "Kurve" }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -297,7 +337,7 @@ private fun Curve(points: List<Float>, onChange: (List<Float>) -> Unit) {
     ) {
         drawRect(Panel)
         for (i in 1..3) {
-            val c = Color.White.copy(alpha = 0.10f)
+            val c = Paper.copy(alpha = 0.10f)
             drawLine(c, Offset(size.width * i / 4, 0f), Offset(size.width * i / 4, size.height))
             drawLine(c, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4))
         }
@@ -307,7 +347,7 @@ private fun Curve(points: List<Float>, onChange: (List<Float>) -> Unit) {
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }
         drawPath(path, Yellow, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
-        points.forEachIndexed { i, y -> drawCircle(Color.White, 6.dp.toPx(), Offset(size.width * i / 4, size.height * (1 - y))) }
+        points.forEachIndexed { i, y -> drawCircle(Paper, 6.dp.toPx(), Offset(size.width * i / 4, size.height * (1 - y))) }
     }
 }
 
@@ -329,13 +369,13 @@ private fun Mixer(t: Tune, set: (Tune) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceBetween) {
         MixColor.entries.forEach { c ->
             Box(
-                Modifier.size(34.dp).clip(CircleShape).border(2.dp, if (c == color) Color.White else Color.Transparent, CircleShape).padding(5.dp).clip(CircleShape)
+                Modifier.size(34.dp).clip(CircleShape).border(2.dp, if (c == color) Paper else Color.Transparent, CircleShape).padding(5.dp).clip(CircleShape)
                     .background(swatch(c)).clickable(onClickLabel = c.title) { color = c }.semantics { contentDescription = c.title },
                 Alignment.Center,
             ) { if (c in t.mix) Box(Modifier.size(6.dp).background(Color.Black, CircleShape)) }
         }
     }
-    val small = Modifier.height(29.dp)
+    val small = Modifier.height(27.dp)
     Column {
         Box(small) { KnobSlider("Farbton", m.hue, true) { set(t.with(color, m.copy(hue = it))) } }
         Box(small) { KnobSlider("Sättigung", m.saturation, true) { set(t.with(color, m.copy(saturation = it))) } }
@@ -351,7 +391,7 @@ private fun Split(t: Tune, set: (Tune) -> Unit) {
     val strength = if (lights) Knob.LIGHT_COLOR else Knob.SHADOW_COLOR
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         listOf(false to "Schatten", true to "Lichter").forEach { (v, title) ->
-            Text(title, Modifier.clip(CircleShape).background(if (v == lights) Color(0xFF3A3A40) else Color.Transparent).clickable { lights = v }.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 13.sp)
+            Option(title, v == lights) { lights = v }
         }
     }
     KnobSlider("Farbton", t[hue], false) { set(t.with(hue, it)) }
@@ -361,20 +401,20 @@ private fun Split(t: Tune, set: (Tune) -> Unit) {
 @Composable
 private fun Crop(edit: Edit, canStraighten: Boolean, onEdit: (Edit) -> Unit) {
     Chips {
-        Chip("Ganz", edit.format == null) { onEdit(edit.copy(format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)) }
-        Format.entries.forEach { f -> Chip(f.title, f == edit.format) { onEdit(edit.copy(format = f)) } }
+        Option("Ganz", edit.format == null) { onEdit(edit.copy(format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)) }
+        Format.entries.forEach { f -> Option(f.title, f == edit.format) { onEdit(edit.copy(format = f)) } }
     }
     Chips {
-        if (canStraighten) Chip("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }
+        if (canStraighten) Option("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }
         // Nach dem Spiegeln läuft die Drehung andersherum
-        Chip("Drehen", edit.turns != 0) { onEdit(edit.copy(turns = Math.floorMod(edit.turns + (if (edit.flip) -1 else 1), 4))) }
-        Chip("Spiegeln", edit.flip) { onEdit(edit.copy(flip = !edit.flip)) }
-        Chip("Alles auf Anfang", false) { onEdit(Edit()) }
+        Option("Drehen", edit.turns != 0) { onEdit(edit.copy(turns = Math.floorMod(edit.turns + (if (edit.flip) -1 else 1), 4))) }
+        Option("Spiegeln", edit.flip) { onEdit(edit.copy(flip = !edit.flip)) }
+        Option("Alles auf Anfang", false) { onEdit(Edit()) }
     }
 }
 
 @Composable
 private fun Borders(edit: Edit, onEdit: (Edit) -> Unit) {
-    Chips { Border.entries.forEach { b -> Chip(b.title, b == edit.border) { onEdit(edit.copy(border = b)) } } }
-    Chips { Chip("Datum aufs Foto", edit.stamp) { onEdit(edit.copy(stamp = !edit.stamp)) } }
+    Chips { Border.entries.forEach { b -> Option(b.title, b == edit.border) { onEdit(edit.copy(border = b)) } } }
+    Chips { Option("Datum aufs Foto", edit.stamp) { onEdit(edit.copy(stamp = !edit.stamp)) } }
 }

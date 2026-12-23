@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import kotlin.math.abs
 import kotlin.math.exp
 
 /** Was ein Motiv ist. [weight]: wie sehr es sich im Alltag lohnt, genau darauf zu halten. */
@@ -29,13 +30,14 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /**
- * Die sechs KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
+ * Die sieben KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
  * - U²-Net-p: Wo schaut man zuerst hin?
  * - YOLOX-nano: Menschen, Tiere, Autos, Gegenstände
  * - PP-MobileSeg: Was ist was? (Baum, Haus, Himmel, Statue … 150 Klassen)
  * - OWL-ViT: findet frei beschriebene Dinge, die in keiner festen Liste stehen (Adventskranz, Torte, Gitarre …)
  * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto? Gut, um verschiedene Stellen zu vergleichen
  * - GAIC (MobileNetV2): Welcher Ausschnitt derselben Stelle ist der beste? Gelernt aus Noten von Menschen
+ * - Depth Anything V2 (small): Was ist nah, was ist fern?
  */
 class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
@@ -48,6 +50,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val segmenter = env.createSession(files.read("segment.onnx"), options)
     private val beauty = env.createSession(files.read("beauty.onnx"), options)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
+    private val depth = env.createSession(files.read("depth.onnx"), options)
     private val positions = floats(files.read("beauty_pos.bin"))
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
@@ -153,16 +156,33 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
             }
         }
         // Nichts Deutliches dabei: noch genauer hinsehen, vielleicht versteckt sich hinten etwas
-        if (found.none { it.score > 0.5f && it.box.area > 0.015f }) for (ty in 0..3) for (tx in 0..3) {
+        if (found.any { it.score > 0.5f && it.box.area > 0.015f }) return distinct(found)
+        val hints = mutableListOf<Detection>()
+        for (ty in 0..3) for (tx in 0..3) {
             val tile = Frame(tx * 0.24f, ty * 0.24f, 0.28f, 0.28f)
             for (d in detectOnce(img.resample(tile, 312, 416))) {
                 val b = d.box
                 val cut = (b.left < 0.01f && tx > 0) || (b.right > 0.99f && tx < 3) || (b.top < 0.01f && ty > 0) || (b.bottom > 0.99f && ty < 3)
-                if (cut || d.score < 0.6f) continue
-                found += d.copy(score = d.score * 0.9f, box = Frame(tile.left + b.left * 0.28f, tile.top + b.top * 0.28f, b.width * 0.28f, b.height * 0.28f))
+                val there = d.copy(score = d.score * 0.9f, box = Frame(tile.left + b.left * 0.28f, tile.top + b.top * 0.28f, b.width * 0.28f, b.height * 0.28f))
+                // Auch Angeschnittenes ist ein Hinweis: Beim zweiten Blick liegt es in der Mitte
+                if (!cut && d.score >= 0.6f) found += there else if (d.motif in HIDING) hints += there
             }
         }
+        // Halb verdeckt, etwa ein Auto hinter Blättern: nur ein Verdacht. Zwei verschiedene Netze müssen es aus der Nähe bestätigen
+        for (h in distinct(hints).filter { h -> found.none { it.box.overlap(h.box) > 0.2f } }.take(3)) confirm(img, h)?.let { found += it }
         return distinct(found)
+    }
+
+    private fun confirm(img: RgbImage, h: Detection): Detection? {
+        fun near(k: Float) = Frame.centered(h.box.centerX, h.box.centerY, (k * maxOf(h.box.width, h.box.height)).coerceIn(0.12f, 0.4f))
+        fun place(f: Frame, b: Frame) = Frame(f.left + b.left * f.width, f.top + b.top * f.height, b.width * f.width, b.height * f.height)
+        fun fits(f: Frame, d: Detection) = d.motif == h.motif && place(f, d.box).let { abs(it.centerX - h.box.centerX) < 0.25f * f.width && abs(it.centerY - h.box.centerY) < 0.25f * f.height }
+        // Schon ein etwas anderer Abstand ändert viel, darum drei Versuche
+        val seen = floatArrayOf(2.7f, 3f, 3.4f).map(::near).flatMap { f ->
+            detectOnce(img.resample(f, 312, 416)).filter { it.score > 0.5f && fits(f, it) }.map { it.copy(score = 0.65f, box = place(f, it.box)) to it.score }
+        }.maxByOrNull { it.second }?.first ?: return null
+        val f = near(3f)
+        return seen.takeIf { spotOnce(img.resample(f, SPOT_SIZE, SPOT_SIZE)).any { it.score > 0.2f && fits(f, it) } }
     }
 
     private fun distinct(all: List<Detection>): List<Detection> {
@@ -271,7 +291,21 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         }
     }
 
+    /** Wie nah ist jede Stelle? 0 = am fernsten, 1 = am nächsten in diesem Bild; kurze Seite [DEPTH_SIZE] Punkte. */
+    fun depth(img: RgbImage): Triple<Int, Int, FloatArray> {
+        val k = DEPTH_SIZE.toFloat() / minOf(img.width, img.height)
+        val w = maxOf(1, Math.round(img.width * k / PATCH)) * PATCH
+        val h = maxOf(1, Math.round(img.height * k / PATCH)) * PATCH
+        val v = run(depth, planes(img.resample(Frame.FULL, w, h)), longArrayOf(1, 3, h.toLong(), w.toLong()))
+        // Einzelne Ausreißer sollen den Maßstab nicht bestimmen
+        val sorted = v.sortedArray()
+        val lo = sorted[v.size / 200]
+        val span = maxOf(sorted[v.size - 1 - v.size / 200] - lo, 1e-3f)
+        return Triple(w, h, FloatArray(v.size) { ((v[it] - lo) / span).coerceIn(0f, 1f) })
+    }
+
     override fun close() {
+        depth.close()
         cropper.close()
         spotter.close()
         saliency.close()
@@ -283,6 +317,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     companion object {
         const val SALIENCY_SIZE = 320
         const val SEGMENT_SIZE = 128
+        /** Lohnt sich auch weit weg und halb versteckt. */
+        private val HIDING = setOf(Motif.PERSON, Motif.ANIMAL, Motif.VEHICLE, Motif.BOAT)
+        const val DEPTH_SIZE = 252
         private const val SPOT_SIZE = 768
         private const val CROP_SIZE = 256f
         private const val PATCH = 14

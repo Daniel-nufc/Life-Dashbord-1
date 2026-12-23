@@ -1,0 +1,46 @@
+package app.blickwinkel
+
+import android.content.Context
+import android.net.Uri
+import app.blickwinkel.composer.Layers
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.security.MessageDigest
+import kotlin.math.roundToInt
+
+/** Merkt sich, was in einem Foto nah und fern ist: Einmal gerechnet, geht die Unschärfe überall ohne die KI. Je Foto etwa 85 KB. */
+object DepthStore {
+    private fun file(context: Context, uri: Uri): File {
+        val name = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        return File(context.filesDir.resolve("tiefe").apply { mkdirs() }, name)
+    }
+
+    fun load(context: Context, uri: Uri): Layers? = runCatching {
+        DataInputStream(file(context, uri).inputStream().buffered()).use { s ->
+            val w = s.readInt()
+            val h = s.readInt()
+            val focus = s.readFloat()..s.readFloat()
+            val clear = s.readBoolean()
+            val near = ByteArray(w * h).also(s::readFully)
+            Layers(w, h, FloatArray(w * h) { (near[it].toInt() and 255) / 255f }, focus, clear)
+        }
+    }.getOrNull()
+
+    fun save(context: Context, uri: Uri, l: Layers) {
+        runCatching {
+            DataOutputStream(file(context, uri).outputStream().buffered()).use { s ->
+                s.writeInt(l.w)
+                s.writeInt(l.h)
+                s.writeFloat(l.focus.start)
+                s.writeFloat(l.focus.endInclusive)
+                s.writeBoolean(l.clear)
+                s.write(ByteArray(l.near.size) { (l.near[it] * 255).roundToInt().toByte() })
+            }
+        }
+    }
+
+    fun forget(context: Context, uri: Uri) {
+        file(context, uri).delete()
+    }
+}

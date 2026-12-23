@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
@@ -23,19 +24,37 @@ data class Edit(
     val flip: Boolean = false,
     val border: Border = Border.NONE,
     val stamp: Boolean = false,
+    /** Unschärfe wie von einer großen Linse, 0 = keine. */
+    val blur: Float = 0f,
+    /** Was scharf sein soll, als Stelle im unbearbeiteten Foto (0..1); null = das Motiv, das ins Auge fällt. */
+    val focusX: Float? = null,
+    val focusY: Float? = null,
 ) {
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
-    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom)
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur)
 
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
     fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount)
 
     fun matches(p: Proposal) = with(p) == this
 
+    /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? Alles 0..1. */
+    fun original(x: Float, y: Float, width: Int, height: Int): Pair<Float, Float> {
+        val side = turns % 2 == 1
+        val f = format?.cut(if (side) height else width, if (side) width else height, cropX, cropY, cropZoom)
+            ?: (1 / cropZoom).let { Frame((1 - it) * (cropX + 1) / 2, (1 - it) * (cropY + 1) / 2, it, it) }
+        var u = f.left + x * f.width
+        var v = f.top + y * f.height
+        if (flip) u = 1 - u
+        repeat(turns) { val old = u; u = v; v = 1 - old }
+        return u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
+    }
+
     fun encode(): String = JSONObject()
         .put("look", look.name).put("amount", amount.toDouble()).put("tune", tune.encode()).put("straight", straight)
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
-        .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp).toString()
+        .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
+        .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).toString()
 
     companion object {
         /** Fehlende oder unbekannte Werte fallen auf den Standard zurück. */
@@ -50,8 +69,11 @@ data class Edit(
                 num("cropX", 0f).coerceIn(-1f, 1f), num("cropY", 0f).coerceIn(-1f, 1f), num("cropZoom", 1f).coerceIn(1f, MAX_CROP_ZOOM),
                 Math.floorMod(o.optInt("turns"), 4), o.optBoolean("flip"),
                 Border.entries.find { it.name == o.optString("border") } ?: d.border, o.optBoolean("stamp"),
+                num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o),
             )
         }
+
+        private fun place(k: String, o: JSONObject): Float? = o.optDouble(k).takeIf { !it.isNaN() }?.toFloat()?.coerceIn(0f, 1f)
 
         const val MAX_CROP_ZOOM = 4f
     }

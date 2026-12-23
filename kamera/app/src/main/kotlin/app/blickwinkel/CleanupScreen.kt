@@ -4,20 +4,19 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,26 +26,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PhotoAlbum
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -63,7 +59,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,12 +70,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Fresh
 import app.blickwinkel.composer.Look
 import java.text.SimpleDateFormat
@@ -85,10 +80,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.launch
-
-val Red = Color(0xFFFF6B5E)
-private val Panel = Color(0xFF1E1E22)
-private val Soft = Color.White.copy(alpha = 0.7f)
 
 data class SortUi(
     val access: Gallery.Access = Gallery.Access.ALL,
@@ -109,7 +100,7 @@ data class SortUi(
 )
 
 class SortActions(
-    val back: () -> Unit = {},
+    val go: (Place) -> Unit = {},
     val allow: () -> Unit = {},
     val pile: (Pile) -> Unit = {},
     val order: (Order) -> Unit = {},
@@ -126,64 +117,54 @@ class SortActions(
     val settings: () -> Unit = {},
 )
 
-@Composable
-private fun TopBar(title: String, onBack: () -> Unit, end: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }) =
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück", false, onBack)
-        Text(title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
-        end()
-    }
-
-@Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(40.dp).clip(CircleShape).background(if (on) Yellow else Panel).clickable(onClick = onClick).padding(horizontal = 14.dp),
-    Alignment.Center,
-) { Text(text, color = if (on) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
-
-@Composable
-private fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Yellow, onClick: () -> Unit) =
-    Button(onClick, modifier.height(50.dp), enabled, colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (color == Panel) Color.White else Color.Black)) {
-        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, textAlign = TextAlign.Center)
-    }
-
 /** Aufräumen: ein Bild nach dem anderen, links weg, rechts behalten. */
 @Composable
 fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions) {
     var choosing by remember { mutableStateOf(false) }
     var fewIsFine by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        TopBar("Aufräumen", actions.back) { RoundButton(Icons.Rounded.DeleteOutline, "Papierkorb", ui.trashed > 0, actions.openTrash) }
+    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+        PageHead("Aufräumen") { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, actions.openTrash) }
+        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { SortBody(ui, picture, motion, actions, fewIsFine, { fewIsFine = it }) { choosing = true } }
+        NavBar(Place.SORT, actions.go)
+    }
+    if (choosing) AlbumDialog(ui, { choosing = false }, actions.album)
+}
+
+@Composable
+private fun ColumnScope.SortBody(
+    ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Composable (Media) -> Boolean, actions: SortActions, fewIsFine: Boolean, onFew: (Boolean) -> Unit, onAlbums: () -> Unit,
+) {
         if (ui.access == Gallery.Access.NONE) {
             Notice("Darf ich deine Galerie sehen?", "Dann zeige ich dir Fotos und Videos zum Durchwischen. Alles bleibt auf deinem Handy, und gelöscht wird nur, was du bestätigst.\n\nTippe im nächsten Fenster auf „Alle zulassen“.") {
-                MainButton("Galerie erlauben", Modifier.fillMaxWidth(), onClick = actions.allow)
-                TextButton(actions.settings, Modifier.padding(top = 6.dp)) { Text("Kein Fenster? Einstellungen öffnen", color = Color.White) }
+                ActionButton("Galerie erlauben", Modifier.fillMaxWidth(), strong = true, onClick = actions.allow)
+                QuietButton("Kein Fenster? Einstellungen öffnen", Modifier.padding(top = 6.dp), onClick = actions.settings)
             }
-            return@Column
+            return
         }
         if (ui.access == Gallery.Access.SOME && !fewIsFine) {
             Notice("Ich sehe nur einen Teil deiner Galerie", "Android zeigt mir gerade nur einzelne Fotos. So gibst du alle frei:\n\n1. Einstellungen öffnen\n2. „Berechtigungen“ antippen\n3. „Fotos und Videos“ antippen\n4. „Immer alle zulassen“ wählen") {
-                MainButton("Einstellungen öffnen", Modifier.fillMaxWidth(), onClick = actions.settings)
-                TextButton({ fewIsFine = true }, Modifier.padding(top = 6.dp)) { Text("Mit diesen Fotos weitermachen", color = Color.White) }
+                ActionButton("Einstellungen öffnen", Modifier.fillMaxWidth(), strong = true, onClick = actions.settings)
+                QuietButton("Mit diesen Fotos weitermachen", Modifier.padding(top = 6.dp), onClick = { onFew(true) })
             }
-            return@Column
+            return
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
-            Pile.entries.forEach { p -> Chip(p.title, p == ui.pile) { actions.pile(p) } }
-            if (ui.albums.size > 1) Chip(ui.album ?: "Alle Alben", ui.album != null) { choosing = true }
-            Chip(ui.order.title, false) { actions.order(Order.entries[(ui.order.ordinal + 1) % Order.entries.size]) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(22.dp)) { Pile.entries.forEach { p -> TabWord(p.title, p == ui.pile) { actions.pile(p) } } }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, onAlbums)
+            WordButton(Icons.Rounded.SwapVert, ui.order.title) { actions.order(Order.entries[(ui.order.ordinal + 1) % Order.entries.size]) }
         }
         if (ui.access == Gallery.Access.SOME) Text(
             "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
-            Modifier.clickable { fewIsFine = false }.padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, fontSize = 14.sp, textAlign = TextAlign.Center,
+            Modifier.clickable { onFew(false) }.padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, style = Label, textAlign = TextAlign.Center,
         )
         val rest = ui.rest
         val now = rest?.firstOrNull()
-        Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), Alignment.Center) {
             when {
                 rest == null -> CircularProgressIndicator(color = Yellow)
                 now == null -> Notice("Hier bist du durch", if (ui.album != null) "Alles in „${ui.album}“ ist entschieden." else "Alles in „${ui.pile.title}“ ist entschieden.") {
-                    if (ui.album != null && ui.total > 0) MainButton("Alle Alben zeigen", Modifier.padding(bottom = 10.dp)) { actions.album(null) }
-                    MainButton("Behaltene noch mal zeigen", color = Panel, onClick = actions.startOver)
+                    if (ui.album != null && ui.total > 0) ActionButton("Alle Alben zeigen", Modifier.padding(bottom = 10.dp), strong = true) { actions.album(null) }
+                    ActionButton("Behaltene noch mal zeigen", onClick = actions.startOver)
                 }
                 else -> {
                     // Das nächste liegt schon darunter
@@ -195,75 +176,66 @@ fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Com
         if (now != null) {
             Text(
                 listOf(sizeText(now.size), SimpleDateFormat("d. MMMM yyyy", Locale.GERMANY).format(Date(now.time)), "noch ${rest.size}").joinToString("  ·  "),
-                color = Soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = Label, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.SpaceEvenly, Alignment.Top) {
-                Choice(Icons.Rounded.Close, "Weg", Red) { actions.discard(now) }
-                Choice(Icons.AutoMirrored.Rounded.Undo, "Zurück", if (ui.canUndo) Color.White else Color.White.copy(alpha = 0.3f)) { if (ui.canUndo) actions.undo() }
-                if (!now.video) Choice(Icons.Rounded.AutoFixHigh, "Überarbeiten", Yellow) { actions.revise(now) }
-                Choice(Icons.Rounded.Check, "Behalten", Green) { actions.keep(now) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+                val m = Modifier.weight(1f)
+                Choice(Icons.Rounded.Close, "Weg", Red, m) { actions.discard(now) }
+                Choice(Icons.AutoMirrored.Rounded.Undo, "Zurück", Paper, m, ui.canUndo, actions.undo)
+                if (!now.video) Choice(Icons.Rounded.AutoFixHigh, "Überarbeiten", Yellow, m) { actions.revise(now) }
+                Choice(Icons.Rounded.Check, "Behalten", Green, m) { actions.keep(now) }
             }
         }
-        if (ui.queued > 0) MainButton(
-            "${ui.queued} aussortiert (${sizeText(ui.queuedSize)}) in den Papierkorb", Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp), onClick = actions.toTrash,
+        if (ui.queued > 0) ActionButton(
+            "${ui.queued} aussortiert (${sizeText(ui.queuedSize)}) in den Papierkorb", Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp), strong = true, onClick = actions.toTrash,
         )
-        else if (ui.trashed > 0) TextButton(actions.openTrash, Modifier.padding(bottom = 4.dp)) {
-            Text("Papierkorb leeren macht ${sizeText(ui.trashedSize)} frei", color = Yellow, fontSize = 15.sp)
-        }
-    }
-    if (choosing) AlbumDialog(ui, { choosing = false }, actions.album)
+        else if (ui.trashed > 0) QuietButton("Papierkorb leeren macht ${sizeText(ui.trashedSize)} frei", color = Yellow, onClick = actions.openTrash)
 }
 
 @Composable
 private fun AlbumDialog(ui: SortUi, onClose: () -> Unit, onPick: (String?) -> Unit) = AlertDialog(
     onClose,
-    confirmButton = { TextButton(onClose) { Text("Schließen", color = Color.White) } },
+    confirmButton = { QuietButton("Schließen", onClick = onClose) },
     title = { Text("Welches Album?") },
     text = {
         LazyColumn {
             fun row(name: String?, count: Int, size: Long) = item(name ?: "*") {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onClose(); onPick(name) }.padding(horizontal = 8.dp, vertical = 13.dp),
+                    Modifier.fillMaxWidth().clip(Corner).clickable { onClose(); onPick(name) }.padding(horizontal = 8.dp, vertical = 13.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
-                    Text(name ?: "Alle Alben", Modifier.weight(1f), color = if (name == ui.album) Yellow else Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("$count  ·  ${sizeText(size)}", color = Soft, fontSize = 14.sp)
+                    Text(name ?: "Alle Alben", Modifier.weight(1f), color = if (name == ui.album) Yellow else Paper, style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$count  ·  ${sizeText(size)}", style = Label, color = Soft)
                 }
             }
             row(null, ui.albums.sumOf { it.count }, ui.albums.sumOf { it.size })
             ui.albums.forEach { row(it.name, it.count, it.size) }
         }
     },
-    containerColor = Panel,
+    containerColor = Panel, shape = Corner,
 )
 
 @Composable
-private fun Notice(title: String, text: String, action: @Composable () -> Unit) =
-    Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(text, Modifier.padding(vertical = 14.dp), color = Soft, textAlign = TextAlign.Center, fontSize = 15.sp)
-        action()
-    }
-
-@Composable
-private fun Choice(icon: ImageVector, label: String, color: Color, onClick: () -> Unit) =
-    Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = label, onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(54.dp).background(Panel, CircleShape), Alignment.Center) { Icon(icon, null, tint = color, modifier = Modifier.size(26.dp)) }
-        Text(label, Modifier.padding(top = 4.dp), color = color, fontSize = 13.sp, maxLines = 1)
+private fun Choice(icon: ImageVector, label: String, color: Color, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    Column(
+        modifier.clip(Corner).background(Panel).clickable(enabled, onClickLabel = label, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.35f }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(28.dp))
+        Text(label, Modifier.padding(top = 3.dp), style = Label, maxLines = 1, softWrap = false)
     }
 
 @Composable
 private fun Card(m: Media, image: Bitmap?, motion: Boolean, modifier: Modifier, onPlay: (() -> Unit)? = null) =
-    Box(modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xFF17171A)), Alignment.Center) {
+    Box(modifier.clip(FrameCorner).background(Panel), Alignment.Center) {
         if (image != null) Image(image.asImageBitmap(), m.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else CircularProgressIndicator(color = Color.White.copy(alpha = 0.3f))
+        else CircularProgressIndicator(color = Paper.copy(alpha = 0.3f))
         if (onPlay != null) Box(Modifier.size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).clip(CircleShape).clickable(onClickLabel = "Video ansehen", onClick = onPlay), Alignment.Center) {
-            Icon(Icons.Rounded.PlayArrow, "Video ansehen", tint = Color.White, modifier = Modifier.size(40.dp))
+            Icon(Icons.Rounded.PlayArrow, "Video ansehen", tint = Paper, modifier = Modifier.size(40.dp))
         }
         val badges = listOfNotNull("Favorit".takeIf { m.favorite }, "Bewegungsfoto".takeIf { motion }, "%d:%02d".format(m.seconds / 60, m.seconds % 60).takeIf { m.video })
         if (badges.isNotEmpty()) Text(
-            badges.joinToString("  ·  "), Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
-            color = Color.White, fontSize = 13.sp,
+            badges.joinToString("  ·  "), Modifier.align(Alignment.TopEnd).padding(12.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp),
+            style = Label,
         )
     }
 
@@ -296,13 +268,24 @@ private fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable 
     ) {
         content()
         val strength = (abs(x.value) / (w * 0.25f)).coerceIn(0f, 1f)
-        if (strength > 0.05f) Text(
-            if (x.value < 0) "WEG" else "BEHALTEN",
-            Modifier.align(if (x.value < 0) Alignment.TopEnd else Alignment.TopStart).padding(24.dp).graphicsLayer { alpha = strength }
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).border(3.dp, if (x.value < 0) Red else Green, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
-            color = if (x.value < 0) Red else Green, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-        )
+        if (strength > 0.05f) Canvas(Modifier.fillMaxSize()) { if (x.value < 0) crossOut(strength) else keeper(strength) }
     }
+}
+
+/** Durchgestrichen wie auf dem Kontaktbogen: zwei schnelle rote Striche. */
+private fun DrawScope.crossOut(part: Float) {
+    val a = size.minDimension * 0.24f
+    fun stroke(s: Float) = Path().apply {
+        moveTo(center.x - s * a, center.y - a * 1.05f)
+        quadraticTo(center.x + s * a * 0.12f, center.y - a * 0.1f, center.x + s * a * 1.05f, center.y + a)
+    }
+    handStroke(stroke(1f), (part * 2).coerceAtMost(1f), Red, 9.dp)
+    if (part > 0.5f) handStroke(stroke(-1f), part * 2 - 1, Red, 9.dp)
+}
+
+private fun DrawScope.keeper(part: Float) {
+    val i = 18.dp.toPx()
+    handStroke(handFrame(Rect(i, i, size.width - i, size.height - i), 12.dp.toPx()), part, Green, 8.dp)
 }
 
 data class ReviseUi(
@@ -332,7 +315,7 @@ class ReviseActions(
 @Composable
 fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        TopBar("Überarbeiten", actions.back)
+        BackHead("Überarbeiten", actions.back)
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), Alignment.Center) {
             val a = ui.after
             val b = ui.before
@@ -340,30 +323,30 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a, split) { split = it }
         }
         val f = ui.fresh
-        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.padding(bottom = 8.dp), color = Soft, fontSize = 14.sp) }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.padding(bottom = 8.dp), style = Label, color = Soft) }
+        OptionRow {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
                 // Auto steht immer vorne, auch wenn etwas anderes empfohlen und schon gewählt ist
-                f.looks.sortedByDescending { it.first == Look.AUTO }.forEach { (look, amount) -> Chip(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
-                Chip("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.copy(look = Look.ORIGINAL)) }
+                f.looks.sortedByDescending { it.first == Look.AUTO }.forEach { (look, amount) -> Option(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
+                Option("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.copy(look = Look.ORIGINAL)) }
                 // Dahinter alle übrigen Filter, falls keiner der vier gefällt
                 Look.entries.filter { l -> l != Look.ORIGINAL && f.looks.none { it.first == l } }.forEach { l ->
-                    Chip(l.title, ui.edit.look == l) { actions.edit(ui.edit.copy(look = l, amount = 0.85f)) }
+                    Option(l.title, ui.edit.look == l) { actions.edit(ui.edit.copy(look = l, amount = 0.85f)) }
                 }
             }
         }
         f?.crop?.let { c ->
             val on = ui.edit.cropZoom > 1.001f
             Row(Modifier.padding(top = 8.dp)) {
-                Chip(if (on) "Zuschnitt an" else "Zuschnitt ausprobieren", on) { actions.edit(if (on) ui.edit.copy(cropX = 0f, cropY = 0f, cropZoom = 1f) else ui.edit.copy(cropX = c.x, cropY = c.y, cropZoom = c.zoom)) }
+                Option(if (on) "Zuschnitt an" else "Zuschnitt ausprobieren", on) { actions.edit(if (on) ui.edit.copy(cropX = 0f, cropY = 0f, cropZoom = 1f) else ui.edit.copy(cropX = c.x, cropY = c.y, cropZoom = c.zoom)) }
             }
         }
         if (ui.motion) Text(
-            "Das ist ein Bewegungsfoto. Im neuen Foto ist nur noch das Standbild.", Modifier.padding(horizontal = 24.dp).padding(top = 8.dp), color = Yellow, fontSize = 14.sp, textAlign = TextAlign.Center,
+            "Das ist ein Bewegungsfoto. Im neuen Foto ist nur noch das Standbild.", Modifier.padding(horizontal = 24.dp).padding(top = 8.dp), color = Yellow, style = Label, textAlign = TextAlign.Center,
         )
-        MainButton(
-            if (ui.busy) "Wird gespeichert und geprüft …" else "Neues Foto speichern", Modifier.fillMaxWidth().padding(16.dp),
+        ActionButton(
+            if (ui.busy) "Wird gespeichert und geprüft …" else "Neues Foto speichern", Modifier.fillMaxWidth().padding(16.dp), strong = true,
             enabled = !ui.busy && ui.after != null && f != null, onClick = actions.save,
         )
     }
@@ -372,12 +355,12 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
 
 /** Vorher links, Nachher rechts, der Strich folgt dem Finger. Ganz am Rand verschwindet er. */
 @Composable
-internal fun Compare(before: Bitmap, after: Bitmap, split: Float, corner: Dp = 16.dp, onSplit: (Float) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
+internal fun Compare(before: Bitmap, after: Bitmap, split: Float, onSplit: (Float) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
     val s = minOf(maxWidth / after.width.toFloat(), maxHeight / after.height.toFloat())
     val move by rememberUpdatedState(onSplit)
     val grip = with(LocalDensity.current) { 200.dp.toPx() }
     Box(
-        Modifier.size(s * after.width.toFloat(), s * after.height.toFloat()).clip(RoundedCornerShape(corner)).semantics { contentDescription = "Vorher und Nachher" }
+        Modifier.size(s * after.width.toFloat(), s * after.height.toFloat()).clip(FrameCorner).semantics { contentDescription = "Vorher und Nachher" }
             // Am Rand soll der Strich zu greifen sein, ohne dass Android „Zurück“ versteht
             .systemGestureExclusion { c -> Rect(0f, (c.size.height - grip) / 2, c.size.width.toFloat(), (c.size.height + grip) / 2) }.pointerInput(Unit) {
             fun at(x: Float) = (x / size.width).let { if (it < 0.04f) 0f else if (it > 0.96f) 1f else it }
@@ -397,14 +380,14 @@ internal fun Compare(before: Bitmap, after: Bitmap, split: Float, corner: Dp = 1
             Modifier.fillMaxSize().drawWithContent {
                 val x = size.width * split
                 clipRect(right = x) { this@drawWithContent.drawContent() }
-                if (split > 0f && split < 1f) drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-                drawCircle(Color.White, 11.dp.toPx(), Offset(x, size.height * 0.5f))
+                if (split > 0f && split < 1f) drawLine(Paper, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                drawCircle(Paper, 11.dp.toPx(), Offset(x, size.height * 0.5f))
             },
             contentScale = ContentScale.FillBounds,
         )
-        val tag = Modifier.padding(10.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 12.dp, vertical = 5.dp)
-        if (split > 0.25f) Text("Vorher", Modifier.align(Alignment.BottomStart).then(tag), color = Color.White, fontSize = 13.sp)
-        if (split > 0f && split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, fontSize = 13.sp)
+        val tag = Modifier.padding(10.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp)
+        if (split > 0.25f) Text("Vorher", Modifier.align(Alignment.BottomStart).then(tag), color = Paper, style = Label)
+        if (split > 0f && split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, style = Label)
     }
 }
 
@@ -422,20 +405,20 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, actio
                     "Original ${sizeText(m.size)}, neu ${sizeText(new.size)}." + (if (new.size < m.size) " Ohne das Original sparst du ${sizeText(m.size - new.size)}." else " Das neue ist nicht kleiner."),
                 )
                 if (motion) Text("Das Original ist ein Bewegungsfoto. Das kurze Video darin wäre weg.", Modifier.padding(top = 8.dp), color = Yellow)
-                Row(Modifier.padding(top = 12.dp).clip(RoundedCornerShape(10.dp)).clickable { sure = !sure }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = 12.dp).clip(Corner).clickable { sure = !sure }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(sure, { sure = it }, colors = CheckboxDefaults.colors(checkedColor = Yellow, checkmarkColor = Color.Black))
-                    Text("Ich habe verglichen. Das neue ist besser, das Original darf weg.", fontSize = 15.sp)
+                    Text("Ich habe verglichen. Das neue ist besser, das Original darf weg.")
                 }
             }
         },
         confirmButton = {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                MainButton("Original aussortieren", Modifier.fillMaxWidth(), enabled = sure) { actions.decide(true) }
-                MainButton("Beide behalten", Modifier.fillMaxWidth(), color = Color(0xFF34343A)) { actions.decide(false) }
-                TextButton(actions.discardNew, Modifier.fillMaxWidth()) { Text("Neues Foto verwerfen", color = Color.White) }
+                ActionButton("Original aussortieren", Modifier.fillMaxWidth(), strong = true, enabled = sure) { actions.decide(true) }
+                ActionButton("Beide behalten", Modifier.fillMaxWidth()) { actions.decide(false) }
+                QuietButton("Neues Foto verwerfen", Modifier.fillMaxWidth(), onClick = actions.discardNew)
             }
         },
-        containerColor = Panel,
+        containerColor = Panel, shape = Corner,
     )
 }
 
@@ -443,15 +426,15 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, actio
 @Composable
 fun TrashScreen(all: List<Gallery.Gone>, onRestore: () -> Unit, onEmpty: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        TopBar("Papierkorb", onBack)
+        BackHead("Papierkorb", onBack)
         val size = sizeText(all.sumOf { it.size })
         if (all.isEmpty()) Notice("Der Papierkorb ist leer", "Was du links wegwischst, landet nach deiner Bestätigung hier.") {}
         else Notice(
             if (all.size == 1) "1 Datei, $size" else "${all.size} Dateien, $size",
             "Der Platz wird erst frei, wenn du den Papierkorb leerst. Sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.",
         ) {
-            MainButton("Endgültig löschen, $size frei", Modifier.fillMaxWidth(), onClick = onEmpty)
-            MainButton("Alles wiederherstellen", Modifier.fillMaxWidth().padding(top = 10.dp), color = Panel, onClick = onRestore)
+            ActionButton("Endgültig löschen, $size frei", Modifier.fillMaxWidth(), strong = true, onClick = onEmpty)
+            ActionButton("Alles wiederherstellen", Modifier.fillMaxWidth().padding(top = 10.dp), onClick = onRestore)
         }
     }
 }

@@ -1,5 +1,6 @@
 package app.blickwinkel
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -27,27 +28,37 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -80,10 +92,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Format
@@ -100,11 +112,6 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
-import kotlinx.coroutines.delay
-
-val Yellow = Color(0xFFFFD60A)
-val Green = Color(0xFF4ADE5B)
-val Ink = Color(0xFF0B0B0C)
 
 data class CameraUi(
     val view: GuideView,
@@ -144,26 +151,30 @@ data class ProLimits(val iso: ClosedFloatingPointRange<Float>? = null, val time:
 
 class CameraActions(
     val shoot: () -> Unit = {},
-    val toggleAi: () -> Unit = {},
     val next: () -> Unit = {},
     val zoom: (Float) -> Unit = {},
     val flash: () -> Unit = {},
     val focus: (Float, Float) -> Unit = { _, _ -> },
     val ownFrame: (Frame) -> Unit = {},
-    val openLibrary: () -> Unit = {},
     /** Rahmen von Hand verschieben (halbe Bildbreiten/-höhen) und vergrößern. */
     val adjust: (Float, Float, Float) -> Unit = { _, _, _ -> },
     val format: (Format) -> Unit = {},
     val flipCamera: () -> Unit = {},
     val pro: (Pro) -> Unit = {},
     val tour: () -> Unit = {},
-    val grid: () -> Unit = {},
+    val grid: (Grid) -> Unit = {},
+    /** Jetzt sofort (noch mal) suchen. */
+    val search: () -> Unit = {},
+    /** Von selbst suchen, sobald das Handy ruhig ist. */
+    val auto: (Boolean) -> Unit = {},
+    val settings: () -> Unit = {},
+    val go: (Place) -> Unit = {},
 )
 
-private enum class Sheet { NONE, POSES, PRO }
+private enum class Sheet { NONE, TOOLS, POSES, PRO, GRID }
 
 fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
-    Hint.POINT -> "Tippe auf den Stern oder zieh selbst einen Rahmen"
+    Hint.POINT -> "Tippe auf „Suchen“ oder zieh einen Rahmen"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
     Hint.LEFT -> "Handy nach links"
@@ -202,149 +213,199 @@ fun motifText(m: Motif?) = when (m) {
 
 @Composable
 fun CameraScreen(ui: CameraUi, actions: CameraActions, preview: @Composable () -> Unit) {
-    var gridName by remember { mutableStateOf(false) }
-    LaunchedEffect(gridName, ui.grid) {
-        if (gridName) delay(1400)
-        gridName = false
-    }
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     var pose by remember { mutableStateOf<Pose?>(null) }
     var mirrored by remember { mutableStateOf(false) }
-    fun toggle(s: Sheet) {
-        sheet = if (sheet == s) Sheet.NONE else s
-    }
+    BackHandler(sheet != Sheet.NONE) { sheet = if (sheet == Sheet.TOOLS) Sheet.NONE else Sheet.TOOLS }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (ui.front) Spacer(Modifier.size(48.dp))
-            else RoundButton(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, "Blitz", ui.flash, actions.flash)
-            Text("Blickwinkel", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            RoundButton(Icons.Rounded.Grid3x3, "Hilfslinien", ui.grid != Grid.OFF, {
-                gridName = true
-                actions.grid()
-            })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            val m = Modifier.weight(1f)
+            TopTool(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (ui.flash) "Blitz an" else "Blitz aus", "Blitz", ui.flash, m, !ui.front, actions.flash)
+            TopTool(Icons.Rounded.AspectRatio, ui.format.title, "Format", ui.format != Format.CLASSIC, m) { actions.format(Format.entries[(ui.format.ordinal + 1) % Format.entries.size]) }
+            TopTool(Icons.Rounded.Cameraswitch, "Selfie", "Selfie-Kamera", ui.front, m, onClick = actions.flipCamera)
+            val used = sheet != Sheet.NONE || pose != null || ui.pro != Pro() || ui.tour != null
+            TopTool(if (sheet == Sheet.NONE) Icons.Rounded.Tune else Icons.Rounded.Close, "Werkzeuge", "Werkzeuge", used, m) { sheet = if (sheet == Sheet.NONE) Sheet.TOOLS else Sheet.NONE }
         }
         // Vorschau genau im Fotoformat 3:4, damit Rahmen und Foto übereinstimmen
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.TopCenter) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val w = minOf(maxWidth, maxHeight * 3 / 4)
-            Box(Modifier.size(w, w * 4 / 3).clip(RoundedCornerShape(18.dp)).background(Color(0xFF17171A))) {
+            Box(Modifier.size(w, w * 4 / 3).clipToBounds().background(Panel)) {
                 preview()
                 if (ui.capturing) {
                     ui.frozen?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     ShutterFlash()
                 } else {
                     Overlay(ui, pose, mirrored, actions)
-                    if (gridName) Text(
-                        ui.grid.title, Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 18.dp, vertical = 10.dp),
-                        color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    )
                     // Bei einer Pose steht dort schon ihr eigener Rat
-                    if (pose == null && ui.tip != null && ui.view.phase in setOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY)) Text(
-                        ui.tip.text,
-                        Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (sheet == Sheet.NONE) 72.dp else 190.dp)
-                            .background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
-                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    if (pose == null && ui.tip != null && sheet == Sheet.NONE && ui.view.phase in setOf(Phase.GUIDING, Phase.ZOOMING, Phase.READY)) OnPhoto(
+                        ui.tip.text, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp),
                     )
-                    ui.tour?.let { TourCard(it, Modifier.align(Alignment.TopCenter)) }
+                    ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
-                        Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 14.dp))
-                        Sheet.POSES -> PoseSheet(pose, mirrored, { pose = it }, { mirrored = !mirrored }, bottom)
-                        Sheet.PRO -> ProSheet(ui, actions.pro, bottom)
+                        Sheet.NONE -> ZoomBar(ui, actions.zoom, bottom.padding(bottom = 12.dp))
+                        Sheet.TOOLS -> ToolSheet(
+                            ui, pose, bottom, { sheet = it },
+                            { sheet = Sheet.NONE; actions.tour() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() },
+                        )
+                        Sheet.POSES -> PoseSheet(pose, mirrored, { pose = it }, { mirrored = !mirrored }, { sheet = Sheet.NONE }, bottom)
+                        Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
+                        Sheet.GRID -> SheetBox("Hilfslinien", { sheet = Sheet.NONE }, bottom) {
+                            OptionRow { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == ui.grid) { actions.grid(g) } } }
+                        }
                     }
                 }
             }
         }
-        Row(Modifier.padding(top = 10.dp).background(Color(0xFF17171A), CircleShape).padding(horizontal = 4.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-            Tool(ui.format.title, "Format", ui.format != Format.CLASSIC) { actions.format(Format.entries[(ui.format.ordinal + 1) % Format.entries.size]) }
-            Tool("Posen", "Posen", sheet == Sheet.POSES || pose != null) { toggle(Sheet.POSES) }
-            Tool("Profi", "Profi", sheet == Sheet.PRO || ui.pro != Pro()) { toggle(Sheet.PRO) }
-            Tool("Selfie", "Selfie-Kamera", ui.front, actions.flipCamera)
-            Tool(if (ui.tour == null) "Rundum" else "Fertig", "Rundumblick", ui.tour != null, actions.tour)
-        }
-        val done = ui.view.hint == Hint.READY
         AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
-            Text(
-                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT) Color.White.copy(alpha = 0.7f) else Yellow,
-                fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp).padding(bottom = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1E22)).clickable(onClickLabel = "Deine Fotos öffnen", onClick = actions.openLibrary).semantics { contentDescription = "Deine Fotos" }, Alignment.Center) {
-                ui.thumbnail?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                    ?: Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(24.dp))
-            }
-            Shutter(done, ui.capturing, actions.shoot)
-            val guiding = ui.view.phase != Phase.IDLE
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundButton(
-                    if (guiding || ui.auto) Icons.Rounded.Close else Icons.Rounded.AutoAwesome,
-                    if (guiding || ui.auto) "KI ausschalten" else "Ausschnitt suchen", !(guiding || ui.auto), actions.toggleAi, 56,
-                )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
+                arrow(hint)?.let { Icon(it, null, tint = color, modifier = Modifier.size(24.dp)) }
+                Text(hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", style = Heading, color = color, textAlign = TextAlign.Center)
             }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail) { actions.go(Place.PHOTOS) } }
+            Shutter(ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
+            Box(Modifier.weight(1f), Alignment.Center) { SearchButton(ui, actions.search) }
+        }
+        NavBar(Place.CAMERA, actions.go)
+    }
+}
+
+private fun arrow(hint: Hint?) = when (hint) {
+    Hint.LEFT -> Icons.AutoMirrored.Rounded.ArrowBack
+    Hint.RIGHT -> Icons.AutoMirrored.Rounded.ArrowForward
+    Hint.UP -> Icons.Rounded.ArrowUpward
+    Hint.DOWN -> Icons.Rounded.ArrowDownward
+    else -> null
+}
+
+@Composable
+private fun TopTool(icon: ImageVector, text: String, label: String, on: Boolean, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) = Column(
+    modifier.fillMaxHeight().clip(Corner).clickable(enabled, onClickLabel = label, onClick = onClick).semantics { contentDescription = label }.graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+    Arrangement.Center, Alignment.CenterHorizontally,
+) {
+    val color = if (on) Yellow else Paper
+    Icon(icon, null, tint = color, modifier = Modifier.size(23.dp))
+    Text(text, Modifier.padding(top = 2.dp), style = Small, color = color, maxLines = 1)
+}
+
+/** Text direkt auf dem Foto. */
+@Composable
+internal fun OnPhoto(text: String, modifier: Modifier) =
+    Text(text, modifier.background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 7.dp), style = Label, textAlign = TextAlign.Center)
+
+@Composable
+private fun LastPhoto(image: ImageBitmap?, onClick: () -> Unit) = Column(
+    Modifier.width(88.dp).clip(Corner).clickable(onClickLabel = "Deine Fotos öffnen", onClick = onClick).semantics { contentDescription = "Deine Fotos" }, horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Box(Modifier.size(45.dp, 60.dp).clip(FrameCorner).background(Panel), Alignment.Center) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(Icons.Rounded.PhotoLibrary, null, tint = Soft, modifier = Modifier.size(22.dp))
+    }
+    Text("Letztes", Modifier.padding(top = 4.dp), style = Small, color = Paper)
+}
+
+/** Der Knopf für die Suche: ein Bild, um das sich der Stift zieht. Beim Suchen läuft der Strich immer wieder herum. */
+@Composable
+private fun SearchButton(ui: CameraUi, onClick: () -> Unit) {
+    val searching = ui.view.phase == Phase.SEARCHING
+    val turn by rememberInfiniteTransition(label = "suche").animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "suche")
+    Column(
+        Modifier.width(88.dp).clip(Corner).clickable(enabled = !ui.capturing, onClickLabel = "Ausschnitt suchen", onClick = onClick).semantics { contentDescription = "Ausschnitt suchen" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(60.dp)) { searchMark(if (searching) turn else 1f) }
+        Text(if (searching) "Sucht …" else if (ui.view.phase == Phase.IDLE || ui.view.phase == Phase.STEADY) "Suchen" else "Neu suchen", Modifier.padding(top = 4.dp), style = Small, color = Paper, maxLines = 1)
+    }
+}
+
+/** Zeichen der App: eine Landschaft, ein Teil davon mit dem Stift umrandet. */
+fun DrawScope.searchMark(part: Float) {
+    val u = size.minDimension / 60
+    drawRoundRect(Panel, cornerRadius = CornerRadius(3 * u))
+    drawPath(Path().apply { moveTo(6 * u, 44 * u); lineTo(21 * u, 25 * u); lineTo(30 * u, 36 * u); lineTo(37 * u, 29 * u); lineTo(54 * u, 44 * u); close() }, Soft)
+    drawCircle(Soft, 4 * u, Offset(42 * u, 17 * u))
+    handStroke(handFrame(Rect(17 * u, 9 * u, 51 * u, 51 * u), 3 * u), part, Yellow, 3.dp)
+}
+
+@Composable
+private fun ToolSheet(ui: CameraUi, pose: Pose?, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, auto: () -> Unit, settings: () -> Unit) = Column(
+    modifier.fillMaxWidth().background(Ink.copy(alpha = 0.9f)).pointerInput(Unit) { detectTapGestures { } }.padding(8.dp),
+) {
+    Row {
+        val m = Modifier.weight(1f)
+        BigTool(Icons.Rounded.AccessibilityNew, "Posen", pose?.title ?: "Vorlagen", pose != null, m) { open(Sheet.POSES) }
+        BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Bestes im Raum" else "Läuft", ui.tour != null, m, tour)
+        BigTool(Icons.Rounded.Grid3x3, "Hilfslinien", if (ui.grid == Grid.OFF) "Aus" else ui.grid.title, false, m) { open(Sheet.GRID) }
+    }
+    Row {
+        val m = Modifier.weight(1f)
+        BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, Zeit, RAW" else "Eingestellt", ui.pro != Pro(), m) { open(Sheet.PRO) }
+        BigTool(Icons.Rounded.CenterFocusStrong, "Selbst suchen", if (ui.auto) "An" else "Aus", ui.auto, m, auto)
+        BigTool(Icons.Rounded.Settings, "Einstellungen", "und Hilfe", false, m, settings)
     }
 }
 
 @Composable
-internal fun RoundButton(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit, size: Int = 48) {
-    Box(
-        Modifier.size(size.dp).clip(CircleShape).background(if (size > 48) Color(0xFF1E1E22) else Color.Transparent).clickable(onClickLabel = label, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (active) Yellow else Color.White, modifier = Modifier.size(24.dp)) }
+private fun BigTool(icon: ImageVector, title: String, state: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) = Column(
+    modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title }.padding(vertical = 12.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Icon(icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(26.dp))
+    Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1)
+    Text(state, style = Small, color = if (on) Yellow else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** Was der Rundumblick bisher gefunden hat. */
 @Composable
-private fun TourCard(tour: TourView, modifier: Modifier) = Column(
-    modifier.padding(12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+private fun TourCard(tour: TourView, onDone: () -> Unit, modifier: Modifier) = Row(
+    modifier.fillMaxWidth().background(Ink.copy(alpha = 0.78f)).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text("Rundumblick ${tour.seen} von ${Tour.STOPS}", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-    Text(
-        tour.names.take(3).joinToString(" · ").ifEmpty { "Ich merke mir alles Schöne" },
-        color = Yellow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-    )
+    Column(Modifier.weight(1f)) {
+        Text("Rundumblick ${tour.seen} von ${Tour.STOPS}", style = Small)
+        Text(tour.names.take(3).joinToString(", ").ifEmpty { "Ich merke mir alles Schöne" }, style = Label, fontSize = 16.sp, color = Yellow)
+    }
+    QuietButton("Fertig", onClick = onDone)
 }
 
+/** Werkzeug über dem unteren Teil der Vorschau, mit Namen und „Fertig“. */
 @Composable
-private fun Tool(text: String, label: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(40.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick).padding(horizontal = 11.dp).semantics { contentDescription = label },
-    Alignment.Center,
-) { Text(text, color = if (on) Yellow else Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-
-@Composable
-private fun SheetBox(modifier: Modifier, content: @Composable () -> Unit) =
-    Column(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.62f)).pointerInput(Unit) { detectTapGestures { } }.padding(vertical = 8.dp)) { content() }
-
-@Composable
-private fun SheetChip(text: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.height(36.dp).clip(CircleShape).background(if (on) Yellow else Color.White.copy(alpha = 0.12f)).clickable(onClick = onClick).padding(horizontal = 12.dp),
-    Alignment.Center,
-) { Text(text, color = if (on) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
-
-@Composable
-private fun PoseSheet(pose: Pose?, mirrored: Boolean, onPose: (Pose?) -> Unit, onMirror: () -> Unit, modifier: Modifier) {
-    var group by remember { mutableStateOf(pose?.group ?: PoseGroup.STAND) }
-    SheetBox(modifier) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp)) {
-            if (pose != null) {
-                SheetChip("Ohne", false) { onPose(null) }
-                SheetChip("Spiegeln", mirrored, onMirror)
-            }
-            PoseGroup.entries.forEach { g -> SheetChip(g.title, g == group) { group = g } }
+private fun SheetBox(title: String, onDone: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) =
+    Column(modifier.fillMaxWidth().background(Ink.copy(alpha = 0.82f)).pointerInput(Unit) { detectTapGestures { } }.padding(bottom = 10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = Label, fontSize = 17.sp)
+            QuietButton("Fertig", color = Yellow, onClick = onDone)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
+        content()
+    }
+
+@Composable
+internal fun OptionRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp)) { content() }
+
+@Composable
+private fun PoseSheet(pose: Pose?, mirrored: Boolean, onPose: (Pose?) -> Unit, onMirror: () -> Unit, onDone: () -> Unit, modifier: Modifier) {
+    var group by remember { mutableStateOf(pose?.group ?: PoseGroup.STAND) }
+    SheetBox("Posen", onDone, modifier) {
+        OptionRow {
+            if (pose != null) {
+                Option("Ohne", false) { onPose(null) }
+                Option("Spiegeln", mirrored, onClick = onMirror)
+            }
+            PoseGroup.entries.forEach { g -> Option(g.title, g == group) { group = g } }
+        }
+        OptionRow(Modifier.padding(top = 8.dp)) {
             POSES.filter { it.group == group }.forEach { p ->
                 val on = p === pose
                 Column(
-                    Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = if (on) 0.18f else 0.06f)).clickable(onClickLabel = "Pose wählen") { onPose(if (on) null else p) }.padding(6.dp),
+                    Modifier.clip(Corner).background(Paper.copy(alpha = 0.08f)).marked(on).clickable(onClickLabel = "Pose wählen") { onPose(if (on) null else p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    PoseIcon(p, mirrored, if (on) Yellow else Color.White, Modifier.size(58.dp, 66.dp))
-                    Text(p.title, color = if (on) Yellow else Color.White, fontSize = 12.sp, maxLines = 1)
+                    PoseIcon(p, mirrored, if (on) Yellow else Paper, Modifier.size(58.dp, 66.dp))
+                    Text(p.title, color = if (on) Yellow else Paper, style = Small, maxLines = 1)
                 }
             }
         }
@@ -359,15 +420,15 @@ internal fun timeText(nanos: Long): String {
 }
 
 @Composable
-private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, modifier: Modifier) {
+private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, onDone: () -> Unit, modifier: Modifier) {
     var knob by remember { mutableStateOf(ProKnob.EV) }
     val p = ui.pro
-    SheetBox(modifier) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp)) {
-            SheetChip("Helligkeit " + (p.ev?.let { "%+.1f".format(java.util.Locale.GERMANY, it) } ?: "Auto"), knob == ProKnob.EV) { knob = ProKnob.EV }
-            if (ui.limits.iso != null) SheetChip("ISO " + (p.iso ?: "Auto"), knob == ProKnob.ISO) { knob = ProKnob.ISO }
-            if (ui.limits.time != null) SheetChip("Zeit " + (p.time?.let(::timeText) ?: "Auto"), knob == ProKnob.TIME) { knob = ProKnob.TIME }
-            if (ui.limits.raw) SheetChip("RAW", p.raw) { onPro(p.copy(raw = !p.raw)) }
+    SheetBox("Profi", onDone, modifier) {
+        OptionRow {
+            Option("Helligkeit " + (p.ev?.let { "%+.1f".format(java.util.Locale.GERMANY, it) } ?: "Auto"), knob == ProKnob.EV) { knob = ProKnob.EV }
+            if (ui.limits.iso != null) Option("ISO " + (p.iso ?: "Auto"), knob == ProKnob.ISO) { knob = ProKnob.ISO }
+            if (ui.limits.time != null) Option("Zeit " + (p.time?.let(::timeText) ?: "Auto"), knob == ProKnob.TIME) { knob = ProKnob.TIME }
+            if (ui.limits.raw) Option("RAW", p.raw) { onPro(p.copy(raw = !p.raw)) }
         }
         // ISO und Zeit verdoppeln sich von Stufe zu Stufe, darum läuft der Regler logarithmisch
         fun log(r: ClosedFloatingPointRange<Float>) = ln(r.start)..ln(r.endInclusive)
@@ -381,8 +442,8 @@ private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, modifier: Modifier) {
             ProKnob.ISO -> p.iso?.let { ln(it.toFloat()) }
             ProKnob.TIME -> p.time?.let { ln(it.toFloat()) }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Slider(
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Scale(
                 value ?: ((range.start + range.endInclusive) / 2),
                 {
                     onPro(
@@ -394,10 +455,9 @@ private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, modifier: Modifier) {
                         },
                     )
                 },
-                Modifier.weight(1f).semantics { contentDescription = knob.title }, valueRange = range,
-                colors = SliderDefaults.colors(thumbColor = Yellow, activeTrackColor = Color(0xFF77777C), inactiveTrackColor = Color(0xFF77777C)),
+                knob.title, Modifier.weight(1f), range, zero = if (knob == ProKnob.EV) 0.5f else 0f,
             )
-            SheetChip("Auto", value == null) { onPro(when (knob) { ProKnob.EV -> p.copy(ev = null); ProKnob.ISO -> p.copy(iso = null); ProKnob.TIME -> p.copy(time = null) }) }
+            Option("Auto", value == null) { onPro(when (knob) { ProKnob.EV -> p.copy(ev = null); ProKnob.ISO -> p.copy(iso = null); ProKnob.TIME -> p.copy(time = null) }) }
         }
     }
 }
@@ -414,11 +474,11 @@ private fun ShutterFlash() {
 private fun Shutter(ready: Boolean, busy: Boolean, onClick: () -> Unit) {
     val inner by animateFloatAsState(if (busy) 0.78f else 1f, label = "shutter")
     Box(
-        Modifier.size(82.dp).clip(CircleShape).border(4.dp, if (ready) Green else Yellow, CircleShape)
+        Modifier.size(80.dp).clip(CircleShape).border(3.5.dp, if (ready) Green else Paper, CircleShape)
             .clickable(enabled = !busy, onClickLabel = "Foto machen", onClick = onClick)
             .semantics { contentDescription = "Auslöser" },
         contentAlignment = Alignment.Center,
-    ) { Box(Modifier.size((64 * inner).dp).background(if (busy) Color.LightGray else Color.White, CircleShape)) }
+    ) { Box(Modifier.size((64 * inner).dp).background(if (busy) Soft else Paper, CircleShape)) }
 }
 
 @Composable
@@ -430,13 +490,13 @@ private fun ZoomBar(ui: CameraUi, onZoom: (Float) -> Unit, modifier: Modifier) {
     val z = ui.view.zoom
     val active = steps.lastOrNull { it <= z * 1.02f } ?: steps.first()
     fun label(v: Float) = if (abs(v - Math.round(v)) < 0.05f) "${Math.round(v)}" else "%.1f".format(java.util.Locale.GERMANY, v)
-    Row(modifier.background(Color.Black.copy(alpha = 0.35f), CircleShape).padding(4.dp), Arrangement.spacedBy(2.dp)) {
+    Row(modifier.background(Ink.copy(alpha = 0.6f), Corner).padding(2.dp), Arrangement.spacedBy(2.dp)) {
         steps.forEach { s ->
             val on = s == active
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(if (on) Color.Black.copy(alpha = 0.55f) else Color.Transparent).clickable(onClickLabel = "Zoom") { onZoom(s) },
+                Modifier.size(44.dp).clip(Corner).clickable(onClickLabel = "Zoom") { onZoom(s) },
                 contentAlignment = Alignment.Center,
-            ) { Text(if (on) label(z) + "×" else label(s), color = if (on) Yellow else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            ) { Text(if (on) label(z) + "×" else label(s), color = if (on) Yellow else Paper, style = Label, maxLines = 1) }
         }
     }
 }
@@ -504,7 +564,7 @@ private fun Overlay(ui: CameraUi, pose: Pose?, mirrored: Boolean, actions: Camer
             pose?.let { p ->
                 val box = if (p.group == PoseGroup.CLOSE) Rect(inside.left, inside.top + h * 0.12f, inside.right, inside.bottom)
                 else Rect(inside.left + w * 0.05f, inside.top + h * 0.14f, inside.right - w * 0.05f, inside.bottom - h * 0.06f)
-                pose(p, mirrored, box, Color.White.copy(alpha = 0.9f))
+                pose(p, mirrored, box, Paper.copy(alpha = 0.9f))
             }
             level(ui.view.rollDegrees)
             val drag = own
@@ -517,20 +577,15 @@ private fun Overlay(ui: CameraUi, pose: Pose?, mirrored: Boolean, actions: Camer
                 guide(ui, measurer, dash, sweep)
             }
         }
-        if (pose != null && ui.view.phase != Phase.GUIDING) Text(
-            pose.tip, Modifier.align(Alignment.TopCenter).padding(10.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
-            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+        if (pose != null && ui.view.phase != Phase.GUIDING) OnPhoto(
+            pose.tip, Modifier.align(Alignment.TopCenter).padding(10.dp),
         )
-        if (ui.hasMore && ui.view.phase == Phase.GUIDING) {
-            Row(
-                Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
-                    .clickable(onClick = actions.next).padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Anderer Vorschlag", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.size(6.dp))
-                Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            }
+        if (ui.hasMore && ui.view.phase == Phase.GUIDING) Row(
+            Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp).clip(Corner).background(Ink.copy(alpha = 0.72f)).clickable(onClick = actions.next).padding(horizontal = 14.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+        ) {
+            Text("Anderer Vorschlag", style = Label)
+            Icon(Icons.Rounded.SkipNext, null, tint = Paper, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -564,7 +619,7 @@ private fun DrawScope.grid(r: Rect, grid: Grid, heart: Pair<Float, Float>?, alph
             l.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(r.left + x * r.width, r.top + y * r.height) else lineTo(r.left + x * r.width, r.top + y * r.height) }
         }
         drawPath(path, Color.Black.copy(alpha = alpha * 0.35f), style = Stroke(2.5.dp.toPx()))
-        drawPath(path, Color.White.copy(alpha = alpha), style = Stroke(1.dp.toPx()))
+        drawPath(path, Paper.copy(alpha = alpha), style = Stroke(1.dp.toPx()))
     }
 }
 
@@ -580,13 +635,13 @@ private fun DrawScope.leading(ui: CameraUi, grow: Float, dash: Float) {
         val b = a + (at(l.x2, l.y2) - a) * part
         val effect = PathEffect.dashPathEffect(floatArrayOf(seg, seg), if (l.level) 0f else -dash * 2 * seg)
         drawLine(Color.Black.copy(alpha = 0.35f), a, b, 4.5.dp.toPx(), StrokeCap.Round, effect)
-        drawLine(Color.White, a, b, 2.5.dp.toPx(), StrokeCap.Round, effect)
+        drawLine(Paper, a, b, 2.5.dp.toPx(), StrokeCap.Round, effect)
         if (!l.level && (b - a).getDistance() > 1f) {
             val back = (a - b) / (b - a).getDistance() * 13.dp.toPx()
             for (side in floatArrayOf(-0.5f, 0.5f)) {
                 val tip = b + Offset(back.x - side * 1.2f * back.y, back.y + side * 1.2f * back.x)
                 drawLine(Color.Black.copy(alpha = 0.35f), b, tip, 4.5.dp.toPx(), StrokeCap.Round)
-                drawLine(Color.White, b, tip, 2.5.dp.toPx(), StrokeCap.Round)
+                drawLine(Paper, b, tip, 2.5.dp.toPx(), StrokeCap.Round)
             }
         }
     }
@@ -605,7 +660,7 @@ private fun DrawScope.level(roll: Float) {
 }
 
 private fun DrawScope.frameBox(topLeft: Offset, s: Size, alpha: Float, color: Color) {
-    val r = CornerRadius(12.dp.toPx())
+    val r = CornerRadius(4.dp.toPx())
     // Leichter Schein, damit der Rahmen auch vor hellem Himmel sichtbar ist
     drawRoundRect(color.copy(alpha = 0.16f * alpha), topLeft, s, r, Stroke(12.dp.toPx()))
     drawRoundRect(Color.Black.copy(alpha = 0.25f * alpha), topLeft, s, r, Stroke(5.dp.toPx()))
@@ -634,7 +689,7 @@ private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, s
     val target = Offset(center.x * (1 + v.x), center.y * (1 + v.y))
     val label = ui.name ?: motifText(ui.motif)
     fun text(at: Offset, color: Color, centered: Boolean) {
-        val t = measurer.measure(label, TextStyle(color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+        val t = measurer.measure(label, Label.copy(color = color))
         val x = if (centered) at.x - t.size.width / 2 else at.x
         val p = Offset(x.coerceIn(8f, max(8f, size.width - t.size.width - 8f)), at.y)
         val pad = 6.dp.toPx()
@@ -666,6 +721,10 @@ private fun DrawScope.guide(ui: CameraUi, measurer: TextMeasurer, dash: Float, s
         drawCircle(c, 6.dp.toPx(), target)
         if (v.phase != Phase.READY) drawLine(c, center, target, 2.dp.toPx(), StrokeCap.Round)
         text(target + Offset(16.dp.toPx(), -9.dp.toPx()), c, false)
-        if (v.phase == Phase.READY) drawRoundRect(c, Offset.Zero, size, CornerRadius(18.dp.toPx()), Stroke(5.dp.toPx()))
+        // Volltreffer: das ganze Bild wird mit dem Stift umrandet
+        if (v.phase == Phase.READY) {
+            val i = 6.dp.toPx()
+            handStroke(handFrame(Rect(i, i, size.width - i, size.height - i), 5.dp.toPx()), fill, Green, 4.5.dp)
+        }
     }
 }

@@ -63,7 +63,7 @@ class CleanupTest {
             log += "$what ${m.name}"
             ui = ui.copy(rest = ui.rest!!.drop(1), canUndo = true)
         }
-        rule.setContent {
+        rule.show {
             SortScreen(ui, { photo }, { false }, SortActions(keep = { next("behalten", it) }, discard = { next("weg", it); ui = ui.copy(queued = 1, queuedSize = it.size) }, revise = { log += "neu ${it.name}" }))
         }
         val card = rule.onNodeWithContentDescription("Wischkarte")
@@ -100,14 +100,14 @@ class CleanupTest {
         var ui by mutableStateOf(SortUi(Gallery.Access.SOME, rest = all, albums = albums, total = 4))
         var settings = 0
         var picked: String? = null
-        rule.setContent { SortScreen(ui, { photo }, { false }, SortActions(settings = { settings++ }, album = { picked = it })) }
+        rule.show { SortScreen(ui, { photo }, { false }, SortActions(settings = { settings++ }, album = { picked = it })) }
         shot("43_teilfreigabe")
         rule.onNodeWithText("Einstellungen öffnen").performClick()
         assertEquals(1, settings)
         rule.onNodeWithText("Mit diesen Fotos weitermachen").performClick()
         rule.onNodeWithContentDescription("Wischkarte").assertExists()
         ui = ui.copy(access = Gallery.Access.ALL)
-        rule.onNodeWithText("Alle Alben").performScrollTo().performClick()
+        rule.onNodeWithText("Alle Alben").performClick()
         rule.onNodeWithText("WhatsApp Images").performClick()
         assertEquals("WhatsApp Images", picked)
     }
@@ -126,7 +126,7 @@ class CleanupTest {
         val fresh = Fresh(listOf(Look.HERBST to 0.7f, Look.FILM to 0.8f, Look.AUTO to 0.9f), Fresh.Crop(0f, 0f, 1.2f, Frame.centered(0.5f, 0.5f, 1 / 1.2f)), Mood.SKY)
         var ui by mutableStateOf(ReviseUi(media(1), photo, after, fresh, Edit(straight = false)))
         val decided = mutableListOf<Boolean>()
-        rule.setContent { ReviseScreen(ui, ReviseActions(edit = { ui = ui.copy(edit = it) }, decide = { decided += it })) }
+        rule.show { ReviseScreen(ui, ReviseActions(edit = { ui = ui.copy(edit = it) }, decide = { decided += it })) }
         shot("41_vergleich")
         rule.onNodeWithText("Passend für: Himmel").assertExists()
         fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.left
@@ -150,7 +150,7 @@ class CleanupTest {
     @Test
     fun papierkorb() {
         var emptied = 0
-        rule.setContent { TrashScreen(listOf(Gallery.Gone(media(1).uri, 4_100_000, 1), Gallery.Gone(media(2).uri, 96_000_000, 1)), {}, { emptied++ }, {}) }
+        rule.show { TrashScreen(listOf(Gallery.Gone(media(1).uri, 4_100_000, 1), Gallery.Gone(media(2).uri, 96_000_000, 1)), {}, { emptied++ }, {}) }
         shot("42_papierkorb")
         rule.onNodeWithText("Endgültig löschen, 100 MB frei").performClick()
         assertEquals(1, emptied)

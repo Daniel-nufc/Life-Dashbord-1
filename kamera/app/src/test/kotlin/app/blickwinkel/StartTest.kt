@@ -2,6 +2,7 @@ package app.blickwinkel
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.content.pm.PackageManager
 import org.junit.Assert.assertFalse
@@ -18,6 +19,8 @@ class StartTest {
 
     @Test
     fun `startet ohne Kamera-Erlaubnis mit Erklärung`() {
+        rule.onNodeWithText("Den Ausschnitt finde ich.", substring = true).assertExists()
+        rule.onNodeWithText("Kamera erlauben und los").performClick()
         rule.onNodeWithText("Ohne Kamera geht es nicht").assertExists()
     }
 
