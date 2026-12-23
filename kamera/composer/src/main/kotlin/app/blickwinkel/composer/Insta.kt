@@ -12,6 +12,8 @@ data class Proposal(
     val blur: Float = 0f,
     /** Zuschnitt und Farben nach einem Vorbild. */
     val model: Boolean = false,
+    /** Farben eines anderen Fotos statt [look]. */
+    val palette: Palette? = null,
 )
 
 /** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */
@@ -101,11 +103,12 @@ fun turnBetween(a: FloatArray, b: FloatArray): Float {
 
 /**
  * Sucht aus einer kurzen Serie das beste Bild: das schärfste, aber nur wenn der Ausschnitt noch stimmt
- * und es deutlich schärfer ist als das erste. [turns]: Drehung gegenüber dem ersten Bild in Grad.
+ * und es deutlich besser ist als das erste. [turns]: Drehung gegenüber dem ersten Bild in Grad. [closed]: siehe [blinks].
  */
-fun bestShot(sharpness: List<Float>, turns: List<Float>, zoom: Float): Int {
-    val best = sharpness.indices.filter { turns[it] < 2f / max(zoom, 1f) }.maxByOrNull { sharpness[it] } ?: return 0
-    return if (sharpness[best] > sharpness[0] * 1.08f) best else 0
+fun bestShot(sharpness: List<Float>, turns: List<Float>, zoom: Float, closed: List<Float> = sharpness.map { 0f }): Int {
+    val worth = sharpness.indices.map { sharpness[it] * (1 - 0.6f * closed[it]) }
+    val best = worth.indices.filter { turns[it] < 2f / max(zoom, 1f) }.maxByOrNull { worth[it] } ?: return 0
+    return if (worth[best] > worth[0] * 1.08f) best else 0
 }
 
 /** Wie scharf ist das Bild? Es zählen die schärfsten Stellen, denn der Hintergrund darf unscharf sein. */

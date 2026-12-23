@@ -40,6 +40,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,7 +52,7 @@ private const val LOOK_AHEAD = 6
 private const val MAX_ASK = 1000
 
 @Composable
-fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
+fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: suspend (List<Media>) -> Int = { 0 }) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -74,6 +76,10 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     var revising by remember { mutableStateOf<Media?>(null) }
     var inTrash by remember { mutableStateOf(false) }
     var doubles by remember { mutableStateOf<DoublesUi?>(null) }
+    var series by remember { mutableStateOf<SeriesUi?>(null) }
+    var lastSeries by remember { mutableStateOf<Decided?>(null) }
+    var deciding by remember { mutableStateOf<Job?>(null) }
+    var learning by remember { mutableStateOf<Job?>(null) }
     var recount by remember { mutableIntStateOf(0) }
     val pictures = remember { LruCache<String, Bitmap>(6) }
     val albums by produceState(emptyList<Album>(), open) { value = withContext(Dispatchers.Default) { Gallery.albums(open.orEmpty()) } }
@@ -111,9 +117,26 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         open = all
     }
 
-    val counting = doubles != null
+    val searching = series != null
+    LaunchedEffect(searching, access) {
+        if (!searching || series?.all != null) return@LaunchedEffect
+        val all = runCatching { Gallery.closeOnes(context) { n, of -> scope.launch { series?.let { if (it.all == null && n >= it.done) series = it.copy(done = n, of = of) } } } }
+        ensureActive()
+        series = series?.copy(all = all.getOrDefault(emptyList()))
+        if (all.isFailure) Toast.makeText(context, "Die Suche hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+    }
+    val first = series?.all?.firstOrNull()
+    LaunchedEffect(first) {
+        if (first == null || series?.stay != null) return@LaunchedEffect
+        val uri = first[best(first).coerceIn(first.indices)].uri
+        // Favoriten und schon Behaltenes bleiben, das hat man sich selbst ausgesucht
+        val settled = Gallery.settled(context)
+        series = series?.copy(stay = first.filter { it.favorite || it.uri.toString() in settled }.mapTo(HashSet()) { it.uri } + uri, best = uri)
+    }
+
+    val counting = doubles != null && series == null
     LaunchedEffect(counting, recount, access) {
-        if (!counting) return@LaunchedEffect
+        if (!counting || doubles?.all != null) return@LaunchedEffect
         doubles = DoublesUi(spared = Gallery.allStay(context))
         val all = runCatching { Gallery.doubles(context) { n, of -> scope.launch { doubles?.let { if (it.all == null && n >= it.done) doubles = it.copy(done = n, of = of) } } } }
         ensureActive()
@@ -185,6 +208,13 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     }
     fun more(n: Int) = if (n > MAX_ASK) " Es sind noch ${n - MAX_ASK} übrig, tippe noch mal." else ""
 
+    /** Fehlt inzwischen etwas, wird die Liste angepasst; aus einem einzelnen Foto ist keine Serie mehr zu machen. */
+    fun trimSeries(gone: Set<Uri>) {
+        val now = series ?: return
+        val all = now.all?.map { s -> s.filter { it.uri !in gone } }?.filter { it.size > 1 } ?: return
+        series = if (all.firstOrNull() == now.all.firstOrNull()) now.copy(all = all) else SeriesUi(all, canUndo = now.canUndo)
+    }
+
     /** Alles Aussortierte in den Papierkorb, nach der Rückfrage von Android. */
     fun toTrash() {
         val all = queue.take(MAX_ASK)
@@ -192,10 +222,13 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         ask({
             // Zuerst, sonst ließe sich etwas zurücknehmen, das schon im Papierkorb liegt
             history.clear()
+            lastSeries = null
+            series = series?.copy(canUndo = false)
             inQueue = false
             // Was Android nicht wegbekommen hat, bleibt aussortiert und kommt nicht wieder zum Wischen
             val (stuck, gone) = Gallery.stuck(context, all).let { s -> all.partition { it.uri in s } }
             Gallery.trashed(context, gone)
+            trimSeries(gone.mapTo(HashSet()) { it.uri })
             if (stuck.isNotEmpty() || rest.isNotEmpty()) Toast.makeText(context, (if (stuck.isEmpty()) "Erledigt." else "${stuck.size} ließen sich nicht löschen und bleiben aussortiert.") + rest, Toast.LENGTH_LONG).show()
         }) {
             Gallery.pending(context, all)
@@ -216,6 +249,57 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         refresh()
         // Was schon bereitliegt, könnte dasselbe Bild sein
         if (!keep) rest?.take(LOOK_AHEAD).orEmpty().filter { it.uri in checked }.forEach { sift(it, prints[it.uri]) }
+    }
+
+    /** Die vorderste Serie ist entschieden: Was bleibt, gilt als behalten, der Rest wird vorgemerkt. */
+    fun decideSeries(all: Boolean) {
+        val now = series ?: return
+        val these = now.all?.firstOrNull() ?: return
+        val stay = if (all) these.mapTo(HashSet()) { it.uri } else now.stay ?: return
+        if (after != null || deciding?.isActive == true) return
+        deciding = scope.launch(Dispatchers.Main.immediate) {
+            val (keep, away) = these.partition { it.uri in stay }
+            // Bevor der Rest geht, muss sicher sein, dass das Behaltene wirklich noch da ist
+            val there = withContext(Dispatchers.IO) { Gallery.where(context, keep.map { it.uri }) }
+            val lost = there.filterValues { it != Gallery.Where.GALLERY }.keys
+            if (away.isNotEmpty() && lost.isNotEmpty()) {
+                trimSeries(lost)
+                Toast.makeText(context, "In der Galerie hat sich etwas geändert. Schau noch mal.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            learning?.join()
+            val kept = Gallery.settled(context).let { s -> these.filter { it.uri.toString() in s }.mapTo(HashSet()) { it.uri } }
+            history.clear()
+            Gallery.decide(context, keep.map { it.uri }, away)
+            val last = Decided(these, stay, kept)
+            lastSeries = last
+            series = SeriesUi(now.all.drop(1), canUndo = true)
+            refresh()
+            learning = scope.launch {
+                val found = these.map { m -> async { m to (prints[m.uri] ?: Print.of(context, m)) } }.awaitAll()
+                // Behaltenes zuletzt: Liegt dieselbe Datei zweimal in der Serie, zählt das. Ab hier ohne Unterbrechung, damit „Zurück“ alles oder nichts davon sieht
+                for ((m, p) in found.sortedBy { it.first.uri in stay }) if (p != null) {
+                    prints[m.uri] = p
+                    if (p.id !in last.before) last.before[p.id] = p to memory.kept(p)
+                    memory.add(m.uri, p, m.uri in stay)
+                    if (m.uri !in stay) Gallery.awayAgain(context, p.id)
+                }
+            }
+            // Ein schneller zweiter Tipp soll nicht die nächste Serie treffen
+            delay(350)
+        }
+    }
+
+    fun undoSeries() {
+        val last = lastSeries ?: return
+        if (after != null) return
+        deciding?.cancel()
+        learning?.cancel()
+        Gallery.undecide(context, last.these.map { it.uri }, last.kept)
+        last.before.values.forEach { (p, was) -> if (was == null) memory.drop(p) else memory.add(last.these.first().uri, p, was) }
+        lastSeries = null
+        series = SeriesUi(listOf(last.these) + series?.all.orEmpty(), last.stay.takeIf { it.size < last.these.size }, null)
+        refresh()
     }
 
     val current = revising
@@ -292,13 +376,13 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         else -> {
             BackHandler { go(Place.CAMERA) }
             SortScreen(
-                SortUi(access, pile, order, rest?.takeIf { r -> r.isEmpty() || r[0].uri in checked }, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0, rest?.firstOrNull()?.let { copies[it.uri]?.size } ?: 0, rest?.firstOrNull()?.uri in similar, doubles),
+                SortUi(access, pile, order, rest?.takeIf { r -> r.isEmpty() || r[0].uri in checked }, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0, rest?.firstOrNull()?.let { copies[it.uri]?.size } ?: 0, rest?.firstOrNull()?.uri in similar, doubles, series),
                 picture = { m ->
                     produceState(pictures[m.uri.toString()], m.uri) { if (value == null) value = Gallery.picture(context, m)?.also { pictures.put(m.uri.toString(), it) } }.value
                 },
                 motion = { m -> produceState(false, m.uri) { value = !m.video && Gallery.isMotionPhoto(context, m.uri) }.value },
                 SortActions(
-                    go = go, allow = { allow.launch(Gallery.permissions) }, pile = { doubles = null; pile = it; album = null }, order = {
+                    go = go, allow = { allow.launch(Gallery.permissions) }, pile = { if (series != null) reload++; doubles = null; series = null; pile = it; album = null }, order = {
                         Gallery.setOrder(context, it)
                         // Noch mal „Gemischt“ mischt neu
                         if (order == it) reload++ else order = it
@@ -323,7 +407,15 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                     },
                     toTrash = ::toTrash,
                     showQueue = { if (after == null) inQueue = true },
-                    doubles = { if (doubles == null) doubles = DoublesUi() },
+                    doubles = { if (doubles == null) { doubles = DoublesUi(); series = SeriesUi() } },
+                    close = { on ->
+                        if (on && series == null) series = SeriesUi()
+                        else if (!on && series != null) { series = null; doubles = DoublesUi(); reload++ }
+                    },
+                    series = SeriesActions(
+                        toggle = { m -> series?.stay?.let { s -> series = series?.copy(stay = if (m.uri in s) s - m.uri else s + m.uri) } },
+                        decide = ::decideSeries, undo = ::undoSeries,
+                    ),
                     spare = { d -> 
                         doubles = doubles?.let { it.copy(spared = if (d.id in it.spared) it.spared - d.id else it.spared + d.id) }?.also { Gallery.allStay(context, it.spared) }
                     },
@@ -334,6 +426,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                             val there = withContext(Dispatchers.IO) { Gallery.where(context, chosen.map { it.keep.uri }) }
                             val safe = chosen.filter { there[it.keep.uri] == Gallery.Where.GALLERY }
                             if (safe.size < chosen.size) {
+                                doubles = DoublesUi()
                                 recount++
                                 Toast.makeText(context, "In der Galerie hat sich etwas geändert. Ich vergleiche noch mal.", Toast.LENGTH_LONG).show()
                                 return@launch
@@ -377,6 +470,11 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
             )
         }
     }
+}
+
+/** Eine entschiedene Serie, um sie zurücknehmen zu können. [kept]: war schon vorher behalten. [before]: was das Gedächtnis über jeden Inhalt wusste. */
+private class Decided(val these: List<Media>, val stay: Set<Uri>, val kept: Set<Uri>) {
+    val before = HashMap<String, Pair<Print, Boolean?>>()
 }
 
 /** [onDone]: true = Original aussortieren, false = beide behalten. */

@@ -37,7 +37,7 @@ object Refresher {
         val exif = exifBlock(context.cacheDir, source(context, m.uri), m.time)
         val file = encode(context.cacheDir, picture, exif)
         try {
-            if (e.look == app.blickwinkel.composer.Look.ORIGINAL && e.cropZoom <= 1.001f && !worthIt(m.size, file.length())) throw NotSmaller()
+            if (e.plain && e.cropZoom <= 1.001f && !worthIt(m.size, file.length())) throw NotSmaller()
             Saved(insert(context, m, file), file.length())
         } finally {
             file.delete()

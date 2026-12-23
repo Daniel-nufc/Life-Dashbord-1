@@ -40,6 +40,7 @@ import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
 import app.blickwinkel.composer.MixColor
 import app.blickwinkel.composer.Mood
+import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.looksFor
@@ -163,6 +164,47 @@ class ScreenshotTest {
         assertFalse("noch nie gespeichert", Library.isSaved(context, original, Edit()))
         Library.saved(context, original, Edit(), android.net.Uri.parse("content://media/external/images/media/999"))
         assertFalse("Datei ist gelöscht", Library.isSaved(context, original, Edit()))
+    }
+
+    @Test
+    fun filterAusBild() {
+        val c = rule.activity
+        val evening = Palette.of(PhotoStore.rgb(runBlocking { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 300, 400, true), Look.ABENDROT) }))
+        val night = Palette.of(PhotoStore.rgb(runBlocking { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 300, 400, true), Look.EIS) }))
+        assertEquals("Eigener 1", Library.addFilter(c, evening).name)
+        assertEquals("Eigener 2", Library.addFilter(c, night).name)
+        assertEquals("Dasselbe Bild gibt keinen zweiten Filter", "Eigener 1", Library.addFilter(c, evening).name)
+        var own by mutableStateOf(Library.filters(c))
+        assertEquals(listOf("Eigener 2", "Eigener 1"), own.map { it.name })
+        val small = Bitmap.createScaledBitmap(photo, 200, 266, true)
+        val looks = runBlocking { Look.entries.associateWith { PhotoStore.applyLook(small, it) } }
+        val images = runBlocking { own.associateWith { PhotoStore.applyLook(small, Look.AUTO, palette = it.palette) } }
+        var edit by mutableStateOf(Edit(format = Format.POST))
+        val room = Darkroom(photo, null, info)
+        var shown by mutableStateOf(runBlocking { room.render(edit) })
+        val auto = shown
+        var asked = 0
+        rule.show {
+            ResultScreen(shown, photo, looks, emptyList(), edit, true, false, null, { edit = it }, ResultActions(own = OwnFilters(own.map { it to images[it] }, add = { asked++ }, remove = { Library.removeFilter(c, it); own = Library.filters(c) })))
+        }
+        rule.onNodeWithText("Filter").performClick()
+        rule.onNodeWithText("Aus Bild").performClick()
+        assertEquals(1, asked)
+        rule.onNodeWithText("Eigener 1").performClick()
+        assertEquals(evening, edit.palette)
+        assertEquals(edit, Edit.decode(edit.encode()))
+        shown = runBlocking { room.render(edit) }
+        assertFalse("Der eigene Filter muss zu sehen sein", shown.sameAs(auto))
+        shot("48_eigene_filter")
+        // Ein fertiger Filter löst den eigenen ab
+        rule.onNodeWithText("Gold").performSemanticsAction(SemanticsActions.OnClick)
+        assertNull(edit.palette)
+        rule.onNodeWithText("Eigener 1").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Eigener 1").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Löschen").performClick()
+        rule.onNodeWithText("Eigener 1").assertDoesNotExist()
+        assertEquals("Das Foto behält ihn", evening, edit.palette)
+        assertEquals(listOf("Eigener 2"), Library.filters(c).map { it.name })
     }
 
     @Test
@@ -304,7 +346,17 @@ class ScreenshotTest {
         // Serie: ein verwackeltes Bild hat weniger Schärfe
         fun file(b: Bitmap) = File.createTempFile("serie", ".jpg").apply { outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
         val soft = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(big, 300, 400, true), 2400, 3200, true)
-        assertTrue(PhotoStore.sharpnessOf(file(big)) > PhotoStore.sharpnessOf(file(soft)))
+        val (sharp, closed) = PhotoStore.judge(2, null, true) { PhotoStore.half(listOf(file(big), file(soft))[it]) }
+        assertTrue(sharp[0] > sharp[1])
+        assertEquals(listOf(0f, 0f), closed)
+        // Die Kamera legt Hochkant-Fotos quer ab, für die Gesichter müssen sie aufrecht sein
+        val lying = file(Bitmap.createBitmap(small, 0, 0, 600, 800, android.graphics.Matrix().apply { postRotate(-90f) }, false))
+        androidx.exifinterface.media.ExifInterface(lying.path).apply { setAttribute("Orientation", "6"); saveAttributes() }
+        val up = PhotoStore.half(lying)
+        val want = PhotoStore.half(file(small))
+        assertEquals(300 to 400, up.width to up.height)
+        fun luma(p: Int) = (p shr 16 and 255) + (p shr 8 and 255) + (p and 255)
+        assertTrue(up.pixels.indices.map { kotlin.math.abs(luma(up.pixels[it]) - luma(want.pixels[it])) / 3 }.average() < 6)
     }
 
     @Test

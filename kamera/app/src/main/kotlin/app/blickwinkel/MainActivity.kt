@@ -57,6 +57,7 @@ import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import java.util.Date
@@ -312,7 +313,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
         null -> Unit
     }
     if (place == Place.SORT) {
-        CleanupRoute(engine::freshen, ::go)
+        CleanupRoute(engine::freshen, ::go, engine::best)
         return
     }
     if (place == Place.PHOTOS) {
@@ -448,6 +449,31 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
     }
+    var own by remember { mutableStateOf(Library.filters(context)) }
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), raw, own, edit.straight, edit.format, edit.turns, edit.flip) {
+        val r = raw ?: return@produceState
+        if (own.isEmpty()) return@produceState
+        val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
+        val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
+        for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette))
+    }
+    var learning by remember { mutableStateOf(false) }
+    val learn = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
+        if (from != null) scope.launch {
+            learning = true
+            try {
+                val f = Library.addFilter(context, withContext(Dispatchers.Default) { Palette.of(PhotoStore.rgb(PhotoStore.load(context, from, 700))) })
+                own = Library.filters(context)
+                edit = edit.use(f.palette)
+                Toast.makeText(context, "Gespeichert als „${f.name}“. Noch mal antippen, um ihn zu löschen.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Toast.makeText(context, "Das Bild ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+            } finally {
+                learning = false
+            }
+        }
+    }
     // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
     val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
     val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, raw, edit.straight, edit.turns, edit.flip) {
@@ -461,12 +487,12 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         val found = listOfNotNull(model) + propose(b, target)
         // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
         if (isNew && found.isNotEmpty()) {
-            if (edit.look == Look.AUTO && edit.amount == 1f) edit = edit.lookOf(found.first())
+            if (edit.look == Look.AUTO && edit.palette == null && edit.amount == 1f) edit = edit.lookOf(found.first())
             isNew = false
             Library.saveEdit(context, uri, edit)
             Library.chosen(context, uri)
         }
-        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount) }
+        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette) }
     }
     // Hebt sich das Motiv klar ab, gibt es die Empfehlung noch einmal mit unscharfem Hintergrund
     val deep by produceState<Pair<Proposal, Bitmap>?>(null, ready, layers) {
@@ -549,6 +575,14 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             focus = raw?.takeIf { layers != null }?.let { r ->
                 { x, y -> edit.original(x, y, r.width, r.height).let { (u, v) -> edit = edit.copy(focusX = u, focusY = v, blur = if (edit.blur > 0f) edit.blur else 0.6f) } }
             },
+            own = OwnFilters(
+                own.map { it to ownPreviews[it] }, learning,
+                add = { learn.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                remove = { f ->
+                    Library.removeFilter(context, f)
+                    own = Library.filters(context)
+                },
+            ),
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
         ),
     )

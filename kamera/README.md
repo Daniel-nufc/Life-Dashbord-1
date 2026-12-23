@@ -65,11 +65,13 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 - **Eigenes Vorbild:** aus der Galerie oder über „Teilen“ aus einer anderen App (`ACTION_SEND`). `Templates.add` schneidet auf 3:4 um die Person, stellt sie frei und merkt sich die Haltung.
 - **In der Kamera:** Foto, nur Person oder Umriss, Deckkraft, Spiegeln. `CameraEngine.track` vergleicht etwa siebenmal pro Sekunde, `coach` nennt immer nur das Wichtigste. Links und rechts gelten **aus Sicht der Person**; Selfie-Kamera und Rückenansicht drehen das um (`BodyTest`). Mit Vorbild ist die automatische Suche aus.
 - **„Allein“:** Handy hinstellen, Stimme (Sprachausgabe des Handys, ohne Deutsch nur Piepen und großer Text) führt in die Pose, 3-2-1, drei Runden mit je drei Bildern und kleinen Abwandlungen. Ist 60 Sekunden niemand da, hört es auf, und ohne Person im Bild wird nie ausgelöst. Die Bilder liegen bis zur Auswahl nur in der App (`files/allein`, mit Angaben daneben; beendet Android die App, kommt die Auswahl beim nächsten Start), das schärfste mit der besten Haltung steht vorn, danach öffnet sich gleich der Editor.
-- **„Vorbild“ unter Ideen:** gleicher Platz und gleiche Größe wie auf dem Vorbild (`align`), dazu der Filter, der dessen Farben am nächsten kommt (`lookLike`). Schwarz-Weiß nur bei farblosem Vorbild.
+- **„Vorbild“ unter Ideen:** gleicher Platz und gleiche Größe wie auf dem Vorbild (`align`), dazu die Farben des Vorbilds selbst (`Palette`). Schwarz-Weiß nur bei farblosem Vorbild.
 
 ## Modelle (`app/src/main/assets`)
 | Datei | Modell | Lizenz |
 |---|---|---|
+| `face.onnx` | YuNet 2023mar (OpenCV Zoo) | MIT |
+| `facepoints.onnx`, `facetraits.onnx` | MediaPipe Face Landmarker, 478 Punkte und Gesichtsausdruck | Apache 2.0 |
 | `body.onnx` | MoveNet SinglePose Lightning, huggingface.co/Xenova/movenet-singlepose-lightning | Apache 2.0 |
 | `person.onnx` | MODNet (halbe Genauigkeit), huggingface.co/Xenova/modnet; die 8-Bit-Fassung schneidet Löcher in dunkle Kleidung | Apache 2.0 |
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
@@ -102,7 +104,9 @@ Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder
 Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
 - **Reiter „Ideen“**: vier Versionen zum Antippen. `Composer.propose` sucht einen weiten und einen nahen Ausschnitt (4:5, außer beim Fotografieren war 1:1 oder 9:16 gewählt), `looksFor` wählt vier Filter passend zur Stimmung (`Look.traits`: Nacht, goldenes Licht, Himmel, Grün, Menschen, Stadt).
 - **Insta-Knopf**: `PhotoStore.forInstagram` verkleinert auf 1080 Punkte Breite und schärft leicht nach (`sharpen`). „Speichern“ und „Teilen“ behalten die volle Größe.
-- **Serie**: Beim Auslösen entstehen bis zu drei Bilder in höchstens 0,9 s, `bestShot` nimmt das schärfste, dessen Ausschnitt noch stimmt. Nur ein Bild bei Blitz, RAW und langer Belichtung. Geschlossene Augen erkennt die App nicht (bräuchte ein weiteres Modell).
+- **Serie**: Beim Auslösen entstehen bis zu drei Bilder in höchstens 0,9 s, `bestShot` nimmt das beste, dessen Ausschnitt noch stimmt: bei Menschen zählt die Schärfe im Gesicht, und offene Augen gehen vor. Nur ein Bild bei Blitz, RAW und langer Belichtung.
+- **Augen** (`Face.kt`): YuNet findet Gesichter, zwei Netze aus MediaPipe lesen die Lider. Der Wert ist auch bei Lachen, Brille und Blick nach unten hoch, darum vergleicht `blinks` jedes Gesicht nur mit seiner offensten Aufnahme derselben Serie. Bei Profil sagt es nichts. Gilt auch für die Auswahl nach „Allein“ (`rank`).
+- **Filter „Aus Bild“** (`Palette.kt`): Farben eines beliebigen Bilds oder Bildschirmfotos übernehmen (Monge-Kantorowitsch in OkLab, selbst geschrieben; der Code der Autoren ist GPL und wurde nicht benutzt). Haut wird nur halb umgefärbt, Helligkeit zu 60 %. Abstand zur Vorlage auf 40 Fotos: ohne Filter 23,7, ähnlichster fertiger Filter 14,8, so 10,2. Messen mit `-Pfaces.dir=… -Pphotos.out=…`.
 - **Tipps** (`tipFor`): Gegenlicht, tiefer gehen, näher ran, zurück, ruhig halten. Immer nur einer, bei gewählter Pose keiner.
 - Filter-Auswahl prüfen: `gradle :composer:test --tests '*PhotoLab.insta' -Pinsta.dir=/fotos -Pphotos.out=/ergebnis`
 
@@ -111,6 +115,7 @@ Daniels Ziel: richtig starke Fotos für Instagram, möglichst ohne Regler.
 - **Doppelte (seit 1.6, `DoublesScreen.kt`, `Gallery.doubles`):** vergleicht in der ganzen Galerie alle Dateien gleicher Größe Byte für Byte. Eins bleibt (Favorit, dann Kamera-Album, Chat-Kopien nur zur Not), der Rest geht nach Androids Rückfrage in den Papierkorb, höchstens 1000 auf einmal.
 - Nach Androids „erledigt“ wird nachgesehen (`Gallery.where`: in der Galerie, im Papierkorb oder weg). Was noch da ist, bleibt aussortiert.
 - **Zurückgeholtes ist sicher:** Vor „Endgültig löschen“ und vor „Doppelte“ wird direkt nachgesehen. Was in der Samsung-Galerie zurückgeholt wurde, gilt als behalten. Zurückgeholtes, Favoriten und das, was bei „Doppelte“ übrig bleibt, werden nie von selbst aussortiert (`SPARED`).
+- **„Fast gleich“** unter „Doppelte“ (`Series.kt`, `Gallery.closeOnes`, `SeriesBody`): Fotos, die höchstens zwei Minuten auseinander liegen und fast dasselbe zeigen, kommen als Serie dran. Verglichen werden 16 × 16 Helligkeiten ohne groben Verlauf plus Farbtöpfe, auch mit dem ersten Bild der Serie. An 213 Fotos: noch einmal abgedrückt erkannt in 97 %, Verschiedenes verwechselt in 0,8 % (messen mit `-Pseries.dir=…`). Vorgeschlagen wird das schärfste mit offenen Augen (`CameraEngine.best`), Favoriten bleiben immer. Auch hier wird nur vorgemerkt.
 - „Ansehen“ neben dem Papierkorb-Knopf zeigt alles Aussortierte, Antippen holt es zurück.
 Daniels Handy ist voll. Unten „Aufräumen“: `Gallery.kt` (Galerie lesen, Merkliste, Papierkorb), `Refresher.kt` (klein speichern), `CleanupScreen.kt` (Oberfläche), `CleanupRoute.kt` (Ablauf).
 - Links wischen = vormerken, rechts = behalten (kommt nicht wieder). Fotos, Screenshots, Videos; Reihenfolge wählbar (größte, gemischt, neueste, älteste) und bleibt gespeichert. Vorgemerktes geht gesammelt per `createTrashRequest` in den Papierkorb, **frei wird der Platz erst durch „Endgültig löschen“** oder nach 30 Tagen.
@@ -146,6 +151,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.7: offene Augen in Serien, Filter „Aus Bild“, „Fast gleich“ beim Aufräumen. Auf dem Gerät noch nicht geprüft, vor allem wie lange die Auswahl nach dem Auslösen jetzt dauert und wie schnell die Suche nach Serien in einer großen Galerie ist.
 Version 1.6: „Doppelte“ unter Aufräumen, „Neu suchen“ zeigt etwas anderes statt derselben Stelle, dazu gut 25 Fehler aus einer gegenseitigen Prüfung in zwei Durchgängen. Auf dem Gerät noch nicht geprüft.
 **Fehler in 1.5:** Nach dem Papierkorb meldete die App wohl „ließen sich nicht löschen“. Android findet eine Datei unter ihrer Nummer auch im Papierkorb, die nachgestellte Galerie im Test nicht. 1.6 erkennt solche Fälle beim Öffnen und trägt sie nach.
 Version 1.5: Aufräumen zeigt kein Foto mehr zweimal. Daniel bekam dasselbe Foto fünfmal, obwohl es schon gelöscht war. Bis 1.4 merkte sich die App nur die Nummer der Datei, nicht das Bild, und prüfte nicht, ob Android wirklich gelöscht hat. Auf dem Gerät noch nicht bestätigt, welche der beiden Ursachen es war.

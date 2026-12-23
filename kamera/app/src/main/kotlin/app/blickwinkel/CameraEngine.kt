@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import app.blickwinkel.composer.Composer
+import app.blickwinkel.composer.FaceReader
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
@@ -60,7 +61,6 @@ import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.Session
 import app.blickwinkel.composer.align
 import app.blickwinkel.composer.coach
-import app.blickwinkel.composer.lookLike
 import app.blickwinkel.composer.rank
 import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
@@ -69,6 +69,7 @@ import app.blickwinkel.composer.withAuto
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
@@ -97,7 +98,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -224,6 +228,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var target: Body? = null
     private var trackedAt = 0L
     private var finder: BodyFinder? = null
+    private var reader: FaceReader? = null
+    private val looking = Mutex()
+    private var closed = false
     private var session: Session? = null
     private var voice: Voice? = null
     private val soloShots = mutableListOf<Take>()
@@ -645,7 +652,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 log("Auswahl", e)
                 images.map { 0f }
             }
-            rank(match, images.map { runCatching { PhotoStore.sharpnessOf(it.first.file) }.getOrDefault(0f) }).map { i ->
+            val (sharp, closed) = try {
+                judge(images.size) { PhotoStore.half(images[it].first.file) }
+            } catch (e: Exception) {
+                log("Augen", e)
+                images.map { 0f } to images.map { 0f }
+            }
+            rank(match, sharp, closed).map { i ->
                 images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }, t.template, t.flip, t.format) }
             }
         }
@@ -680,12 +693,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try {
             val model = Templates.photo(context, t) ?: return@withContext null
             val img = PhotoStore.rgb(photo)
-            val (look, amount) = lookLike(img, PhotoStore.rgb(model))
             val upright = kotlin.math.abs(photo.width / photo.height.toFloat() - Format.CLASSIC.ratio) < 0.03f
             val want = t.body?.let { if (flip) it.mirrored() else it }
             val me = if (upright && want != null) BodyFinder(files, 4).use { it.find(img) } else null
             val (x, y, zoom) = if (want != null && me != null) align(want, me) else Triple(0f, 0f, 1f)
-            Proposal(look, amount, Format.CLASSIC, x, y, zoom, model = true)
+            Proposal(Look.AUTO, Edit.OWN_AMOUNT, Format.CLASSIC, x, y, zoom, model = true, palette = Palette.of(PhotoStore.rgb(model)))
         } catch (e: Exception) {
             log("Wie das Vorbild", e)
             null
@@ -1125,6 +1137,28 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Der Gesichtsleser verträgt immer nur eine Aufgabe. */
+    private suspend fun judge(count: Int, quick: Boolean = false, load: suspend (Int) -> RgbImage) = looking.withLock { PhotoStore.judge(count, faces(), quick, load) }
+
+    /** Das beste aus einer Reihe fast gleicher Fotos der Galerie: scharf und mit offenen Augen. */
+    suspend fun best(photos: List<Media>): Int = withContext(Dispatchers.Default) {
+        try {
+            val (sharp, closed) = judge(photos.size) { i -> PhotoStore.load(context, photos[i].uri, 1800).let { b -> PhotoStore.rgb(b).also { b.recycle() } } }
+            rank(photos.map { 0f }, sharp, closed).first()
+        } catch (e: Exception) {
+            log("Beste der Serie", e)
+            0
+        }
+    }
+
+    /** Erst beim ersten Bild mit Menschen nötig; fehlt etwas, zählt nur die Schärfe. */
+    private fun faces(): FaceReader? = if (closed) null else reader ?: try {
+        FaceReader(files).also { reader = it }
+    } catch (e: Throwable) {
+        log("Gesichter", e)
+        null
+    }
+
     /** Nimmt bis zu drei Bilder kurz hintereinander auf und liefert das beste. Es reicht, wenn das erste gelingt. */
     private suspend fun series(cap: ImageCapture, meta: ImageCapture.Metadata, zoom: Float, before: FloatArray?): Pair<File, FloatArray?> {
         val folder = File(context.cacheDir, "serie")
@@ -1150,7 +1184,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val best = if (takes.size == 1) 0 else withContext(Dispatchers.Default) {
             try {
                 val turns = takes.map { t -> t.pose?.let { p -> first?.let { turnBetween(it, p) } } ?: 0f }
-                bestShot(takes.map { PhotoStore.sharpnessOf(it.file) }, turns, zoom)
+                val (sharp, closed) = judge(takes.size, quick = true) { PhotoStore.half(takes[it].file) }
+                bestShot(sharp, turns, zoom, closed)
             } catch (e: Exception) {
                 log("Schärfe", e)
                 0
@@ -1210,6 +1245,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         worker.execute {
             finder?.close()
             finder = null
+            // Nicht mitten in einer Auswertung wegnehmen
+            runBlocking {
+                looking.withLock {
+                    closed = true
+                    reader?.close()
+                    reader = null
+                }
+            }
         }
         worker.shutdown()
     }

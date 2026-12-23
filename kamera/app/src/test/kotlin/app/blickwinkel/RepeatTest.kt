@@ -115,10 +115,10 @@ class RepeatTest {
 
     private val photo: Bitmap by lazy { Bitmap.createScaledBitmap(BitmapFactory.decodeFile(System.getProperty("photo")), 600, 800, true) }
 
-    private fun add(id: Long, b: Bitmap, folder: String = "DCIM/Camera/", quality: Int = 92) {
+    private fun add(id: Long, b: Bitmap, folder: String = "DCIM/Camera/", quality: Int = 92, time: Long = 1_760_000_000_000 + id * 86_400_000L) {
         val f = File(rule.activity.cacheDir, "f$id.jpg")
         f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }
-        gallery.items += FakeGallery.Item(id, f, folder, 1_760_000_000_000 + id * 86_400_000L)
+        gallery.items += FakeGallery.Item(id, f, folder, time)
     }
 
     private fun turned(d: Float) = Bitmap.createBitmap(photo, 0, 0, 600, 800, android.graphics.Matrix().apply { postRotate(d) }, true)
@@ -138,7 +138,7 @@ class RepeatTest {
                 }
             }
         }
-        rule.show { CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) { key(visit) { CleanupRoute({ Fresh(emptyList(), null, null) }, {}) } } }
+        rule.show { CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) { key(visit) { CleanupRoute({ Fresh(emptyList(), null, null) }, {}, { all -> all.indexOfFirst { it.uri == uri(3) }.coerceAtLeast(0) }) } } }
     }
 
     private fun wait(text: String) = try {
@@ -245,6 +245,7 @@ class RepeatTest {
         // Behaltenes zählt mit, eins bleibt ja übrig
         Gallery.keep(rule.activity, ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1))
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Genau gleich").performClick()
         wait("3 Kopien in den Papierkorb")
         rule.onNodeWithText("Manche Kopien gehören zu einem Chat. Dort fehlt das Bild danach.").assertExists()
         rule.waitForIdle()
@@ -258,6 +259,7 @@ class RepeatTest {
         wait("Nichts ausgewählt")
         again()
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Genau gleich").performClick()
         wait("Alle bleiben")
         wait("Nichts ausgewählt")
         val same = listOf("Pictures/A/", "Android/media/com.whatsapp/", "DCIM/Camera/").mapIndexed { i, f -> Media(Uri.parse("content://m/$i"), "$i", f, 5, i.toLong(), false) }
@@ -403,6 +405,7 @@ class RepeatTest {
         val c = rule.activity
         open()
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Genau gleich").performClick()
         wait("1 Kopie")
         // Während des Vergleichs im Hintergrund vorgemerkt
         Gallery.discard(c, uri(1), 5)
@@ -438,6 +441,98 @@ class RepeatTest {
         assertFalse("bis derselbe Inhalt neu aussortiert ist", Gallery.spared(c, uri(2), "x"))
         Gallery.spare(c, listOf(uri(2)))
         assertTrue("Zurückgeholtes bleibt immer geschützt", Gallery.spared(c, uri(2), "x"))
+    }
+
+    /** Noch einmal abgedrückt: ein kleines Stück daneben. */
+    private fun shaken(n: Int) = Bitmap.createBitmap(photo, 6 * n, 5 * n, 560, 746)
+
+    @Test
+    fun fastGleiche() {
+        val c = rule.activity
+        val t = 1_760_000_000_000
+        for (i in 1L..4L) add(i, shaken(i.toInt()), time = t + i * 2_000)
+        add(5, turned(180f), time = t + 12_000)
+        add(6, shaken(2), "DCIM/Alt/", time = t - 5_000_000_000)
+        gallery.favorites += 4L
+        open()
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("4 fast gleiche")
+        wait("letzte Serie")
+        // Vorgeschlagen ist Bild 3, der Favorit bleibt von selbst
+        wait("Mein Vorschlag")
+        wait("2 weg")
+        rule.waitForIdle()
+        shot("49_fast_gleich")
+        rule.onNodeWithContentDescription("Bild 2").performClick()
+        rule.onNodeWithText("Auch behalten").performClick()
+        wait("1 weg")
+        rule.onNodeWithText("Bleibt").performClick()
+        rule.onNodeWithText("2 weg", substring = true).performClick()
+        wait("Keine Serien mehr")
+        assertEquals(setOf(uri(1), uri(2)), Gallery.queue(c).map { it.uri }.toSet())
+        assertTrue("Ohne Android wird nichts gelöscht", gallery.asked.isEmpty())
+        // Zurückholen, dann doch alle behalten
+        rule.onNodeWithText("Letzte Serie zurückholen").performClick()
+        wait("4 fast gleiche")
+        assertTrue(Gallery.queue(c).isEmpty())
+        rule.onNodeWithText("Alle behalten").performClick()
+        wait("Keine Serien mehr")
+        assertTrue(Gallery.queue(c).isEmpty())
+        again()
+        // Bild 6 ist genau dasselbe wie das behaltene Bild 2
+        wait("noch 1")
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("Keine Serien mehr")
+    }
+
+    @Test
+    fun serieGehtInDenPapierkorb() {
+        val c = rule.activity
+        for (i in 1L..3L) add(i, shaken(i.toInt()), time = 1_760_000_000_000 + i * 2_000)
+        open()
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("2 weg")
+        rule.onNodeWithText("2 weg", substring = true).performClick()
+        wait("2 in den Papierkorb")
+        rule.waitForIdle()
+        rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
+        rule.waitUntil(8000) { gallery.asked.isNotEmpty() }
+        rule.waitForIdle()
+        assertEquals(setOf(1L, 2L), gallery.asked.single().toSet())
+        rule.onNodeWithText("Letzte Serie zurückholen").assertDoesNotExist()
+        // Eine Kopie des Behaltenen gilt auch als behalten, eine des Aussortierten geht mit
+        add(8, shaken(3), "Pictures/Kopie/")
+        add(9, shaken(1), "Pictures/Kopie/")
+        again()
+        wait("Hier bist du durch")
+        assertEquals(listOf(uri(9)), Gallery.queue(c).map { it.uri })
+    }
+
+    @Test
+    fun schonBehaltenesInSerien() {
+        val c = rule.activity
+        val t = 1_760_000_000_000
+        for (i in 1L..3L) add(i, shaken(i.toInt()), time = t + i * 2_000)
+        for (i in 11L..13L) add(i, Bitmap.createBitmap(turned(180f), 6 * (i.toInt() - 10), 5, 560, 746), time = t + 9_000_000 + i * 2_000)
+        // Alle drei der einen Serie sind schon behalten, von der anderen eins
+        for (i in listOf(11L, 12L, 13L, 1L)) Gallery.keep(c, uri(i))
+        // Von selbst vorgemerkt, während die Serie schon angezeigt wird
+        open()
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("letzte Serie")
+        wait("1 weg")
+        Gallery.discard(c, uri(3), 5)
+        rule.onNodeWithText("1 weg", substring = true).performClick()
+        wait("Keine Serien mehr")
+        assertEquals("Was bleibt, ist nicht mehr vorgemerkt", listOf(uri(2)), Gallery.queue(c).map { it.uri })
+        rule.onNodeWithText("Letzte Serie zurückholen").performClick()
+        // Sofort weg von der Seite: Es darf nichts nachträglich als aussortiert gelten
+        rule.onAllNodesWithText("Fotos")[0].performClick()
+        wait("noch 2")
+        rule.waitForIdle()
+        assertTrue(Gallery.queue(c).isEmpty())
+        assertTrue("Früher Behaltenes bleibt behalten", uri(1).toString() in Gallery.settled(c))
+        assertFalse(uri(3).toString() in Gallery.settled(c))
     }
 
     private fun shot(name: String) {

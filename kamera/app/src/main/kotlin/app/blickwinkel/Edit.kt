@@ -3,6 +3,7 @@ package app.blickwinkel
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
 import org.json.JSONObject
@@ -29,12 +30,19 @@ data class Edit(
     /** Was scharf sein soll, als Stelle im unbearbeiteten Foto (0..1); null = das Motiv, das ins Auge fällt. */
     val focusX: Float? = null,
     val focusY: Float? = null,
+    /** Eigener Filter aus den Farben eines anderen Fotos; geht vor [look]. */
+    val palette: Palette? = null,
 ) {
+    /** Fertigen Filter wählen. */
+    fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
+    fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
+    val plain get() = look == Look.ORIGINAL && palette == null
+
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
-    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur)
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur, palette = p.palette)
 
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
-    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount)
+    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette)
 
     fun matches(p: Proposal) = with(p) == this
 
@@ -54,7 +62,7 @@ data class Edit(
         .put("look", look.name).put("amount", amount.toDouble()).put("tune", tune.encode()).put("straight", straight)
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
-        .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).toString()
+        .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode()).toString()
 
     companion object {
         /** Fehlende oder unbekannte Werte fallen auf den Standard zurück. */
@@ -69,12 +77,14 @@ data class Edit(
                 num("cropX", 0f).coerceIn(-1f, 1f), num("cropY", 0f).coerceIn(-1f, 1f), num("cropZoom", 1f).coerceIn(1f, MAX_CROP_ZOOM),
                 Math.floorMod(o.optInt("turns"), 4), o.optBoolean("flip"),
                 Border.entries.find { it.name == o.optString("border") } ?: d.border, o.optBoolean("stamp"),
-                num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o),
+                num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o), Palette.decode(o.optString("palette")),
             )
         }
 
         private fun place(k: String, o: JSONObject): Float? = o.optDouble(k).takeIf { !it.isNaN() }?.toFloat()?.coerceIn(0f, 1f)
 
         const val MAX_CROP_ZOOM = 4f
+        /** Etwas weniger als alles, dann bleibt es ein Foto und wird keine Kopie. */
+        const val OWN_AMOUNT = 0.85f
     }
 }

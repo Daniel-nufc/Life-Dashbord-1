@@ -23,11 +23,16 @@ import androidx.core.content.FileProvider
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.LensBlur
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
 import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.sharpen
+import app.blickwinkel.composer.Face
+import app.blickwinkel.composer.FaceReader
+import app.blickwinkel.composer.blinks
+import app.blickwinkel.composer.faceSharpness
 import app.blickwinkel.composer.sharpness
 import java.io.File
 import java.io.OutputStream
@@ -43,6 +48,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 enum class Border(val title: String) {
@@ -97,7 +104,7 @@ object PhotoStore {
     }
 
     /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
-    suspend fun prepare(src: Bitmap, look: Look): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height) }
+    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette) }
 
     suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = striped(src) { px, y -> dev.apply(px, y, amount) }
 
@@ -151,17 +158,38 @@ object PhotoStore {
 
     fun rgb(b: Bitmap) = RgbImage(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
 
-    /** Schärfe einer Aufnahme; halbe Größe reicht, um Verwackeln zu sehen. */
-    fun sharpnessOf(file: File): Float {
+    /**
+     * Schärfe und Augen aller Bilder einer Serie: erst die Schärfe, dann wie sehr geschlossene Augen stören.
+     * [quick]: alles in einer Sekunde aufgenommen. Ist dann auf dem ersten niemand, wird nicht weiter gesucht, und ein verwischtes Gesicht stört.
+     */
+    suspend fun judge(count: Int, reader: FaceReader?, quick: Boolean, load: suspend (Int) -> RgbImage): Pair<List<Float>, List<Float>> {
+        var people = reader != null
+        val all = List(count) { i ->
+            currentCoroutineContext().ensureActive()
+            val img = runCatching { load(i) }.getOrNull() ?: return@List Triple(0f, null, emptyList<Face>())
+            // Klappt das Erkennen nicht, zählt trotzdem noch die Schärfe
+            val faces = if (people) runCatching { reader!!.read(img) }.getOrDefault(emptyList()) else emptyList()
+            if (quick && i == 0 && faces.isEmpty()) people = false
+            Triple(sharpness(img), faceSharpness(img, faces), faces)
+        }
+        val near = all.all { it.second != null }
+        return all.map { if (near) it.second!! else it.first } to blinks(all.map { it.third }, if (quick) 0.4f else 0f)
+    }
+
+    /** Eine eben gemachte Aufnahme, aufrecht gedreht; halbe Größe reicht, um Verwackeln zu sehen. */
+    fun half(file: File): RgbImage {
         val b = checkNotNull(BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 2 }))
-        return sharpness(rgb(b)).also { b.recycle() }
+        // Die Kamera speichert quer und schreibt nur dazu, wie herum es gehört
+        val turn = androidx.exifinterface.media.ExifInterface(file.path).rotationDegrees
+        val up = if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, false)
+        return rgb(up).also { b.recycle(); up.recycle() }
     }
 
     /** Legt eine fertige Aufnahme unverändert in die Galerie. */
     suspend fun publish(context: Context, file: File, name: String): Uri = insert(context, name) { out -> file.inputStream().use { it.copyTo(out) } }
 
-    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f): Bitmap =
-        if (look == Look.ORIGINAL) src else develop(src, prepare(src, look), amount)
+    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null): Bitmap =
+        if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette), amount)
 
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
     suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {

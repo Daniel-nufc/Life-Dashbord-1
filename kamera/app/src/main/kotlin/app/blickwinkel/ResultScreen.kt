@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FilterFrames
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -87,6 +89,9 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     EFFECT("Effekte", Icons.Rounded.Grain), CROP("Schnitt", Icons.Rounded.Crop), BORDER("Rahmen", Icons.Rounded.FilterFrames)
 }
 
+/** Filter aus eigenen Bildern: mit Vorschau, einen neuen holen, einen löschen. */
+class OwnFilters(val all: List<Pair<OwnFilter, Bitmap?>> = emptyList(), val busy: Boolean = false, val add: () -> Unit = {}, val remove: (OwnFilter) -> Unit = {})
+
 class ResultActions(
     val back: () -> Unit = {},
     val save: () -> Unit = {},
@@ -97,6 +102,7 @@ class ResultActions(
     val imported: Boolean = false,
     /** Auf diese Stelle im Foto scharfstellen; null = ohne Tiefenkarte gibt es keine Unschärfe. */
     val focus: ((Float, Float) -> Unit)? = null,
+    val own: OwnFilters = OwnFilters(),
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -131,7 +137,7 @@ fun ResultScreen(
         Column(Modifier.fillMaxWidth().height(166.dp), Arrangement.Center) {
             when (tab) {
                 Tab.READY -> Ready(ready, edit, onEdit)
-                Tab.LOOK -> Looks(previews, edit, onEdit)
+                Tab.LOOK -> Looks(previews, actions.own, edit, onEdit)
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
                 Tab.EFFECT -> Effects(actions.focus != null, lens, { lens = it }, edit, onEdit)
@@ -180,7 +186,7 @@ private fun PhotoArea(photo: Bitmap?, before: Bitmap?, edit: Edit, cropping: Boo
         contentAlignment = Alignment.Center,
     ) {
         // Ohne Filter und Regler gibt es nichts zu vergleichen
-        val changed = edit.look != Look.ORIGINAL || !edit.tune.neutral || edit.blur > 0f
+        val changed = !edit.plain || !edit.tune.neutral || edit.blur > 0f
         if (photo == null) CircularProgressIndicator(color = Yellow)
         else if (focus != null) FocusPicker(photo, focus)
         else if (before != null && changed && !cropping) Compare(before, photo, split) { split = it }
@@ -254,7 +260,7 @@ private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edi
         ready.isEmpty() -> Text("Hier gibt es gerade keine Vorschläge. Schau bei „Filter“.", Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
         else -> Pictures {
             val best = ready.first().first
-            ready.sortedByDescending { it.first.look == Look.AUTO }.forEach { (p, image) ->
+            ready.sortedByDescending { it.first.look == Look.AUTO && !it.first.model }.forEach { (p, image) ->
                 Picture(image, if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
         }
@@ -277,9 +283,33 @@ internal fun Picture(image: Bitmap?, title: String, on: Boolean, size: Modifier,
     }
 
 @Composable
-private fun Looks(previews: Map<Look, Bitmap>, edit: Edit, onEdit: (Edit) -> Unit) {
-    Pictures { Look.entries.forEach { l -> Picture(previews[l], l.title, l == edit.look, Modifier.size(70.dp, 90.dp), label = "Filter wählen") { onEdit(edit.copy(look = l)) } } }
-    KnobSlider("Stärke", edit.amount, false, edit.look != Look.ORIGINAL) { onEdit(edit.copy(amount = it)) }
+private fun Looks(previews: Map<Look, Bitmap>, own: OwnFilters, edit: Edit, onEdit: (Edit) -> Unit) {
+    var asked by remember { mutableStateOf<OwnFilter?>(null) }
+    val size = Modifier.size(70.dp, 90.dp)
+    @Composable
+    fun one(l: Look) = Picture(previews[l], l.title, l == edit.look && edit.palette == null, size, label = "Filter wählen") { onEdit(edit.use(l)) }
+    Pictures {
+        one(Look.AUTO)
+        // Farben von irgendeinem Bild holen, das einem gefällt
+        Column(Modifier.clip(Corner).clickable(enabled = !own.busy, onClickLabel = "Bild aussuchen, dessen Farben du haben willst", onClick = own.add), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(size.padding(4.dp).background(Panel), Alignment.Center) {
+                if (own.busy) CircularProgressIndicator(Modifier.size(24.dp), color = Yellow) else Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(28.dp), tint = Yellow)
+            }
+            Text("Aus Bild", Modifier.padding(top = 2.dp, bottom = 4.dp), style = Label, color = Yellow, maxLines = 1)
+        }
+        own.all.forEach { (f, image) ->
+            val on = edit.palette == f.palette
+            Picture(image, f.name, on, size, label = if (on) "Filter löschen" else "Filter wählen") { if (on) asked = f else onEdit(edit.use(f.palette)) }
+        }
+        Look.entries.forEach { if (it != Look.AUTO) one(it) }
+    }
+    KnobSlider("Stärke", edit.amount, false, !edit.plain) { onEdit(edit.copy(amount = it)) }
+    asked?.let { f ->
+        AlertDialog(
+            { asked = null }, confirmButton = { QuietButton("Löschen", color = Red) { asked = null; own.remove(f) } }, dismissButton = { QuietButton("Behalten") { asked = null } },
+            title = { Text("„${f.name}“ löschen?") }, text = { Text("Fotos, die ihn schon benutzen, bleiben, wie sie sind.") }, containerColor = Panel, shape = Corner,
+        )
+    }
 }
 
 /** Oben ein Regler auswählen, darunter ziehen. [extra]: eigene Werkzeuge neben den einfachen Reglern. */

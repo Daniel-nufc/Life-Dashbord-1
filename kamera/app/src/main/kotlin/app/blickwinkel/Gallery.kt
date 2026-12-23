@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Size
+import app.blickwinkel.composer.SLOW_MS
+import app.blickwinkel.composer.Sight
+import app.blickwinkel.composer.series
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -55,6 +58,7 @@ object Gallery {
     private const val SPARED = "spared"
     private const val ALL_STAY = "allstay"
     private const val PENDING = "pending"
+    private const val SEEN = "seen"
     private const val AGAIN = "again"
     private const val AGAIN_AWAY = "againaway"
 
@@ -130,7 +134,7 @@ object Gallery {
         val before = p.getString(VERSION, null)
         if (before == now) return
         p.edit().apply {
-            if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == AGAIN || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
+            if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == AGAIN || it == SEEN || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
             putString(VERSION, now)
         }.apply()
     }
@@ -192,6 +196,59 @@ object Gallery {
             async { readers.withPermit { ensureActive(); m to Print.whole(context, m.uri).also { progress(done.incrementAndGet(), same.size) } } }
         }.awaitAll().filter { it.second != null }.groupBy({ it.second }, { it.first }).filterValues { it.size > 1 }.map { (id, same) -> pair(same).copy(id = id!!) }.sortedByDescending { it.size }
     }
+
+    /** Kurz hintereinander aufgenommen und fast gleich, die neueste Serie zuerst. Was schon durchgesehen ist, kommt nicht wieder. */
+    suspend fun closeOnes(context: Context, progress: (Int, Int) -> Unit): List<List<Media>> = withContext(Dispatchers.IO) {
+        val queued = queue(context).mapTo(HashSet()) { it.uri }
+        val seen = settled(context) + prefs(context).getStringSet(SEEN, null).orEmpty()
+        val all = all(context, Pile.PHOTOS).filter { it.uri !in queued }.sortedBy { it.time }
+        // Allein stehende Fotos brauchen gar nicht erst gelesen zu werden
+        val near = all.filterIndexed { i, m -> i > 0 && m.time - all[i - 1].time <= SLOW_MS || i < all.lastIndex && all[i + 1].time - m.time <= SLOW_MS }
+        val done = AtomicInteger()
+        progress(0, near.size)
+        val readers = Semaphore(4)
+        val found = near.map { m ->
+            async {
+                readers.withPermit {
+                    ensureActive()
+                    val key = "${m.uri} ${m.time} ${m.size}"
+                    (sights[key] ?: runCatching { Sight.of(PhotoStore.rgb(Print.thumbnail(context, m.uri).soft())) }.getOrNull()?.also { sights[key] = it }).also { progress(done.incrementAndGet(), near.size) }
+                }
+            }
+        }.awaitAll()
+        series(near.map { it.time }, found).map { s -> s.map { near[it] } }.filter { s -> s.any { it.uri.toString() !in seen } }.reversed()
+    }
+
+    /** Schon angesehene Vorschaubilder, je gut ein halbes Kilobyte. Beim nächsten Öffnen geht die Suche dann sofort. */
+    private val sights = java.util.concurrent.ConcurrentHashMap<String, Sight>()
+
+    /** Vorschaubilder können im Grafikspeicher liegen, dort lassen sich keine Bildpunkte lesen. */
+    private fun Bitmap.soft() = if (config == Bitmap.Config.ARGB_8888) this else checkNotNull(copy(Bitmap.Config.ARGB_8888, false))
+
+    /** Eine Serie entscheiden, alles auf einmal: [keep] bleibt und ist nicht mehr vorgemerkt, [away] wird vorgemerkt. */
+    fun decide(context: Context, keep: List<Uri>, away: List<Media>) = prefs(context).let { p ->
+        val stay = keep.map { it.toString() }
+        val go = away.mapTo(HashSet()) { it.uri.toString() }
+        p.edit().apply {
+            stay.forEach { remove(QUEUE + it) }
+            away.forEach { putLong(QUEUE + it.uri, it.size) }
+            putStringSet(KEPT, p.getStringSet(KEPT, null).orEmpty() - go + stay)
+            putStringSet(SEEN, p.getStringSet(SEEN, null).orEmpty() - go + stay)
+        }.apply()
+    }
+
+    /** [decide] zurücknehmen; [kept] war schon vorher behalten. */
+    fun undecide(context: Context, all: List<Uri>, kept: Set<Uri>) = prefs(context).let { p ->
+        val these = all.mapTo(HashSet()) { it.toString() }
+        p.edit().apply {
+            these.forEach { remove(QUEUE + it) }
+            putStringSet(KEPT, p.getStringSet(KEPT, null).orEmpty() - these + kept.map { it.toString() })
+            putStringSet(SEEN, p.getStringSet(SEEN, null).orEmpty() - these)
+        }.apply()
+    }
+
+    /** Darüber wurde schon entschieden, dass es bleibt. */
+    fun settled(context: Context): Set<String> = prefs(context).let { p -> p.getStringSet(KEPT, null).orEmpty() + p.getStringSet(SPARED, null).orEmpty() }
 
     /** Bleiben soll, was am ehesten vermisst würde: erst Favorit, dann Kamera-Album, eine Kopie aus einem Chat nur zur Not. */
     fun pair(same: List<Media>): Double {

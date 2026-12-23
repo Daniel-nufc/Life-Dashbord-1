@@ -333,12 +333,16 @@ internal object Ok {
     }
 }
 
+/** Nur Tonwerte ausgleichen, Farben lassen: Ausgangspunkt für [Palette]. */
+private val PLAIN = Grade(shadows = 0.35f, highlights = 0.4f, clarity = 0.15f)
+
 /**
  * Wendet einen Look auf ein Foto an. [small] ist eine kleine Fassung (etwa 256 px) des ganzen Fotos,
  * daraus entstehen die örtlichen Anpassungen; [apply] kann dann zeilenweise und parallel laufen.
+ * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen.
  */
-class Developer(look: Look, small: RgbImage, private val width: Int, private val height: Int) {
-    private val grade = if (look == Look.AUTO) Look.autoGrade(small) else look.grade
+class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null) {
+    private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small) else look.grade
     private val sw = small.width
     private val sh = small.height
     private val map = LightMap(small)
@@ -373,7 +377,34 @@ class Developer(look: Look, small: RgbImage, private val width: Int, private val
         val sure = min(1f, sum / (0.08f * small.pixels.size))
         castA = (wa / sum * sure).coerceIn(-0.03f, 0.03f)
         castB = (wb / sum * sure).coerceIn(-0.03f, 0.06f)
-        cube = Cube { lab -> grade?.let { colour(it, lab) } }
+        cube = if (palette == null) Cube { lab -> grade?.let { colour(it, lab) } } else {
+            // Erst die Tonwerte ausgleichen, dann von dort aus umfärben
+            val even = Developer(null, small, sw, sh)
+            val px = small.pixels.copyOf().also { even.apply(it, 0) }
+            val to = Recolour(Palette.measure(RgbImage(sw, sh, px)), palette)
+            Cube { lab -> recolour(to, lab) }
+        }
+    }
+
+    private fun recolour(to: Recolour, lab: FloatArray) {
+        val a = lab[1]
+        val b = lab[2]
+        to.colour(lab)
+        // Hauttöne nur halb umfärben, ganz Schwarz und ganz Weiß neutral lassen
+        val c = hypot(a, b)
+        val skin = exp(-((Ok.hue(a, b) - 58f) / 18f).pow(2)) * (if (c in 0.03f..0.14f) 1f else 0f)
+        val body = min(1f, min(lab[0], 1.02f - lab[0]) / 0.12f).coerceIn(0f, 1f)
+        val keep = if (to.gray) 0f else 0.5f * skin
+        lab[1] = (lab[1] + (a - lab[1]) * keep) * body
+        lab[2] = (lab[2] + (b - lab[2]) * keep) * body
+        // Leuchtende Farben etwas dunkler und blasser, bevor ein Kanal voll ist und die Zeichnung verschwindet
+        val rgb = FloatArray(3)
+        var tries = 0
+        while (tries++ < 14 && (!Ok.toSrgb(lab[0], lab[1], lab[2], rgb) || max(rgb[0], max(rgb[1], rgb[2])) > 0.98f)) {
+            lab[0] -= 0.008f
+            lab[1] *= 0.96f
+            lab[2] *= 0.96f
+        }
     }
 
     private fun colour(g: Grade, lab: FloatArray) {

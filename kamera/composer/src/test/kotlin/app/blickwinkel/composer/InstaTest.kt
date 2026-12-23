@@ -68,6 +68,7 @@ class InstaTest {
         assertEquals(0, bestShot(listOf(10f, 10.5f), listOf(0f, 0.1f), 1f), "kaum schärfer: beim ersten bleiben")
         assertEquals(0, bestShot(listOf(10f, 20f), listOf(0f, 0.9f), 3f), "bei viel Zoom zählt jedes Grad")
         assertEquals(0, bestShot(listOf(10f), listOf(0f), 1f))
+        assertEquals(1, bestShot(listOf(10f, 9f, 12f), listOf(0f, 0f, 0f), 1f, listOf(1f, 0f, 1f)), "offene Augen gehen vor Schärfe")
         val a = Math.toRadians(5.0)
         val r = floatArrayOf(cos(a).toFloat(), -sin(a).toFloat(), 0f, sin(a).toFloat(), cos(a).toFloat(), 0f, 0f, 0f, 1f)
         assertEquals(5f, turnBetween(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), r), 0.05f)

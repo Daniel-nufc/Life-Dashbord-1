@@ -79,6 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 data class SortUi(
@@ -103,6 +104,8 @@ data class SortUi(
     val similar: Boolean = false,
     /** Offen, wenn oben „Doppelte“ gewählt ist. */
     val doubles: DoublesUi? = null,
+    /** Unter „Doppelte“ die fast gleichen statt der genau gleichen. */
+    val series: SeriesUi? = null,
 )
 
 class SortActions(
@@ -120,6 +123,9 @@ class SortActions(
     val startOver: () -> Unit = {},
     val album: (String?) -> Unit = {},
     val doubles: () -> Unit = {},
+    /** Unter „Doppelte“ zu den fast gleichen wechseln oder zurück. */
+    val close: (Boolean) -> Unit = {},
+    val series: SeriesActions = SeriesActions(),
     /** Dieses Bild mit allen Kopien behalten oder doch nicht. */
     val spare: (Gallery.Double) -> Unit = {},
     val trashDoubles: (List<Gallery.Double>) -> Unit = {},
@@ -167,7 +173,15 @@ private fun ColumnScope.SortBody(
             Pile.entries.forEach { p -> TabWord(p.title, ui.doubles == null && p == ui.pile) { actions.pile(p) } }
             TabWord("Doppelte", ui.doubles != null, onClick = actions.doubles)
         }
-        if (ui.doubles != null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles)
+        if (ui.doubles != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Option("Fast gleich", ui.series != null) { actions.close(true) }
+                Option("Genau gleich", ui.series == null) { actions.close(false) }
+            }
+            if (ui.series == null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles)
+            SeriesBody(ui.series, picture, actions.small, actions.series)
+            return Waiting(ui, actions)
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
             WordButton(Icons.Rounded.SwapVert, ui.order.title, menu = true, onClick = onOrder)
@@ -207,6 +221,12 @@ private fun ColumnScope.SortBody(
                 Choice(Icons.Rounded.Check, "Behalten", Green, m) { actions.keep(now) }
             }
         }
+        Waiting(ui, actions)
+}
+
+/** Was schon aussortiert ist oder im Papierkorb liegt. */
+@Composable
+private fun ColumnScope.Waiting(ui: SortUi, actions: SortActions) {
         if (ui.queued > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp), Arrangement.spacedBy(6.dp)) {
             ActionButton("Ansehen", onClick = actions.showQueue)
             ActionButton("${ui.queued} in den Papierkorb (${sizeText(ui.queuedSize)})", Modifier.weight(1f), strong = true, onClick = actions.toTrash)
@@ -295,6 +315,9 @@ private fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable 
                 else {
                     x.animateTo(if (v < 0) -w * 1.4f else w * 1.4f, tween(170))
                     if (v < 0) left() else right()
+                    // Angenommen heißt: Die Karte ist jetzt weg. Sonst kommt sie zurück
+                    delay(500)
+                    x.animateTo(0f, spring())
                 }
             }
             detectDragGestures(onDragEnd = { settle() }, onDragCancel = { settle() }) { change, d ->
@@ -370,11 +393,11 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
                 // Auto steht immer vorne, auch wenn etwas anderes empfohlen und schon gewählt ist
-                f.looks.sortedByDescending { it.first == Look.AUTO }.forEach { (look, amount) -> Option(look.title, ui.edit.look == look) { actions.edit(ui.edit.copy(look = look, amount = amount)) } }
-                Option("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.copy(look = Look.ORIGINAL)) }
+                f.looks.sortedByDescending { it.first == Look.AUTO }.forEach { (look, amount) -> Option(look.title, ui.edit.look == look) { actions.edit(ui.edit.use(look, amount)) } }
+                Option("Ohne Filter, nur kleiner", ui.edit.look == Look.ORIGINAL) { actions.edit(ui.edit.use(Look.ORIGINAL)) }
                 // Dahinter alle übrigen Filter, falls keiner der vier gefällt
                 Look.entries.filter { l -> l != Look.ORIGINAL && f.looks.none { it.first == l } }.forEach { l ->
-                    Option(l.title, ui.edit.look == l) { actions.edit(ui.edit.copy(look = l, amount = 0.85f)) }
+                    Option(l.title, ui.edit.look == l) { actions.edit(ui.edit.use(l, 0.85f)) }
                 }
             }
         }

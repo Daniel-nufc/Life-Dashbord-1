@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Layers
-import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Tilt
 
 /**
@@ -48,9 +47,10 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     suspend fun render(e: Edit, border: Boolean = true): Bitmap {
         val b = base(e)
-        if (devKey != baseKey to e.look) {
-            dev = if (e.look == Look.ORIGINAL) null else PhotoStore.prepare(b, e.look)
-            devKey = baseKey to e.look
+        val look = Triple(baseKey, e.look, e.palette)
+        if (devKey != look) {
+            dev = if (e.plain) null else PhotoStore.prepare(b, e.look, e.palette)
+            devKey = look
             lookKey = null
         }
         val key = devKey to e.amount
