@@ -42,6 +42,21 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 - `words.txt`: eine Zeile je Ding, `englische Beschreibung|deutscher Name|Motivart|Wert`. Wert 0 = Alltagskram (Tisch, Spüle), Name `!` = Bildschirm. Zeile n gehört zu Vektor n in `words.bin` (512 Zahlen, float32). Nach jeder Änderung an den Beschreibungen `words.bin` mit dem Textteil von OWL-ViT neu berechnen: Mittel aus „a photo of a …“, „…“ und „a close-up photo of a …“, jeweils auf Länge 1 gebracht. Nur Wert oder Name ändern geht ohne Neuberechnung.
 - Messen: `gradle :composer:test --tests '*PhotoLab.find' -Pfind.dir=/fotos -Pphotos.out=/ergebnis.tsv` schreibt alle Vorschläge als Tabelle. Verglichen wurde mit Wohnungsfotos aus LVIS (von Hand markierte Kränze, Kerzen, Blumen, Torten). Erster Vorschlag trifft ein markiertes Ding: 0.4 in 24 von 79 Fotos, 0.5 in 33 von 79; unter den drei Vorschlägen 53 bzw. 59. 100 % sind nicht das Ziel, oft ist ein Mensch oder Kamin ebenso richtig.
 
+## Messwerte der Suche
+Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Besseres behalten. Drei Prüfungen: **winzig** (Open Images, Motiv unter 2 % der Fläche), **fast gut** (GAIC, benoteter Zuschnitt mit etwas mehr Rand), **Dinge** (LVIS, Deko in Wohnungen). Gezählt wird, wie oft der erste Vorschlag trifft. Die Fotos liegen nicht im Repo.
+
+| Fotos | Stand | winzig | fast gut | Dinge |
+|---|---|---|---|---|
+| a (zum Entwickeln) | 1.7 | 40/56 | 35/54 | 25/40 |
+| a | **1.8** | **42/56** | 35/54 | 25/40 |
+| b (Kontrolle) | 1.7 und 1.8 | 44/56 | 15/18 | 23/39 |
+| c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
+
+- **1.8, behalten:** Flugzeuge und Drachen werden erkannt. Nur 7 von 432 Fotos ändern sich, zwei Treffer mehr, keiner weniger.
+- **1.8, verworfen:** stärkere Gewichte (`NEAR` 13, `MISSED` 8, `WIDEST` 0,85, `star` auch für Menschen und Tiere). Auf a sah das stark aus (winzig 47/56), auf c nicht: winzig 18, fast gut 26, Dinge 49. Überanpassung nach gut 15 Versuchen auf denselben Fotos.
+- **1.8, verworfen:** eigene Rahmen „nur ein Hauch näher“ in der Endrunde. Schadeten auf a bei fast guten Bildern (34 statt 37) und Dingen; der Feinschliff kann das schon.
+- **Merken:** Gewichte sind ausgereizt, mehr bringt nur besseres Erkennen. Satz c enthält viele Passanten, die nicht das Motiv sind; für die nächste Runde einen von Hand geprüften Satz d anlegen. b und c sind für Entscheidungen verbraucht.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -158,6 +173,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.8: Putzen, Im Foto suchen, Shooting, Collage. Auf dem Gerät noch nicht geprüft, vor allem wie lange Putzen und „Im Foto suchen“ dauern, ob das Shooting die Person sicher sieht und ob die Ansagen gut zu hören sind.
 Version 1.7: offene Augen in Serien, Filter „Aus Bild“, „Fast gleich“ beim Aufräumen. Auf dem Gerät noch nicht geprüft, vor allem wie lange die Auswahl nach dem Auslösen jetzt dauert und wie schnell die Suche nach Serien in einer großen Galerie ist.
 Version 1.6: „Doppelte“ unter Aufräumen, „Neu suchen“ zeigt etwas anderes statt derselben Stelle, dazu gut 25 Fehler aus einer gegenseitigen Prüfung in zwei Durchgängen. Auf dem Gerät noch nicht geprüft.
 **Fehler in 1.5:** Nach dem Papierkorb meldete die App wohl „ließen sich nicht löschen“. Android findet eine Datei unter ihrer Nummer auch im Papierkorb, die nachgestellte Galerie im Test nicht. 1.6 erkennt solche Fälle beim Öffnen und trägt sie nach.
