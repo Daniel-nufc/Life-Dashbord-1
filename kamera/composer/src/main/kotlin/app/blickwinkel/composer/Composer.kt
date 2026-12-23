@@ -112,6 +112,8 @@ class Composer(private val models: Models) {
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
         for (b in best) {
             if (out.any { same(it, b) }) continue
+            // Lieber nur ein guter Vorschlag als noch zwei mit kahlen Ästen oder leerem Himmel
+            if (out.isNotEmpty() && nothing(b.second) && b.first.beauty < FILLER) continue
             val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
             // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
             out += if (out.any { same(it, fine) }) b else fine
@@ -511,6 +513,8 @@ class Composer(private val models: Models) {
         /** So groß muss es im weiten Bild sein, damit man es ohne Suchen sieht. */
         const val SEEN = 0.13f
         const val LIFE_BEAUTY = 0.45f
+        /** Weitere Vorschläge ohne klares Motiv müssen der Gestaltungs-KI mindestens so gut gefallen. */
+        const val FILLER = 0.42f
         val FLYING = setOf("Flugzeug", "Drachen")
         /** Schwächere Noten sind nicht überzeugend, siehe [stayWide]. */
         const val DULL = 0.58f

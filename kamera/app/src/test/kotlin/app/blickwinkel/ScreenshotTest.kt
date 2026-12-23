@@ -236,30 +236,36 @@ class ScreenshotTest {
         val sheet = Bitmap.createBitmap(4 * 270, 480, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(sheet)
         listOf(0.2f, 1.3f, 2.5f, 3.95f).forEachIndexed { i, t ->
-            val page = Bitmap.createBitmap(ReelMaker.WIDTH, ReelMaker.HEIGHT, Bitmap.Config.ARGB_8888)
+            val page = Bitmap.createBitmap(Film.WIDTH, Film.HEIGHT, Bitmap.Config.ARGB_8888)
             maker.draw(android.graphics.Canvas(page), t)
             canvas.drawBitmap(Bitmap.createScaledBitmap(page, 270, 480, true), 270f * i, 0f, null)
         }
         var part by mutableStateOf<Float?>(null)
+        var kind by mutableStateOf(Motion.FRAME)
+        val near = FloatArray(60 * 80) { i -> (i / 60) / 80f }
+        val relief = ReliefFilm(photo, app.blickwinkel.composer.Layers(60, 80, near, 0.5f..0.6f))
         var saved = 0
         var strip by mutableStateOf(true)
         rule.show {
             if (strip) androidx.compose.foundation.Image(sheet.asImageBitmap(), null)
-            else ReelScreen(maker, true, part, { saved++ }, {}, {}, {}, start = 1.4f)
+            else ReelScreen(if (kind == Motion.FRAME) maker else relief, kind, "Erst das ganze Bild, dann dein Ausschnitt.", part, { kind = it }, { saved++ }, {}, {}, {}, start = 1.4f)
         }
         shot("55_video_ablauf")
         strip = false
         shot("56_video")
         rule.onNodeWithText("Speichern").performClick()
         assertEquals(1, saved)
+        rule.onNodeWithText("3D-Bewegung").performClick()
+        assertEquals(Motion.DEPTH, kind)
+        shot("57_video_3d")
         part = 0.4f
         rule.onNodeWithText("Speichern").assertIsNotEnabled()
         rule.onNodeWithText("Ich rechne das Video … 40 %").assertExists()
         // Farben wie im Fernsehen: Schwarz ist 16, Weiß 235, Grau hat keine Farbe
-        assertEquals(16, ReelMaker.luma(0xFF000000.toInt()).toInt() and 255)
-        assertEquals(235, ReelMaker.luma(-1).toInt() and 255)
-        assertEquals(128, ReelMaker.blueness(4 * 90, 4 * 90, 4 * 90).toInt() and 255)
-        assertEquals(240, ReelMaker.redness(4 * 255, 0, 0).toInt() and 255)
+        assertEquals(16, Film.luma(0xFF000000.toInt()).toInt() and 255)
+        assertEquals(235, Film.luma(-1).toInt() and 255)
+        assertEquals(128, Film.blueness(4 * 90, 4 * 90, 4 * 90).toInt() and 255)
+        assertEquals(240, Film.redness(4 * 255, 0, 0).toInt() and 255)
     }
 
     @Test

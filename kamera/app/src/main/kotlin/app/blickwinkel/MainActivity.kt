@@ -491,15 +491,18 @@ private fun sendPhoto(context: Context, out: Uri, app: String?, type: String = "
 
 /** Das fertige Foto als kurzes Video. */
 @Composable
-private fun ReelRoute(uri: Uri, edit: Edit, onBack: () -> Unit) {
+private fun ReelRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var kind by remember { mutableStateOf(Motion.FRAME) }
+    var done by remember { mutableStateOf<Bitmap?>(null) }
     val maker by produceState<ReelMaker?>(null, uri) {
         try {
             val room = Darkroom.open(context, uri, 3000)
-            val done = room.render(edit.copy(border = Border.NONE))
+            val finished = room.render(edit.copy(border = Border.NONE))
             val (whole, crop) = room.whole(edit)
-            value = withContext(Dispatchers.Default) { ReelMaker(whole, done, crop) }
+            value = withContext(Dispatchers.Default) { ReelMaker(whole, finished, crop) }
+            done = finished
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -510,19 +513,37 @@ private fun ReelRoute(uri: Uri, edit: Edit, onBack: () -> Unit) {
             onBack()
         }
     }
+    // Die Tiefe wird erst gerechnet, wenn jemand die 3D-Bewegung antippt, und dann behalten
+    var relief by remember { mutableStateOf<Pair<ReliefFilm, Boolean>?>(null) }
+    LaunchedEffect(kind, done) {
+        val photo = done ?: return@LaunchedEffect
+        if (kind != Motion.DEPTH || relief != null) return@LaunchedEffect
+        val layers = depth(photo)
+        if (layers == null) {
+            Toast.makeText(context, "Die Tiefe ließ sich hier nicht erkennen.", Toast.LENGTH_LONG).show()
+            kind = Motion.FRAME
+        } else relief = withContext(Dispatchers.Default) { ReliefFilm(photo, layers) to (layers.spread() < 0.2f) }
+    }
+    val film: Film? = if (kind == Motion.FRAME) maker else relief?.first
+    val hint = when {
+        kind == Motion.DEPTH -> if (relief?.second == true) "Hier ist alles etwa gleich weit weg, die Bewegung bleibt klein." else "Das Motiv steht, drumherum bewegt es sich."
+        (maker?.reel?.crop?.area ?: 0f) < 0.94f -> "Erst das ganze Bild, dann dein Ausschnitt."
+        else -> "Mit einem Ausschnitt aus „Ideen“ fährt die Kamera auch hinein."
+    }
     var part by remember { mutableStateOf<Float?>(null) }
     // Einmal gerechnet reicht für Speichern und Teilen
-    var file by remember { mutableStateOf<File?>(null) }
-    var saved by remember { mutableStateOf(false) }
+    val files = remember { mutableMapOf<Motion, File>() }
+    val saved = remember { mutableSetOf<Motion>() }
 
     fun make(then: suspend (File) -> Unit) {
-        val m = maker ?: return
+        val m = film ?: return
+        val now = kind
         if (part != null) return
         part = 0f
         scope.launch {
             try {
-                val f = file?.takeIf { it.exists() } ?: PhotoStore.shareFile(context, "mp4").also { f -> m.write(f) { part = it } }
-                file = f
+                val f = files[now]?.takeIf { it.exists() } ?: PhotoStore.shareFile(context, "mp4").also { f -> m.write(f) { part = it } }
+                files[now] = f
                 then(f)
             } catch (e: CancellationException) {
                 throw e
@@ -536,12 +557,13 @@ private fun ReelRoute(uri: Uri, edit: Edit, onBack: () -> Unit) {
         }
     }
     ReelScreen(
-        maker, maker?.reel?.let { it.crop.area < 0.94f } ?: true, part,
+        film, kind, hint, part, onKind = { kind = it },
         onSave = {
             make {
-                if (!saved) ReelMaker.save(context, it)
-                Toast.makeText(context, if (saved) "Ist schon in deiner Galerie" else "In der Galerie gespeichert", Toast.LENGTH_SHORT).show()
-                saved = true
+                val before = kind in saved
+                if (!before) Film.save(context, it)
+                Toast.makeText(context, if (before) "Ist schon in deiner Galerie" else "In der Galerie gespeichert", Toast.LENGTH_SHORT).show()
+                saved += kind
             }
         },
         onShare = { make { sendPhoto(context, PhotoStore.shareUri(context, it), null, "video/mp4") } },
@@ -799,5 +821,5 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         ),
     )
     // Liegt darüber, damit man danach im selben Werkzeug weitermacht
-    if (filming) ReelRoute(uri, edit) { filming = false }
+    if (filming) ReelRoute(uri, edit, depth) { filming = false }
 }

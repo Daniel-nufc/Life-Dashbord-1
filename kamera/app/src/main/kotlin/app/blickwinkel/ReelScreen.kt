@@ -35,34 +35,42 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-/** Das Foto als kurzes Video, läuft hier schon in Schleife. [maker] = null: wird vorbereitet. [part]: wie weit das Video gerechnet ist, null = gerade nicht. */
+/** Was im Video passiert. */
+enum class Motion(val title: String) { FRAME("Ausschnitt finden"), DEPTH("3D-Bewegung") }
+
+/** Das Foto als kurzes Video, läuft hier schon in Schleife. [film] = null: wird vorbereitet. [part]: wie weit das Video gerechnet ist, null = gerade nicht. */
 @Composable
-fun ReelScreen(maker: ReelMaker?, cropped: Boolean, part: Float?, onSave: () -> Unit, onShare: () -> Unit, onInstagram: () -> Unit, onBack: () -> Unit, start: Float = 0f) {
+fun ReelScreen(film: Film?, kind: Motion, hint: String, part: Float?, onKind: (Motion) -> Unit, onSave: () -> Unit, onShare: () -> Unit, onInstagram: () -> Unit, onBack: () -> Unit, start: Float = 0f) {
     BackHandler(onBack = onBack)
-    var time by remember(maker) { mutableFloatStateOf(start) }
+    var time by remember(film) { mutableFloatStateOf(start) }
     // Beim Rechnen steht die Vorschau, dann ist das Video schneller fertig
-    val playing = maker != null && part == null && start == 0f
-    LaunchedEffect(maker, playing) {
-        if (maker == null || !playing) return@LaunchedEffect
+    val playing = film != null && part == null && start == 0f
+    LaunchedEffect(film, playing) {
+        if (film == null || !playing) return@LaunchedEffect
+        // Die 3D-Bewegung geht nahtlos von vorn los, die andere braucht eine kleine Pause
+        val pause = if (kind == Motion.FRAME) 0.6f else 0f
         val begin = withFrameNanos { it }
-        while (true) withFrameNanos { time = ((it - begin) / 1e9f) % (maker.reel.seconds + 0.6f) }
+        while (true) withFrameNanos { time = ((it - begin) / 1e9f) % (film.seconds + pause) }
     }
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()) {
         PageHead("Als Video") { QuietButton("Zurück", onClick = onBack) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
-            if (maker == null) CircularProgressIndicator(color = Yellow)
+            if (film == null) CircularProgressIndicator(color = Yellow)
             else Canvas(Modifier.aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).clipToBounds().semantics { contentDescription = "Vorschau des Videos" }) {
-                scale(size.width / ReelMaker.WIDTH, size.height / ReelMaker.HEIGHT, androidx.compose.ui.geometry.Offset.Zero) { drawIntoCanvas { maker.draw(it.nativeCanvas, time) } }
+                scale(size.width / Film.WIDTH, size.height / Film.HEIGHT, androidx.compose.ui.geometry.Offset.Zero) { drawIntoCanvas { film.draw(it.nativeCanvas, time) } }
             }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            Motion.entries.forEach { m -> Option(m.title, m == kind) { if (part == null) onKind(m) } }
+        }
         Text(
-            if (part != null) "Ich rechne das Video … ${(100 * part).roundToInt()} %" else if (cropped) "Erst das ganze Bild, dann dein Ausschnitt." else "Mit einem Ausschnitt aus „Ideen“ fährt die Kamera auch hinein.",
+            if (part != null) "Ich rechne das Video … ${(100 * part).roundToInt()} %" else hint,
             Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 16.dp), style = Label, color = Soft, maxLines = 1,
         )
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
             val m = Modifier.weight(1f)
-            val ready = maker != null && part == null
+            val ready = film != null && part == null
             ActionButton("Speichern", m, enabled = ready, onClick = onSave)
             ActionButton("Teilen", m, enabled = ready, onClick = onShare)
             ActionButton("Instagram", m, strong = true, enabled = ready, onClick = onInstagram)
