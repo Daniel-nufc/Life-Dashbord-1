@@ -30,7 +30,7 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -182,7 +182,7 @@ private fun ColumnScope.SortBody(
                 val m = Modifier.weight(1f)
                 Choice(Icons.Rounded.Close, "Weg", Red, m) { actions.discard(now) }
                 Choice(Icons.AutoMirrored.Rounded.Undo, "Zurück", Paper, m, ui.canUndo, actions.undo)
-                if (!now.video) Choice(Icons.Rounded.AutoFixHigh, "Überarbeiten", Yellow, m) { actions.revise(now) }
+                if (!now.video) Choice(Icons.Rounded.Edit, "Überarbeiten", Yellow, Modifier.weight(1.4f)) { actions.revise(now) }
                 Choice(Icons.Rounded.Check, "Behalten", Green, m) { actions.keep(now) }
             }
         }
