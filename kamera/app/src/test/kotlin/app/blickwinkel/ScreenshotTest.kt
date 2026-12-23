@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -957,6 +958,42 @@ class ScreenshotTest {
     }
 
     @Test
+    fun wetterUndMotivInFarbe() {
+        val flat = depthOfPhoto()
+        // Das Motiv ist der untere mittlere Teil
+        val l = Layers(flat.w, flat.h, flat.near, flat.focus, true, FloatArray(60 * 80) { i -> if (i / 60 in 48..64 && i % 60 in 10..50) 1f else 0f })
+        val room = Darkroom(photo, null, info, layers = l)
+        var edit by mutableStateOf(Edit(look = Look.ORIGINAL))
+        var shown by mutableStateOf(photo)
+        rule.show { ResultScreen(shown, photo, emptyMap(), emptyList(), edit, false, false, null, { edit = it }, ResultActions(focus = { _, _ -> }, splash = true)) }
+        rule.onNodeWithText("Effekte").performClick()
+        for ((name, air) in listOf("Nebel" to app.blickwinkel.composer.Air.FOG, "Schnee" to app.blickwinkel.composer.Air.SNOW, "Sonnenstrahlen" to app.blickwinkel.composer.Air.RAYS)) {
+            rule.onNodeWithText(name).performScrollTo().performClick()
+            assertEquals(air, edit.air)
+            assertEquals(0.6f, edit.airAmount, 0.01f)
+            shown = runBlocking { room.render(edit) }
+            assertFalse(name, shown.sameAs(photo))
+            assertTrue("Vorher bleibt ohne Wetter", runBlocking { room.before(edit) }.sameAs(photo))
+            if (air != app.blickwinkel.composer.Air.RAYS) shot("62_${name.lowercase()}")
+        }
+        rule.onNodeWithText("Nur Motiv farbig").performScrollTo().performClick()
+        assertEquals(1f, edit.splash, 0f)
+        edit = edit.weather(app.blickwinkel.composer.Air.FOG, 0f)
+        assertNull(edit.air)
+        shown = runBlocking { room.render(edit) }
+        val p = shown.getPixel(photo.width / 2, 5)
+        assertTrue("oben grau", Color.red(p) == Color.green(p) && Color.green(p) == Color.blue(p))
+        assertEquals("Motiv unverändert", photo.getPixel(photo.width / 2, photo.height * 7 / 10), shown.getPixel(photo.width / 2, photo.height * 7 / 10))
+        shot("63_motiv_farbig")
+        assertEquals(edit, Edit.decode(edit.encode()))
+        val foggy = Edit(air = app.blickwinkel.composer.Air.SNOW, airAmount = 0.4f, splash = 0.5f)
+        assertEquals(foggy, Edit.decode(foggy.encode()))
+        // Gleiches Ergebnis, egal was vorher eingestellt war
+        for (e in listOf(foggy, foggy.copy(turns = 1), foggy.copy(turns = 1, look = Look.FILM), foggy.copy(cropZoom = 1.5f), foggy.copy(air = null), foggy))
+            assertTrue("$e", runBlocking { room.render(e).sameAs(Darkroom(photo, null, info, layers = l).render(e)) })
+    }
+
+    @Test
     fun `antippen trifft auch im gedrehten und beschnittenen Foto dieselbe Stelle`() = runBlocking {
         val w = 300
         val h = 400
@@ -981,6 +1018,9 @@ class ScreenshotTest {
         val back = DepthStore.load(rule.activity, uri)!!
         assertEquals(l.focus, back.focus)
         assertTrue(back.clear && back.w == l.w && back.near.indices.all { kotlin.math.abs(back.near[it] - l.near[it]) < 0.003f })
+        assertNull("Karten von vor 2.3 gehen noch auf", back.subject)
+        DepthStore.save(rule.activity, uri, Layers(l.w, l.h, l.near, l.focus, true, FloatArray(l.w * l.h) { 0.5f }))
+        assertEquals(0.5f, DepthStore.load(rule.activity, uri)!!.subject!![7], 0.01f)
         DepthStore.forget(rule.activity, uri)
         assertNull(DepthStore.load(rule.activity, uri))
         val e = Edit(blur = 0.5f, focusX = 0.2f, focusY = 0.9f)

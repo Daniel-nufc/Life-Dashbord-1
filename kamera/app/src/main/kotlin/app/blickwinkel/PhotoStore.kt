@@ -22,6 +22,8 @@ import app.blickwinkel.composer.Leveling
 import androidx.core.content.FileProvider
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.LensBlur
+import app.blickwinkel.composer.Splash
+import app.blickwinkel.composer.Weather
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.RgbImage
@@ -128,6 +130,28 @@ object PhotoStore {
         val focus = if (e.focusX != null && e.focusY != null) layers.at(e.focusX, e.focusY) else layers.focus
         val lens = withContext(Dispatchers.Default) { LensBlur(small(src, 1280), layers, focus, e.blur, src.width, src.height) }
         return striped(src) { px, y -> lens.apply(px, y) }
+    }
+
+    /** Nebel, Schnee oder Sonnenstrahlen; [layers] passt schon genau zu [src]. */
+    suspend fun weather(src: Bitmap, layers: Layers, e: Edit): Bitmap {
+        val air = e.air ?: return src
+        val w = withContext(Dispatchers.Default) { Weather(air, small(src, 1280), layers, e.airAmount, src.width, src.height) }
+        return striped(src) { px, y -> w.apply(px, y) }
+    }
+
+    /** Alles außer dem Motiv wird schwarz-weiß. */
+    suspend fun splash(src: Bitmap, layers: Layers, amount: Float): Bitmap {
+        val s = withContext(Dispatchers.Default) { Splash(small(src, 1280), layers, amount, src.width, src.height) }
+        return striped(src) { px, y -> s.apply(px, y) }
+    }
+
+    /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv. */
+    suspend fun place(l: Layers, move: suspend (Bitmap) -> Bitmap): Layers {
+        val px = IntArray(l.w * l.h) { i -> Color.rgb((l.near[i] * 255).roundToInt().coerceIn(0, 255), ((l.subject?.get(i) ?: 0f) * 255).roundToInt().coerceIn(0, 255), 0) }
+        // Dreifach so fein, damit beim Drehen und starken Zuschneiden nichts treppig wird
+        val b = move(Bitmap.createScaledBitmap(Bitmap.createBitmap(px, l.w, l.h, Bitmap.Config.ARGB_8888), 3 * l.w, 3 * l.h, true))
+        val out = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        return Layers(b.width, b.height, FloatArray(out.size) { Color.red(out[it]) / 255f }, l.focus, l.clear, l.subject?.let { FloatArray(out.size) { Color.green(out[it]) / 255f } })
     }
 
     /** Welcher Teil des gedrehten Fotos übrig bleibt; null = alles. Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt. */

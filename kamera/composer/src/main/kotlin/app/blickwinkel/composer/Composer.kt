@@ -296,7 +296,8 @@ class Composer(private val models: Models) {
         val (w, h, near) = models.depth(img)
         val n = Models.SALIENCY_SIZE
         val sal = models.saliency(img)
-        val cells = near.indices.map { i -> near[i] to sal[((i / w + 0.5f) * n / h).toInt() * n + ((i % w + 0.5f) * n / w).toInt()].let { it * it } }.sortedBy { it.first }
+        val subject = FloatArray(near.size) { i -> sal[((i / w + 0.5f) * n / h).toInt() * n + ((i % w + 0.5f) * n / w).toInt()].coerceIn(0f, 1f) }
+        val cells = near.indices.map { i -> near[i] to subject[i] * subject[i] }.sortedBy { it.first }
         // Vom Motiv zählt die ganze Tiefe: Kopf und Rücken eines Pferds sind verschieden weit weg
         val total = cells.sumOf { it.second.toDouble() }
         fun part(p: Double): Float {
@@ -309,7 +310,7 @@ class Composer(private val models: Models) {
         // Das Motiv muss aus einem Guss sein und darf nicht das halbe Bild füllen
         val solid = cells.sumOf { if (it.first in focus.start - 0.05f..focus.endInclusive + 0.05f) it.second.toDouble() else 0.0 } / max(total, 1e-6)
         val room = near.count { it in focus } / near.size.toFloat()
-        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f)
+        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject)
     }
 
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))

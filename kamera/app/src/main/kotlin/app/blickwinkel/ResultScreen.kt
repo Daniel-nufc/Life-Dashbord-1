@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.ui.unit.sp
+import app.blickwinkel.composer.Air
 import app.blickwinkel.composer.Bystanders
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
@@ -133,6 +134,8 @@ class ResultActions(
     val imported: Boolean = false,
     /** Auf diese Stelle im Foto scharfstellen; null = ohne Tiefenkarte gibt es keine Unschärfe. */
     val focus: ((Float, Float) -> Unit)? = null,
+    /** Gibt es ein Motiv, das allein farbig bleiben kann? */
+    val splash: Boolean = false,
     val own: OwnFilters = OwnFilters(),
     val wiping: Wiping = Wiping(),
     val hunt: Hunt = Hunt(),
@@ -180,7 +183,7 @@ fun ResultScreen(
                 Tab.LOOK -> Looks(previews, actions.own, edit, onEdit)
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
-                Tab.EFFECT -> Effects(actions.focus != null, lens, { lens = it }, edit, onEdit)
+                Tab.EFFECT -> Effects(actions.focus != null, actions.splash, lens, { lens = it }, edit, onEdit)
                 Tab.CROP -> Crop(edit, canStraighten, onEdit)
                 Tab.CLEAN -> Clean(actions.wiping, brush) { brush = it }
                 Tab.BORDER -> Borders(edit, onEdit)
@@ -379,15 +382,37 @@ private fun Clean(w: Wiping, brush: Float, onBrush: (Float) -> Unit) {
 
 /** Unschärfe und alles, was alte Filme ausmacht. */
 @Composable
-private fun Effects(canBlur: Boolean, lens: Boolean, onLens: (Boolean) -> Unit, edit: Edit, onEdit: (Edit) -> Unit) {
+private fun Effects(canBlur: Boolean, canSplash: Boolean, lens: Boolean, onLens: (Boolean) -> Unit, edit: Edit, onEdit: (Edit) -> Unit) {
     val knobs = Knob.entries.filter { it.group == Knob.Group.EFFECT }
     var knob by remember { mutableStateOf(knobs.first()) }
+    /** Nebel, Schnee, Strahlen oder „Nur Motiv farbig“; null = einer der Regler. */
+    var air by remember { mutableStateOf<Air?>(null) }
+    var splashing by remember { mutableStateOf(false) }
     val blurring = lens && canBlur
+    fun open(a: Air? = null, splash: Boolean = false) {
+        air = a
+        splashing = splash
+        onLens(false)
+    }
     Chips {
         if (canBlur) Option("Unschärfe", blurring, edit.blur > 0f) { onLens(true) }
-        knobs.forEach { k -> Option(k.title, k == knob && !blurring, edit.tune[k] != 0f) { knob = k; onLens(false) } }
+        // Antippen zeigt gleich, was passiert; mit dem Regler oder der Prozentzahl geht es wieder weg
+        if (canBlur) Air.entries.forEach { a ->
+            Option(a.title, a == air && !blurring, edit.air == a) {
+                open(a)
+                if (edit.air != a) onEdit(edit.weather(a, 0.6f))
+            }
+        }
+        if (canSplash) Option("Nur Motiv farbig", splashing && !blurring, edit.splash > 0f) {
+            open(splash = true)
+            if (edit.splash == 0f) onEdit(edit.copy(splash = 1f))
+        }
+        knobs.forEach { k -> Option(k.title, k == knob && !blurring && air == null && !splashing, edit.tune[k] != 0f) { knob = k; open() } }
     }
+    val a = air
     if (blurring) KnobSlider("Unschärfe", edit.blur, false) { onEdit(edit.copy(blur = it)) }
+    else if (a != null) KnobSlider("Stärke", if (edit.air == a) edit.airAmount else 0f, false) { onEdit(edit.weather(a, it)) }
+    else if (splashing) KnobSlider("Stärke", edit.splash, false) { onEdit(edit.copy(splash = it)) }
     else KnobSlider(knob.title, edit.tune[knob], knob.signed) { onEdit(edit.copy(tune = edit.tune.with(knob, it))) }
 }
 

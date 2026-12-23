@@ -56,6 +56,7 @@ import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.Splash
 import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
@@ -616,7 +617,9 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     // Einmal gerechnet und gemerkt
     val layers by produceState<Layers?>(null, pic) {
         val (r, spots) = cleaned ?: return@produceState
-        value = withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } }
+        val known = withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) }
+        // Karten von vor 2.3 wissen noch nicht, was das Motiv ist
+        value = known?.takeIf { it.subject != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
     }
     val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, edit.format, edit.turns, edit.flip) {
         val r = pic ?: return@produceState
@@ -814,6 +817,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             focus = raw?.takeIf { layers != null }?.let { r ->
                 { x, y -> edit.original(x, y, r.width, r.height).let { (u, v) -> edit = edit.copy(focusX = u, focusY = v, blur = if (edit.blur > 0f) edit.blur else 0.6f) } }
             },
+            splash = layers?.let(Splash::useful) == true,
             own = OwnFilters(
                 own.map { it to ownPreviews[it] }, learning,
                 add = { learn.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },

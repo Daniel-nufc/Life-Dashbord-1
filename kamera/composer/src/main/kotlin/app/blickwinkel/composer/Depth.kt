@@ -13,6 +13,8 @@ class Layers(
     val w: Int, val h: Int, val near: FloatArray, val focus: ClosedFloatingPointRange<Float>,
     /** Steht das Motiv so deutlich vor oder hinter dem Rest, dass Unschärfe von selbst gut aussieht? */
     val clear: Boolean = false,
+    /** Was ins Auge fällt, im selben Raster (0..1); null bei Fotos, die vor 2.3 gerechnet wurden. */
+    val subject: FloatArray? = null,
 ) {
     /** Nähe an einer Stelle (0..1), der mittlere Wert aus der nächsten Umgebung. */
     fun at(x: Float, y: Float): ClosedFloatingPointRange<Float> {
@@ -205,7 +207,7 @@ class LensBlur(small: RgbImage, layers: Layers, focus: ClosedFloatingPointRange<
         private val CODED = IntArray(4097) { ((it / 4096f).pow(1 / 2.2f) * 255 + 0.5f).toInt() }
         private fun encode(v: Float) = CODED[(v.coerceIn(0f, 1f) * 4096).toInt()]
 
-        private fun bilinear(m: FloatArray, w: Int, h: Int, x: Float, y: Float, step: Int, k: Int): Float {
+        internal fun bilinear(m: FloatArray, w: Int, h: Int, x: Float, y: Float, step: Int, k: Int): Float {
             val mx = (x * w - 0.5f).coerceIn(0f, w - 1.001f)
             val my = (y * h - 0.5f).coerceIn(0f, h - 1.001f)
             val x0 = mx.toInt()

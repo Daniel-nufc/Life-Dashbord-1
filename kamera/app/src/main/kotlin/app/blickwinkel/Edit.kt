@@ -1,5 +1,6 @@
 package app.blickwinkel
 
+import app.blickwinkel.composer.Air
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
@@ -34,7 +35,15 @@ data class Edit(
     val palette: Palette? = null,
     /** Weggeputzte Stellen, die älteste zuerst. */
     val spots: List<Spot> = emptyList(),
+    /** Nebel, Schnee oder Sonnenstrahlen; null = nichts. */
+    val air: Air? = null,
+    val airAmount: Float = 0f,
+    /** Nur das Motiv bleibt farbig, 0 = aus. */
+    val splash: Float = 0f,
 ) {
+    /** Ein anderes Wetter löst das alte ab. */
+    fun weather(a: Air, amount: Float) = if (amount <= 0f) copy(air = null, airAmount = 0f) else copy(air = a, airAmount = amount)
+
     /** Fertigen Filter wählen. */
     fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
     fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
@@ -65,6 +74,7 @@ data class Edit(
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
         .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
+        .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble())
         .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
 
     companion object {
@@ -82,6 +92,7 @@ data class Edit(
                 Border.entries.find { it.name == o.optString("border") } ?: d.border, o.optBoolean("stamp"),
                 num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o), Palette.decode(o.optString("palette")),
                 o.optString("spots").split(';').mapNotNull(Spot::decode),
+                Air.entries.find { it.name == o.optString("air") }, num("airAmount", 0f).coerceIn(0f, 1f), num("splash", 0f).coerceIn(0f, 1f),
             )
         }
 

@@ -22,6 +22,10 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     private var blurred = raw
     private var baseKey: Any? = null
     private var base = raw
+    private var mapKey: Any? = null
+    private var map: Layers? = null
+    private var airKey: Any? = null
+    private var aired = raw
     private var devKey: Any? = null
     private var dev: Developer? = null
     private var lookKey: Any? = null
@@ -58,6 +62,28 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
         return base
     }
 
+    /** Nah und fern, genauso gedreht und zugeschnitten wie das Foto. */
+    private suspend fun map(e: Edit): Layers? {
+        val l = layers ?: return null
+        val key = listOf(e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        if (key != mapKey) {
+            map = PhotoStore.place(l) { place(it, e) }
+            mapKey = key
+        }
+        return map
+    }
+
+    /** Nach dem Filter: Der hellt dunkle Büsche auf und würde den Nebel davor überstrahlen. Seine Farbe nimmt sich der Nebel aus dem fertigen Himmel. */
+    private suspend fun aired(b: Bitmap, e: Edit): Bitmap {
+        if (e.air == null || layers == null) return b
+        val key = Triple(lookKey, e.air, e.airAmount)
+        if (key != airKey) {
+            aired = map(e)?.let { PhotoStore.weather(b, it, e) } ?: b
+            airKey = key
+        }
+        return aired
+    }
+
     /** Für das Video: das ganze Foto ohne Filter und wo darin der Ausschnitt liegt. */
     suspend fun whole(e: Edit): Pair<Bitmap, Frame> {
         val b = place(clean(e), Edit(straight = e.straight, turns = e.turns, flip = e.flip))
@@ -79,7 +105,9 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
             looked = dev?.let { PhotoStore.develop(b, it, e.amount) } ?: b
             lookKey = key
         }
-        var out = PhotoStore.retouch(looked, e.tune)
+        var out = PhotoStore.retouch(aired(looked, e), e.tune)
+        // Ganz am Schluss, sonst färbt der Filter das Graue wieder ein
+        if (e.splash > 0f) map(e)?.let { out = PhotoStore.splash(out, it, e.splash) }
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
         if (border) out = PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
         return if (insta) PhotoStore.forInstagram(out) else out
