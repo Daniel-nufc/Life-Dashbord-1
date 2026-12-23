@@ -48,10 +48,21 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 | Fotos | Stand | winzig | fast gut | Dinge |
 |---|---|---|---|---|
 | a (zum Entwickeln) | 1.7 | 40/56 | 35/54 | 25/40 |
-| a | **1.8** | **42/56** | 35/54 | 25/40 |
+| a | 1.8 | 42/56 | 35/54 | 25/40 |
+| a | **1.9** | **44/56** | **36/54** | DINGE_A |
+| e (Kontrolle) | 1.8 → **1.9** | 42 → **43/50** | – | – |
+| d (nur einmal, ganz am Schluss benutzt) | 1.8 → **1.9** | 44 → **45/50** | – | – |
 | b (Kontrolle) | 1.7 und 1.8 | 44/56 | 15/18 | 23/39 |
 | c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
 
+- **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
+- **1.9 auf gewöhnlichen Szenen:** 16 von 90 ersten Vorschlägen sind anders als in 1.8. Eine Vorstufe (18 geänderte) wurde blind verglichen: 11-mal neu besser, 7-mal alt. Das ist ein Hinweis, kein Beweis.
+- **1.9, behalten – feste Plätze (`SEATS`):** Ohne klares Motiv kamen fast nur 4- bis 5-fache Zooms in die Endrunde, die weiten Bilder sah die Gestaltungs-KI nie. Jetzt gehen je ein Viertel der freien Plätze an weite und mittlere Ausschnitte.
+- **1.9, behalten – `stayWide`:** Überzeugt nichts und ist ein weiter Ausschnitt messbar schöner, gewinnt er: der Waldweg statt kahler Äste.
+- **1.9, behalten – `preferLife`:** Bei fast gleicher Note gewinnen Mensch und Tier. Sind sie im weiten Bild schon gut zu sehen (Paar im Nebel, Leuchtturm auf der Insel), bleibt es weit. Ohne diese Bremse waren es mehr Treffer bei Winzigem (92 statt 87 von 106), aber zu starke Zooms in Stimmungsbilder. Geparkte Autos zählen nicht.
+- **1.9, behoben:** Gewann das weite Bild, fiel das Tier darin auch aus den weiteren Vorschlägen (`same`).
+- **1.9, verworfen – größeres Erkennungsnetz (D-FINE-S statt YOLOX-nano):** erkennt für sich allein mehr (60 statt 51 von 77 Dingen), die Suche wurde damit aber nicht besser (80 statt 84 von 106), weil Wortsuche und Blickfang das meiste schon abdecken. Es sucht jetzt nur Leute im Hintergrund.
+- **Offen:** Ausgefressene helle Stellen (Himmel hinter Bäumen) und Pfosten am Rand werden noch zu selten vermieden.
 - **1.8, behalten:** Flugzeuge und Drachen werden erkannt. Nur 7 von 432 Fotos ändern sich, zwei Treffer mehr, keiner weniger.
 - **1.8, verworfen:** stärkere Gewichte (`NEAR` 13, `MISSED` 8, `WIDEST` 0,85, `star` auch für Menschen und Tiere). Auf a sah das stark aus (winzig 47/56), auf c nicht: winzig 18, fast gut 26, Dinge 49. Überanpassung nach gut 15 Versuchen auf denselben Fotos.
 - **1.8, verworfen:** eigene Rahmen „nur ein Hauch näher“ in der Endrunde. Schadeten auf a bei fast guten Bildern (34 statt 37) und Dingen; der Feinschliff kann das schon.
@@ -176,6 +187,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.9: Als Video, Leute im Hintergrund antippen, ausgewogenere Suche, 16 neue Wörter für kleine Tiere. Auf dem Gerät noch nicht geprüft, vor allem ob das Video auf dem S25 sauber läuft (Farben, Dauer) und wie lange das Finden der Leute dauert.
 Version 1.8: Putzen, Im Foto suchen, Shooting, Collage. Auf dem Gerät noch nicht geprüft, vor allem wie lange Putzen und „Im Foto suchen“ dauern, ob das Shooting die Person sicher sieht und ob die Ansagen gut zu hören sind.
 Version 1.7: offene Augen in Serien, Filter „Aus Bild“, „Fast gleich“ beim Aufräumen. Auf dem Gerät noch nicht geprüft, vor allem wie lange die Auswahl nach dem Auslösen jetzt dauert und wie schnell die Suche nach Serien in einer großen Galerie ist.
 Version 1.6: „Doppelte“ unter Aufräumen, „Neu suchen“ zeigt etwas anderes statt derselben Stelle, dazu gut 25 Fehler aus einer gegenseitigen Prüfung in zwei Durchgängen. Auf dem Gerät noch nicht geprüft.

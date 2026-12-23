@@ -88,7 +88,12 @@ class Composer(private val models: Models) {
         scene.subjects.take(MAX_SUBJECTS).forEachIndexed { i, s ->
             pick((around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) }, if (i == 0) 6 else 4, 0.72f)
         }
-        pick(grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }, FINALISTS - finalists.size, 0.62f)
+        // Feste Plätze für weit, mittel und nah: Die Regeln mögen Dichtes, sonst kämen in Szenen ohne klares Motiv nur starke Zooms in die Endrunde
+        val open = grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }
+        val left = FINALISTS - finalists.size
+        pick(open.filter { it.frame.width >= WIDE }, left / SEATS, 0.62f)
+        pick(open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE }, left / SEATS, 0.62f)
+        pick(open, FINALISTS - finalists.size, 0.62f)
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
@@ -101,7 +106,7 @@ class Composer(private val models: Models) {
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name,
             ) to c.subject
-        }.sortedByDescending { it.first.score }.let(::preferLife)
+        }.sortedByDescending { it.first.score }.let(::preferLife).let(::stayWide)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
@@ -124,13 +129,28 @@ class Composer(private val models: Models) {
 
     /**
      * Liegen „Vogel aus der Nähe“ und „schönes weites Bild“ fast gleichauf, entscheidet sonst der Zufall.
-     * Dann lieber das Lebendige: Dafür zoomt man ja.
+     * Dann lieber das Lebendige. Ist es im weiten Bild aber schon gut zu sehen, etwa ein Paar im Nebel unter Palmen,
+     * bleibt es dabei: Die Stimmung drumherum macht das Foto.
      */
     private fun preferLife(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
         val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
-        val life = all.firstOrNull { (s, subject) -> s.motif in CLOSER && subject != null && subject.strength > 0.35f && s.score > top.first.score - TIE } ?: return all
+        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && s.score > top.first.score - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
         return listOf(life) + (all - life)
     }
+
+    /**
+     * Überzeugt nichts, soll die App nicht tief in kahles Geäst oder leeren Himmel zoomen: dann lieber die ganze Szene,
+     * etwa den Weg durch den Wald. Aber nur, wenn die Gestaltungs-KI sie wirklich schöner findet.
+     */
+    private fun stayWide(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
+        val top = all.firstOrNull()?.takeIf { nothing(it.second) && it.first.beauty < DULL && it.first.frame.width < WIDE } ?: return all
+        val wide = all.firstOrNull { (s, subject) ->
+            nothing(subject) && s.frame.width >= WIDE && s.score > top.first.score - WIDE_TIE && s.beauty > top.first.beauty + NICER
+        } ?: return all
+        return listOf(wide) + (all - wide)
+    }
+
+    private fun seen(f: Frame, b: Frame) = inside(f, b) > 0.9f && max(b.width / f.width, b.height / f.height) > SEEN
 
     private fun nothing(s: Subject?) = s == null || s.motif == Motif.TREE || s.motif == Motif.DETAIL
 
@@ -485,9 +505,22 @@ class Composer(private val models: Models) {
 
         const val SOFT = 0.02f
 
-        /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
         /** So knapp ist fast gleichauf, siehe [preferLife]. */
         const val TIE = 1.4f
+        const val TIE_SEEN = 0.2f
+        /** So groß muss es im weiten Bild sein, damit man es ohne Suchen sieht. */
+        const val SEEN = 0.13f
+        const val LIFE_BEAUTY = 0.45f
+        val FLYING = setOf("Flugzeug", "Drachen")
+        /** Schwächere Noten sind nicht überzeugend, siehe [stayWide]. */
+        const val DULL = 0.58f
+        const val WIDE = 0.55f
+        const val MIDDLE = 0.33f
+        /** Jeder wievielte freie Platz der Endrunde geht an weite und an mittlere Ausschnitte. */
+        const val SEATS = 4
+        const val WIDE_TIE = 2f
+        const val NICER = 0.05f
+        /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
         const val CLOSER_ZOOM = 2.4f
         const val CLOSER_GAIN = 0.8f
 
