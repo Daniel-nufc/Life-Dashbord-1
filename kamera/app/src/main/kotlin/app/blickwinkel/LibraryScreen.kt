@@ -2,9 +2,11 @@ package app.blickwinkel
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -32,9 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Collage
 import java.time.Instant
 import java.time.LocalDate
@@ -62,6 +67,7 @@ fun LibraryScreen(
     onDelete: (Shot) -> Unit,
     onImport: () -> Unit,
     onCollage: (List<Shot>) -> Unit,
+    onTreasures: () -> Unit,
     go: (Place) -> Unit,
 ) {
     // Auswahl für eine Collage, in der Reihenfolge des Antippens; null = normal öffnen
@@ -74,6 +80,17 @@ fun LibraryScreen(
             else {
                 if ((shots?.size ?: 0) > 1) WordButton(Icons.Rounded.AutoAwesomeMosaic, "Collage") { picked = emptyList() }
                 WordButton(Icons.Rounded.AddPhotoAlternate, "Galerie", onClick = onImport)
+            }
+        }
+        // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
+        if (picked == null) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(Corner).background(Panel).clickable(onClick = onTreasures).padding(10.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Canvas(Modifier.size(46.dp)) { searchMark(1f) }
+            Column {
+                Text("Schätze suchen", style = Label, fontSize = 17.sp)
+                Text("Starke Ausschnitte in deinen alten Fotos", style = Small, color = Soft)
             }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }

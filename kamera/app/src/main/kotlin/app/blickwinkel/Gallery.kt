@@ -256,6 +256,17 @@ object Gallery {
         return Double(best.first(), best.drop(1))
     }
 
+    /** Alle Fotos mit mindestens [side] Bildpunkten an der langen Seite, egal ob schon entschieden, ohne das, was weg soll. */
+    suspend fun photos(context: Context, side: Int): List<Media> = withContext(Dispatchers.IO) {
+        val out = queue(context).mapTo(HashSet()) { it.uri }
+        val table = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        context.contentResolver.query(table, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT), null, null, null)?.use { c ->
+            // 0 = Android kennt die Größe nicht, dann bleibt es dabei
+            while (c.moveToNext()) if (maxOf(c.getInt(1), c.getInt(2)) in 1 until side) out += ContentUris.withAppendedId(table, c.getLong(0))
+        }
+        all(context, Pile.PHOTOS).filter { it.uri !in out }
+    }
+
     private fun all(context: Context, pile: Pile): List<Media> = buildList {
         val video = pile == Pile.VIDEOS
         val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI

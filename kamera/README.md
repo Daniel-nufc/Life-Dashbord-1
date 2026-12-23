@@ -15,7 +15,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Filter: `Grade` (Rezept), `Look` (Auswahl und Auto), `Developer` (Berechnung) | `composer/…/Look.kt` |
 | Linien im Bild finden (Horizont, Wege, Hänge) und Hilfslinien im Sucher | `composer/…/Lines.kt`, `Grid.kt` |
 | Schutz vor Überbelichtung | `composer/…/LightGuard.kt` |
-| Geradestellen aus der Handylage | `composer/…/Level.kt` |
+| Geradestellen aus der Handylage, bei Galeriefotos aus dem Bild | `composer/…/Level.kt`, `Upright.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
 | Eigene Regler, Farbmischer, Kurve, Effekte | `composer/…/Retouch.kt` (`Tune`, `Retoucher`), gemeinsame Bausteine in `Pixels.kt` |
 | Nah und fern, Unschärfe wie von einer großen Linse | `composer/…/Depth.kt` (`Layers`, `LensBlur`), `app/…/DepthStore.kt` |
@@ -28,6 +28,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Haltung erkennen und vergleichen, Ansagen, Zuschnitt nach Vorbild | `composer/…/Body.kt` |
 | Ablauf „Allein“, Filter nach Vorbild | `composer/…/Session.kt`, Stimme in `app/…/Voice.kt` |
 | Editor, Einstellungen eines Fotos, Berechnung mit Zwischenständen | `app/…/ResultScreen.kt`, `Edit.kt`, `Darkroom.kt` |
+| Schätze: alte Fotos durchsuchen, Ergebnis merken | `app/…/Treasures.kt`, `TreasuresRoute.kt`, `TreasuresScreen.kt` |
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
 
@@ -55,6 +56,7 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 | b (Kontrolle) | 1.7 und 1.8 | 44/56 | 15/18 | 23/39 |
 | b | **1.9** | 44/56 | 14/18 | 23/39 |
 | a, b, d, e | **2.0** | wie 1.9 | wie 1.9 | wie 1.9 |
+| – | **2.1** | Suche unverändert, dafür Geraderücken aus dem Bild (unten) | | |
 | c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
 
 - **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
@@ -67,6 +69,9 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 - **2.0, behalten – keine Lückenfüller (`FILLER`):** Vorschlag 2 und 3 ohne klares Motiv müssen der Gestaltungs-KI gefallen, sonst gibt es eben nur einen oder zwei. Weg sind Putzwand, kahle Äste, Betonklotz, grauer Acker. Betrifft 25 von 135 gewöhnlichen Szenen, von rund 28 gestrichenen Ausschnitten waren höchstens 2 brauchbar. Gegenprobe auf 45 nie benutzten Szenen: 10 gestrichen, davon 1 brauchbar; der erste Vorschlag bleibt überall gleich.
 - **2.0, verworfen – Abzug für blassen Himmel:** sah auf den bekannten 90 Szenen gut aus (3 klar besser, keine schlechter), auf 45 frischen aber nicht (1 klar schlechter, 1 einen Hauch besser). Typisches Zurechtschneiden auf bekannte Bilder, darum immer frische Szenen gegenprüfen.
 - **2.0, verworfen, weil sie fast nichts ändern:** Abzug für senkrechte Linien am Rand (1 von 90), „Motiv nur, wenn es fast so schön ist wie das weite Bild“ (1 von 135), `DULL` höher (2 bis 3 von 135).
+- **2.1, behalten – Geraderücken aus dem Bild (`Upright.kt`):** Fotos aus der Galerie haben keine gespeicherte Handylage und blieben bis 2.0 immer schief. Jetzt sucht `Upright` senkrechte Kanten und die Lage, zu deren Fluchtpunkt die meisten passen. Gemessen an Blicken mit bekannter Schieflage (bis 3°). Beim Bauen benutzt (180 Szenen): 56 gerichtet, Fehler im Median von 1,5° auf 0,2°, 2 schlechter. Frisch (45 Szenen): 10 gerichtet, 1,8° auf 0,1°, 1 schlechter (0,3° auf 1,2°). Bei Wiesen, Wald und Fels schweigt es, auch bei allen 9 Fotos von Daniel.
+- **2.1, verworfen – waagerechte Kanten allein:** Mauer vor dem Meer, Feldrand und Flugzeugflügel sehen aus wie ein Horizont. Auf 90 fremden Szenen wurden damit 5 schlechter. Sie zählen nur noch zusammen mit mindestens drei Senkrechten (`VOICES`).
+- **2.1, Schätze (`Composer.treasure`):** Note ab 0,70, Punkte ab 7,5 und nicht schwächer als das ganze Foto; leere Weiten müssen klar schöner sein. Trifft 23 von 180 gewöhnlichen Szenen und 4 von 9 Fotos von Daniel.
 - **Offen:** Pfosten am Rand. Die Linien allein reichen nicht, vermutlich braucht es die Tiefenkarte (nah, schmal, am Rand).
 - **1.8, behalten:** Flugzeuge und Drachen werden erkannt. Nur 7 von 432 Fotos ändern sich, zwei Treffer mehr, keiner weniger.
 - **1.8, verworfen:** stärkere Gewichte (`NEAR` 13, `MISSED` 8, `WIDEST` 0,85, `star` auch für Menschen und Tiere). Auf a sah das stark aus (winzig 47/56), auf c nicht: winzig 18, fast gut 26, Dinge 49. Überanpassung nach gut 15 Versuchen auf denselben Fotos.
@@ -176,6 +181,8 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 - **Leute antippen (seit 1.9):** `Bystanders` markiert Leute im Hintergrund, ein Tipp oder „Alle … weg“ putzt sie weg. Wer groß im Bild ist, ihn berührt, auf einem Tier oder Fahrrad sitzt oder in einer Menge steht, wird nie markiert. Gesucht wird erst, wenn man „Putzen“ öffnet, dafür mit dem größeren Netz und 14 Blicken (`PeopleFinder`).
 - **Als Video (seit 1.9):** `Reel` ist das Drehbuch (ganzes Bild, Stift zeichnet den Ausschnitt, Fahrt hinein, Filter wischt darüber, rund sechs Sekunden), `ReelMaker` zeichnet und schreibt 1080 × 1920 mit 30 Bildern als H.264 mit den Bausteinen von Android. Gespeichert nach `Movies/Blickwinkel`. Ohne Zuschnitt gibt es nur den Filterwisch.
 - **3D-Bewegung (seit 2.0):** `Relief` legt ein Netz aus 48 × 64 Feldern über das fertige Foto und verschiebt die Knoten je nach Nähe (Tiefenkarte wie bei der Unschärfe, gerechnet erst beim Antippen). Das Motiv ist der Drehpunkt und bleibt fast stehen. Fünf Sekunden, Anfang = Ende, läuft also als Schleife. Nahes wird vorher etwas verbreitert und geglättet, damit sich der Hintergrund daneben dehnt und nicht der Mensch. `Film` ist die gemeinsame Grundlage beider Videos samt Speichern.
+- **Schätze (seit 2.1, Fotos → „Schätze suchen“):** Durchsucht die Galerie in zufälliger Reihenfolge und zeigt nur starke Ausschnitte, fertig mit Filter und mit dem ganzen Foto in der Ecke. Antippen öffnet den Editor, das Original bleibt unangetastet, gespeichert wird nur von Hand. Lange drücken = nicht mehr zeigen. Immer 100 Fotos am Stück und nur, solange die Seite offen ist. Jedes Foto wird nur einmal durchsucht (`schaetze.txt`, eine Zeile je Foto, übersteht Neustart und Abbruch). Screenshots, eigene Aufnahmen und Fotos unter 2400 Punkten bleiben draußen, von mehreren Fotos innerhalb von zwei Minuten zählt nur das beste.
+- **Galeriefotos gerade (seit 2.1):** Beim Hereinholen und bei den Schätzen wird die Schieflage aus dem Bild gelesen, wenn sie eindeutig ist. Abschaltbar mit „Gerade“. „Überarbeiten“ beim Aufräumen rückt bewusst nichts gerade, weil dort das Original ersetzt werden kann.
 - **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
 - **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).
 
@@ -193,6 +200,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 2.1: Schätze aus der Galerie, Galeriefotos werden gerade gerückt. Auf dem Gerät noch nicht geprüft.
 Version 2.0: 3D-Bewegung als zweites Video, keine schwachen Lückenfüller mehr bei den Vorschlägen. Auf dem Gerät noch nicht geprüft.
 Version 1.9: Als Video, Leute im Hintergrund antippen, ausgewogenere Suche, 16 neue Wörter für kleine Tiere. Auf dem Gerät noch nicht geprüft, vor allem ob das Video auf dem S25 sauber läuft (Farben, Dauer) und wie lange das Finden der Leute dauert.
 Version 1.8: Putzen, Im Foto suchen, Shooting, Collage. Auf dem Gerät noch nicht geprüft, vor allem wie lange Putzen und „Im Foto suchen“ dauern, ob das Shooting die Person sicher sieht und ob die Ansagen gut zu hören sind.

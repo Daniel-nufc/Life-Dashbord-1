@@ -228,6 +228,32 @@ class ScreenshotTest {
     }
 
     @Test
+    fun schaetze() {
+        val found = listOf(Look.GOLD, Look.KINO, Look.AUTO, Look.DIA).mapIndexed { i, l ->
+            Treasure(android.net.Uri.parse("content://x/$i"), 1_700_000_000_000L + i * 86_400_000L * 40, 0.8f - i * 0.02f, listOf("Laterne", "Weite Landschaft", "Starkes Detail", "Boot")[i], Edit(look = l, format = Format.CLASSIC, cropX = -0.5f + i * 0.3f, cropY = 0.3f, cropZoom = 1.8f + i * 0.3f))
+        }
+        val views = found.associateWith { t -> runBlocking { Darkroom(photo, null, PhotoStore.Info("", java.util.Date())).let { r -> r.whole(t.edit).let { (w, c) -> TreasureView(r.render(t.edit, border = false), w, c) } } } }
+        var ui by mutableStateOf(TreasuresUi(Gallery.Access.NONE, null, 0, 0, false))
+        val done = mutableListOf<String>()
+        rule.show { TreasuresScreen(ui, { views[it] }, { done += "auf ${it.title}" }, { done += "weg ${it.title}" }, { done += "suche $it" }, { done += "erlauben" }, {}, {}) }
+        rule.onNodeWithText("Galerie erlauben").performClick()
+        ui = TreasuresUi(Gallery.Access.ALL, emptyList(), 0, 4210, false)
+        shot("58_schaetze_leer")
+        rule.onNodeWithText("Suchen").performClick()
+        ui = TreasuresUi(Gallery.Access.ALL, found, 37, 4210, true)
+        shot("59_schaetze")
+        rule.onNodeWithText("Anhalten").performClick()
+        rule.onNodeWithContentDescription("Laterne").performClick()
+        rule.onNodeWithContentDescription("Weite Landschaft").performTouchInput { longClick() }
+        rule.onNodeWithText("Nicht mehr zeigen").performClick()
+        rule.runOnIdle { }
+        assertEquals(listOf("erlauben", "suche true", "suche false", "auf Laterne", "weg Weite Landschaft"), done)
+        ui = TreasuresUi(Gallery.Access.ALL, emptyList(), 12, 12, false)
+        rule.onNodeWithText("Kein Schatz dabei").assertExists()
+        rule.onNodeWithText("Weiter suchen").assertDoesNotExist()
+    }
+
+    @Test
     fun alsVideo() {
         // Ganzes Bild, Stift, Fahrt, Filter: vier Augenblicke nebeneinander
         val crop = Frame(0.5f, 0.45f, 0.36f, 0.34f)
@@ -718,7 +744,7 @@ class ScreenshotTest {
         var opened: Shot? = null
         var deleted: Shot? = null
         var laid: List<Shot>? = null
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, {}, {}) }
         shot("22_bibliothek")
         // Collage: in der Reihenfolge des Antippens, höchstens vier
         rule.onNodeWithText("Collage").performClick()

@@ -27,6 +27,7 @@ import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
 import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.Upright
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.sharpen
 import app.blickwinkel.composer.Face
@@ -219,6 +220,18 @@ object PhotoStore {
     fun forgetTilt(context: Context, uri: Uri) = tilts(context).edit().remove(uri.toString()).apply()
 
     fun tiltOf(context: Context, uri: Uri): Tilt? = Tilt.decode(tilts(context).getString(uri.toString(), null))
+
+    /** Bei Fotos aus der Galerie fehlt die Handylage; hier wird die Schieflage aus dem Bild gelesen. null = gerade oder nicht sicher. */
+    suspend fun guessTilt(b: Bitmap): Tilt? = withContext(Dispatchers.Default) {
+        val wide = b.width > b.height
+        val short = Upright.PHONE * minOf(b.width, b.height) / max(b.width, b.height)
+        Upright.roll(rgb(b))?.let { Tilt(it, 0f, if (wide) Upright.PHONE else short, if (wide) short else Upright.PHONE) }
+    }
+
+    /** Beim Hereinholen: Schiefe Fotos stehen dann gleich gerade, „Gerade“ schaltet es ab. Eigene Aufnahmen kennen ihre Lage genauer. */
+    suspend fun learnTilt(context: Context, uri: Uri) {
+        if (tiltOf(context, uri) == null) runCatching { guessTilt(load(context, uri, 800)) }.getOrNull()?.let { rememberTilt(context, uri, it) }
+    }
 
     /** [details]: Kameradaten für den Rahmen, z. B. „67mm  f/2.4  1/250s  ISO50“. */
     data class Info(val details: String, val date: Date)

@@ -1023,6 +1023,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
+    suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {
+        checkNotNull(composer) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+    }
+
     /** Leute im Hintergrund; leer, wenn da niemand ist oder die KI fehlt. */
     suspend fun bystanders(photo: Bitmap): List<Frame> = withContext(Dispatchers.Default) {
         try {

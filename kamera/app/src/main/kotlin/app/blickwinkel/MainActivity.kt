@@ -152,6 +152,8 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     val scope = rememberCoroutineScope()
     val engine = remember { CameraEngine(context.applicationContext, scope) }
     var open by remember { mutableStateOf<Uri?>(null) }
+    // Hier gemerkt, damit man nach dem Ansehen eines Fundes wieder bei den Schätzen landet
+    var digging by remember { mutableStateOf(false) }
 
     DisposableEffect(engine) { onDispose { engine.close() } }
     LaunchedEffect(engine, owner) {
@@ -323,7 +325,8 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        LibraryRoute(engine::piece, { open = it }, ::go)
+        if (digging) TreasuresRoute(engine::treasure, { open = it }) { digging = false }
+        else LibraryRoute(engine::piece, { open = it }, { digging = true }, ::go)
         return
     }
 
@@ -395,7 +398,7 @@ private fun versionOf(context: Context) = context.packageManager.getPackageInfo(
 private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
-private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
+private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, go: (Place) -> Unit) {
     BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -403,10 +406,15 @@ private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit
     LaunchedEffect(Unit) { shots = Library.all(context) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            Library.import(context, uri)
-            // Ein fremdes Foto kommt erst mal unverändert herein
-            if (Library.edit(context, uri) == Edit()) Library.saveEdit(context, uri, Edit(look = Look.ORIGINAL))
-            onOpen(uri)
+            scope.launch {
+                Library.import(context, uri)
+                // Ein fremdes Foto kommt erst mal ohne Filter herein, nur gerade gerückt
+                if (Library.edit(context, uri) == Edit()) {
+                    PhotoStore.learnTilt(context, uri)
+                    Library.saveEdit(context, uri, Edit(look = Look.ORIGINAL))
+                }
+                onOpen(uri)
+            }
         }
     }
     var laid by remember { mutableStateOf<List<Shot>?>(null) }
@@ -430,6 +438,7 @@ private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit
         },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onCollage = { laid = it },
+        onTreasures = onTreasures,
         go = go,
     )
 }

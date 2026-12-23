@@ -251,6 +251,18 @@ class Composer(private val models: Models) {
     }
 
     /**
+     * Steckt in diesem Foto ein Ausschnitt, den man sofort posten würde? Strenger als [finds], denn hier sucht die App
+     * von selbst in Hunderten Fotos: Der Fund muss schön und klar sein und mindestens so gut wie das ganze Bild,
+     * eine leere Weite sogar spürbar schöner.
+     * Dazu seine Note (0..1) zum Sortieren, null = kein Schatz.
+     */
+    fun treasure(img: RgbImage, maxZoom: Float): Pair<Proposal, Float>? {
+        val best = finds(img, maxZoom).filter { p -> p.find!!.let { it.beauty >= TREASURE && it.score >= TREASURE_SCORE } }.maxByOrNull { it.find!!.beauty } ?: return null
+        val whole = models.beauty(img, best.format.cut(img.width, img.height, 0f, 0f, 1f))
+        return (best to best.find!!.beauty).takeIf { it.second > whole + if (best.find.let { f -> f.name == null && f.motif == Motif.HORIZON }) 0.02f else -0.03f }
+    }
+
+    /**
      * Ein altes Foto auffrischen: Filter nach Stimmung und, nur wenn es sicher besser wird, ein vorsichtiger Zuschnitt
      * im selben Seitenverhältnis. Das Original kann danach gelöscht werden, darum lieber keinen Vorschlag als einen falschen.
      */
@@ -512,6 +524,8 @@ class Composer(private val models: Models) {
         const val TIE_SEEN = 0.2f
         /** So groß muss es im weiten Bild sein, damit man es ohne Suchen sieht. */
         const val SEEN = 0.13f
+        const val TREASURE = 0.70f
+        const val TREASURE_SCORE = 7.5f
         const val LIFE_BEAUTY = 0.45f
         /** Weitere Vorschläge ohne klares Motiv müssen der Gestaltungs-KI mindestens so gut gefallen. */
         const val FILLER = 0.42f

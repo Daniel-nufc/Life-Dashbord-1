@@ -35,6 +35,17 @@ class FindsTest {
     }
 
     @Test
+    fun schatzIstStrengerAlsEinFund() {
+        loadModels().use { m ->
+            val c = Composer(m)
+            // Eine gemalte Kiste am Strand ist ein Fund, aber nichts zum Posten
+            assertTrue(c.finds(beach(1200, 1600, 800, 720, 150), 5f).isNotEmpty())
+            assertEquals(null, c.treasure(beach(1200, 1600, 800, 720, 150), 5f))
+            assertEquals(null, c.treasure(RgbImage(1200, 1600, IntArray(1200 * 1600) { 0xFF808080.toInt() }), 5f))
+        }
+    }
+
+    @Test
     fun findetKleinesAuchImQuerformat() {
         loadModels().use { m ->
             for ((w, h) in listOf(1200 to 1600, 1600 to 1200)) {
