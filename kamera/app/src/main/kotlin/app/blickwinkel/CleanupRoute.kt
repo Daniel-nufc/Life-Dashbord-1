@@ -37,6 +37,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -44,6 +45,7 @@ import kotlinx.coroutines.withContext
 
 /** So viele Fotos im Voraus wird nach Kopien geschaut. */
 private const val LOOK_AHEAD = 6
+private const val MAX_ASK = 1000
 
 @Composable
 fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
@@ -69,6 +71,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     var revising by remember { mutableStateOf<Media?>(null) }
     var inTrash by remember { mutableStateOf(false) }
+    var doubles by remember { mutableStateOf<DoublesUi?>(null) }
+    var recount by remember { mutableIntStateOf(0) }
     val pictures = remember { LruCache<String, Bitmap>(6) }
     val albums = remember(open) { Gallery.albums(open.orEmpty()) }
     val rest by remember { derivedStateOf { album.let { a -> if (a == null) open else open?.filter { it.album == a } } } }
@@ -95,6 +99,16 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         val all = runCatching { Gallery.open(context, pile, order) }.getOrDefault(emptyList())
         refresh()
         open = all
+    }
+
+    val counting = doubles != null
+    LaunchedEffect(counting, recount, access) {
+        if (!counting) return@LaunchedEffect
+        doubles = DoublesUi()
+        val all = runCatching { Gallery.doubles(context) { n, of -> scope.launch { doubles?.let { if (it.all == null && n >= it.done) doubles = it.copy(done = n, of = of) } } } }
+        ensureActive()
+        doubles = doubles?.copy(all = all.getOrDefault(emptyList()))
+        if (all.isFailure) Toast.makeText(context, "Der Vergleich hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
     }
 
     /** Kommt dieses Foto dran, oder gab es genau dieses Bild schon? */
@@ -186,13 +200,13 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
         else -> {
             BackHandler { go(Place.CAMERA) }
             SortScreen(
-                SortUi(access, pile, order, rest?.takeIf { r -> r.isEmpty() || r[0].uri in checked }, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0, rest?.firstOrNull()?.let { copies[it.uri]?.size } ?: 0, rest?.firstOrNull()?.uri in similar),
+                SortUi(access, pile, order, rest?.takeIf { r -> r.isEmpty() || r[0].uri in checked }, history.isNotEmpty(), queue.size, queue.sumOf { it.size }, trash.size, trash.sumOf { it.size }, albums, album, open?.size ?: 0, rest?.firstOrNull()?.let { copies[it.uri]?.size } ?: 0, rest?.firstOrNull()?.uri in similar, doubles),
                 picture = { m ->
                     produceState(pictures[m.uri.toString()], m.uri) { if (value == null) value = Gallery.picture(context, m)?.also { pictures.put(m.uri.toString(), it) } }.value
                 },
                 motion = { m -> produceState(false, m.uri) { value = !m.video && Gallery.isMotionPhoto(context, m.uri) }.value },
                 SortActions(
-                    go = go, allow = { allow.launch(Gallery.permissions) }, pile = { pile = it; album = null }, order = {
+                    go = go, allow = { allow.launch(Gallery.permissions) }, pile = { doubles = null; pile = it; album = null }, order = {
                         Gallery.setOrder(context, it)
                         // Noch mal „Gemischt“ mischt neu
                         if (order == it) reload++ else order = it
@@ -225,6 +239,20 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit) {
                                 if (stuck.isNotEmpty()) Toast.makeText(context, "${stuck.size} ließen sich nicht löschen und bleiben aussortiert", Toast.LENGTH_LONG).show()
                             }) { Gallery.askTrash(context, all) }
                         }
+                    },
+                    doubles = { if (doubles == null) doubles = DoublesUi() },
+                    spare = { d -> doubles = doubles?.let { it.copy(spared = if (d in it.spared) it.spared - d else it.spared + d) } },
+                    small = { m -> withContext(Dispatchers.IO) { runCatching { Print.thumbnail(context, m.uri) }.getOrNull() } },
+                    trashDoubles = { extra ->
+                        // Sehr viele auf einmal überfordern die Rückfrage von Android
+                        val all = extra.take(MAX_ASK).map { Gallery.Gone(it.uri, it.size, 0) }
+                        ask({
+                            val gone = Gallery.stillThere(context, all, false).let { s -> all.filter { it.uri !in s } }
+                            Gallery.trashed(context, gone)
+                            Toast.makeText(context, "${gone.size} Kopien im Papierkorb. Leere ihn, dann ist der Platz frei.", Toast.LENGTH_LONG).show()
+                            recount++
+                            reload++
+                        }) { Gallery.askTrash(context, all) }
                     },
                     openTrash = { inTrash = true },
                     album = { album = it },

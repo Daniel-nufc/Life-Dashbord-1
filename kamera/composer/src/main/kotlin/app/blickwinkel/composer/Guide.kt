@@ -111,6 +111,12 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         if (shots.size > 12) shots.removeFirst()
     }
 
+    /** „Neu suchen“: Der gezeigte Ausschnitt gefiel nicht, jetzt etwas anderes. */
+    fun reject(motif: Motif?, nowMs: Long) {
+        shots += Shot(world.copyOf(), lens.tanX / targetZoom, motif, nowMs)
+        if (shots.size > 12) shots.removeFirst()
+    }
+
     fun forget() = shots.clear()
 
     /** Zeigt [s] (im Bild bei Lage [r] und Zoom [atZoom]) etwas, das gerade erst fotografiert wurde, egal ob näher oder weiter? */

@@ -47,6 +47,18 @@ class Print(val id: String, val ratio: Float = 1f, val tiny: ByteArray? = null) 
             if (small == null) Print(id) else Print(id, small.width.toFloat() / small.height, tiny(small))
         }
 
+        /** Wie [id], liest aber jedes Byte: Danach wird gelöscht, ohne dass jemand jedes Bild einzeln ansieht. */
+        fun whole(context: Context, uri: Uri): String? = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
+                FileInputStream(fd.fileDescriptor).use { s ->
+                    val hash = MessageDigest.getInstance("SHA-256")
+                    val b = ByteArray(PART)
+                    while (true) { val n = s.read(b); if (n < 0) break; hash.update(b, 0, n) }
+                    Base64.encodeToString(hash.digest(), Base64.NO_WRAP)
+                }
+            }
+        }.getOrNull()
+
         /** Länge plus je ein Megabyte vom Anfang, aus der Mitte und vom Ende; so geht es auch bei langen Videos schnell. */
         fun id(c: FileChannel): String {
             val size = c.size()

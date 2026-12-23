@@ -11,13 +11,21 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Size
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Ein Foto oder Video aus der Galerie des Handys. */
 data class Media(val uri: Uri, val name: String, val folder: String, val size: Long, val time: Long, val video: Boolean, val seconds: Int = 0, val favorite: Boolean = false) {
     /** Name des Albums, wie ihn die Galerie zeigt. */
     val album get() = folder.trimEnd('/').substringAfterLast('/').ifEmpty { "Ohne Album" }
+    /** Liegt im Ordner einer anderen App, zum Beispiel WhatsApp. */
+    val chat get() = folder.startsWith("Android/")
     val own get() = folder.startsWith(PhotoStore.FOLDER)
 }
 
@@ -101,6 +109,29 @@ object Gallery {
 
     /** Alben, das mit dem meisten Speicher zuerst. */
     fun albums(all: List<Media>) = all.groupBy { it.album }.map { (name, m) -> Album(name, m.size, m.sumOf { it.size }) }.sortedByDescending { it.size }
+
+    /** Genau gleiche Dateien: [keep] bleibt, [extra] ist überflüssig. */
+    data class Double(val keep: Media, val extra: List<Media>) {
+        val size get() = extra.sumOf { it.size }
+    }
+
+    /** Alle Kopien der ganzen Galerie, die mit dem meisten Speicher zuerst. Verglichen werden nur Dateien mit gleicher Größe, die aber ganz. */
+    suspend fun doubles(context: Context, progress: (Int, Int) -> Unit): List<Double> = withContext(Dispatchers.IO) {
+        val queued = queue(context).mapTo(HashSet()) { it.uri }
+        val same = Pile.entries.flatMap { all(context, it) }.filter { it.size > 0 && it.uri !in queued }.groupBy { it.size to it.video }.values.filter { it.size > 1 }.flatten()
+        val done = AtomicInteger()
+        progress(0, same.size)
+        val readers = Semaphore(4)
+        same.map { m ->
+            async { readers.withPermit { ensureActive(); m to Print.whole(context, m.uri).also { progress(done.incrementAndGet(), same.size) } } }
+        }.awaitAll().filter { it.second != null }.groupBy({ it.second }, { it.first }).values.filter { it.size > 1 }.map(::pair).sortedByDescending { it.size }
+    }
+
+    /** Bleiben soll, was am ehesten vermisst würde: erst Favorit, dann Kamera-Album, eine Kopie aus einem Chat nur zur Not. */
+    fun pair(same: List<Media>): Double {
+        val best = same.sortedWith(compareByDescending<Media> { it.favorite }.thenByDescending { it.folder.startsWith("DCIM/Camera") }.thenBy { it.chat }.thenByDescending { it.folder.startsWith("DCIM/") }.thenBy { it.time })
+        return Double(best.first(), best.drop(1))
+    }
 
     private fun all(context: Context, pile: Pile): List<Media> = buildList {
         val video = pile == Pile.VIDEOS

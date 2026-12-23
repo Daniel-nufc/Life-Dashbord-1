@@ -250,6 +250,21 @@ class GuideTest {
     }
 
     @Test
+    fun `neu suchen zeigt nicht wieder den abgelehnten Ausschnitt`() {
+        val g = Guide()
+        val here = pose(0f, 0f)
+        val left = Suggestion(Frame.centered(0.25f, 0.4f, 0.3f), 9f, Motif.FLOWER)
+        val right = Suggestion(Frame.centered(0.75f, 0.6f, 0.3f), 8f, Motif.DETAIL)
+        g.lock(left.frame, here, 1f, 10f, 0)
+        g.reject(left.motif, 0)
+        assertTrue(g.taken(left, here, 1f, 1000))
+        assertFalse(g.taken(right, here, 1f, 1000), "das andere Motiv ist jetzt dran")
+        g.lock(right.frame, here, 1f, 10f, 1000)
+        g.reject(right.motif, 1000)
+        assertTrue(listOf(left, right).all { g.taken(it, here, 1f, 2000) })
+    }
+
+    @Test
     fun `ein verstecktes Motiv in einer fotografierten Landschaft ist neu`() {
         val g = Guide()
         val here = pose(0f, 0f)

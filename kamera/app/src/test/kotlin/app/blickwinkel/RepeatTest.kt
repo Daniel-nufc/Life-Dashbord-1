@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
@@ -225,6 +226,38 @@ class RepeatTest {
         wait("1 aussortiert")
         wait("Hier bist du durch")
         assertTrue(Gallery.trash(c).isEmpty())
+    }
+
+    @Test
+    fun doppelteFinden() {
+        add(1, photo, "DCIM/Camera/")
+        add(2, photo, "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/")
+        add(3, photo, "Pictures/Kopien/")
+        add(4, turned(180f), "DCIM/Screenshots/")
+        add(5, turned(180f), "Pictures/Kopien/")
+        add(6, turned(90f))
+        open()
+        wait("noch")
+        // Behaltenes zählt mit, eins bleibt ja übrig
+        Gallery.keep(rule.activity, ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 1))
+        rule.onNodeWithText("Doppelte").performClick()
+        wait("3 Kopien in den Papierkorb")
+        rule.onNodeWithText("Manche Kopien gehören zu einem Chat. Dort fehlt das Bild danach.").assertExists()
+        rule.waitForIdle()
+        val v = rule.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+        File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("46_doppelte.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.onNodeWithContentDescription("2× f4.jpg").performClick()
+        wait("2 Kopien in den Papierkorb")
+        rule.onNodeWithText("2 Kopien in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb 2")
+        assertEquals("Das Foto im Kamera-Album bleibt", setOf(2L, 3L), gallery.asked.single().toSet())
+        wait("1 Kopie in den Papierkorb")
+        val same = listOf("Pictures/A/", "Android/media/com.whatsapp/", "DCIM/Camera/").mapIndexed { i, f -> Media(Uri.parse("content://m/$i"), "$i", f, 5, i.toLong(), false) }
+        assertEquals("DCIM/Camera/", Gallery.pair(same).keep.folder)
+        assertTrue(Gallery.pair(same).extra.last().chat)
+        assertEquals("Favorit geht vor", "Pictures/A/", Gallery.pair(same.map { it.copy(favorite = it.name == "0") }).keep.folder)
     }
 
     @Test

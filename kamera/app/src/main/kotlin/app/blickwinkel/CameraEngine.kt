@@ -126,6 +126,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var suggestionIndex = 0
     private var scouted: Found? = null
     private var scoutCount = 0
+    /** Die laufende Suche hat jemand angetippt. */
+    private var insisted = false
     private var widened = false
 
     /** Ein ferner Vorschlag, bei dem sich am Ziel ein zweiter Blick lohnt. */
@@ -683,7 +685,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun present(all: Found) {
         val now = SystemClock.uptimeMillis()
         // Was gerade erst fotografiert wurde, kommt nicht gleich noch mal, auch nicht näher oder weiter weg
-        val fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
+        var fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
+        if (fresh.isEmpty() && insisted && all.list.isNotEmpty()) {
+            // Ausdrücklich danach gefragt, aber alles schon gezeigt: von vorn, und das auch sagen
+            guide.forget()
+            fresh = all.list
+            message = "Hier finde ich nichts Neues mehr. Schwenk ein Stück weiter."
+        }
         if (fresh.isEmpty()) {
             if (widened) guide.reset(now, 1f)
             guide.lookAround(now, taken = true)
@@ -718,6 +726,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun offer(f: Found) {
+        insisted = false
         suggestions = f.list
         suggestionPose = f.pose
         suggestionZoom = f.zoom
@@ -806,10 +815,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun searchNow() {
         if (capturing) return
         searchId++
-        guide.forget()
+        val now = SystemClock.uptimeMillis()
+        // Was gerade gezeigt wurde, war offenbar nicht das Richtige
+        if (suggestions.isNotEmpty()) guide.reject(motif, now)
         val zoom = if (widened) 1f else guide.baseZoom
         clearTarget()
-        val now = SystemClock.uptimeMillis()
+        insisted = true
         guide.reset(now, zoom)
         guide.requestSearch(now)
         if (composer == null) message = "Einen Moment, die Bilderkennung lädt noch."
@@ -828,7 +839,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     fun zoomTo(ratio: Float) {
-        guide.forget()
         searchId++
         guide.reset(SystemClock.uptimeMillis(), ratio.coerceIn(zoomRange))
         clearTarget()
@@ -846,6 +856,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun clearTarget() {
+        insisted = false
         stopTour()
         scouted = null
         scoutCount = 0

@@ -101,6 +101,8 @@ data class SortUi(
     val copies: Int = 0,
     /** Das vorderste Foto sieht aus wie ein aussortiertes, ist aber eine andere Datei. */
     val similar: Boolean = false,
+    /** Offen, wenn oben „Doppelte“ gewählt ist. */
+    val doubles: DoublesUi? = null,
 )
 
 class SortActions(
@@ -117,6 +119,11 @@ class SortActions(
     val openTrash: () -> Unit = {},
     val startOver: () -> Unit = {},
     val album: (String?) -> Unit = {},
+    val doubles: () -> Unit = {},
+    /** Dieses Bild mit allen Kopien behalten oder doch nicht. */
+    val spare: (Gallery.Double) -> Unit = {},
+    val trashDoubles: (List<Media>) -> Unit = {},
+    val small: suspend (Media) -> Bitmap? = { null },
     /** App-Einstellungen, dort lässt sich der volle Zugriff einschalten. */
     val settings: () -> Unit = {},
 )
@@ -154,7 +161,11 @@ private fun ColumnScope.SortBody(
             }
             return
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(22.dp)) { Pile.entries.forEach { p -> TabWord(p.title, p == ui.pile) { actions.pile(p) } } }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(20.dp)) {
+            Pile.entries.forEach { p -> TabWord(p.title, ui.doubles == null && p == ui.pile) { actions.pile(p) } }
+            TabWord("Doppelte", ui.doubles != null, onClick = actions.doubles)
+        }
+        if (ui.doubles != null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles)
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, onAlbums)
             WordButton(Icons.Rounded.SwapVert, ui.order.title, onClick = onOrder)
