@@ -255,7 +255,7 @@ private fun Ready(ready: List<Pair<Proposal, Bitmap>>?, edit: Edit, onEdit: (Edi
         else -> Pictures {
             val best = ready.first().first
             ready.sortedByDescending { it.first.look == Look.AUTO }.forEach { (p, image) ->
-                Picture(image, if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
+                Picture(image, if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
         }
     }

@@ -53,8 +53,12 @@ object PhotoStore {
     const val FOLDER = "Pictures/Blickwinkel"
     const val INSTA_WIDTH = 1080
 
-    suspend fun load(context: Context, uri: Uri, maxSide: Int): Bitmap = withContext(Dispatchers.IO) {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+    suspend fun load(context: Context, uri: Uri, maxSide: Int): Bitmap = load(ImageDecoder.createSource(context.contentResolver, uri), maxSide)
+
+    suspend fun load(file: File, maxSide: Int): Bitmap = load(ImageDecoder.createSource(file), maxSide)
+
+    private suspend fun load(source: ImageDecoder.Source, maxSide: Int): Bitmap = withContext(Dispatchers.IO) {
+        ImageDecoder.decodeBitmap(source) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             // Handyfotos sind oft in Display P3; ohne Umrechnung werden sie nach dem Speichern blass
             d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))

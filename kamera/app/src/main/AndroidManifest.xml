@@ -13,6 +13,13 @@
     <!-- Damit der Aufnahmeort beim Verkleinern erhalten bleibt -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
+    <!-- Liest beim Fotografieren ohne Helfer die Ansagen vor -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -23,10 +30,17 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="true"
+            android:launchMode="singleTask"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Bild aus einer anderen App teilen: wird zum Vorbild für eine Pose -->
+            <intent-filter android:label="Als Pose nachstellen">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
         <!-- Reicht ein fertiges Foto an Instagram und Co. weiter, ohne dass eine Kopie in der Galerie landet -->

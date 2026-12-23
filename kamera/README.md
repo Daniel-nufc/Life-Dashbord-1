@@ -22,7 +22,11 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Aussehen: Farben, Schrift, Stiftstrich, Menü, Knöpfe | `app/…/Design.kt` |
 | Einstellungen, Erklärung, Lizenzen | `app/…/Setup.kt` |
 | Tagebuch auf dem Handy (Suchdauer, Fehler), zum Teilen von Hand | `app/…/Journal.kt` |
-| Oberfläche Kamera, Posen, Profi-Regler | `app/…/CameraScreen.kt`, `Poses.kt` |
+| Oberfläche Kamera, Vorbild darüber, „Allein“, Profi-Regler | `app/…/CameraScreen.kt` |
+| Posen: Auswahlseite, Bilder nach „Allein“ aussuchen | `app/…/PosesScreen.kt` |
+| Vorbilder laden, eigene freistellen und speichern | `app/…/Template.kt`, Bilder und Texte in `assets/vorbilder/` |
+| Haltung erkennen und vergleichen, Ansagen, Zuschnitt nach Vorbild | `composer/…/Body.kt` |
+| Ablauf „Allein“, Filter nach Vorbild | `composer/…/Session.kt`, Stimme in `app/…/Voice.kt` |
 | Editor, Einstellungen eines Fotos, Berechnung mit Zwischenständen | `app/…/ResultScreen.kt`, `Edit.kt`, `Darkroom.kt` |
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
@@ -50,13 +54,23 @@ Bei **jeder** neuen Version auch die Erkennung ein Stück weiterbringen und nach
 - Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest (auch stürzende Linien) rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“.
 - **Nie überbelichten:** automatisch wird nur die Schärfe aufs Motiv gelegt, die Helligkeit kommt vom ganzen Bild (0.2 maß auf dem Motiv und ließ bei dunklen Motiven alles ausbrennen).
   `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
-- **Niemals automatisch auslösen.** Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
+- **Niemals automatisch auslösen.** Einzige Ausnahme ist „Allein“ (siehe Posen), und das startet nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
 - Filter „Auto“ ist voreingestellt und muss sichtbar anders sein als das Original; alle Filter müssen sich deutlich unterscheiden (`LookTest`). Daniel mag es warm und nach Kino.
-- Noch nicht drin: Blickrichtung (Platz vor dem Gesicht).
+- Wer zur Seite schaut, bekommt etwas mehr Platz vor dem Gesicht (`Body.gaze`, `GAZE`). An 92 benoteten Fotos gemessen: nur bei klarem Profil und nur ein kleiner Effekt (r = 0,09).
+
+## Posen (seit 1.4)
+Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos von sich. Vorlage war ein Video, in dem ein Pinterest-Foto durchscheinend über der Kamera liegt. Posen sind **für Jungs**.
+- **Vorbilder:** 40 echte Fotos (alle CC0, Wikimedia Commons über PD12M), 720 × 960, dazu je eine Maske (`<id>m.webp`). `liste.txt`: `id|Gruppe|Titel|Haltung (wird vorgelesen)|Ort und Handy|17 Körperpunkte`. Die Punkte müssen mit demselben Modell berechnet sein, das in der App läuft (`BodyFinder.find`). Keine Prominenten, keine Kinder, nur freie Lizenz.
+- **Eigenes Vorbild:** aus der Galerie oder über „Teilen“ aus einer anderen App (`ACTION_SEND`). `Templates.add` schneidet auf 3:4 um die Person, stellt sie frei und merkt sich die Haltung.
+- **In der Kamera:** Foto, nur Person oder Umriss, Deckkraft, Spiegeln. `CameraEngine.track` vergleicht etwa siebenmal pro Sekunde, `coach` nennt immer nur das Wichtigste. Links und rechts gelten **aus Sicht der Person**; Selfie-Kamera und Rückenansicht drehen das um (`BodyTest`). Mit Vorbild ist die automatische Suche aus.
+- **„Allein“:** Handy hinstellen, Stimme (Sprachausgabe des Handys, ohne Deutsch nur Piepen und großer Text) führt in die Pose, 3-2-1, drei Runden mit je drei Bildern und kleinen Abwandlungen. Kommt 60 Sekunden niemand, hört es auf. Die Bilder liegen bis zur Auswahl nur im Zwischenspeicher (`cache/allein`), das schärfste mit der besten Haltung steht vorn, danach öffnet sich gleich der Editor.
+- **„Vorbild“ unter Ideen:** gleicher Platz und gleiche Größe wie auf dem Vorbild (`align`), dazu der Filter, der dessen Farben am nächsten kommt (`lookLike`). Schwarz-Weiß nur bei farblosem Vorbild.
 
 ## Modelle (`app/src/main/assets`)
 | Datei | Modell | Lizenz |
 |---|---|---|
+| `body.onnx` | MoveNet SinglePose Lightning, huggingface.co/Xenova/movenet-singlepose-lightning | Apache 2.0 |
+| `person.onnx` | MODNet (halbe Genauigkeit), huggingface.co/Xenova/modnet; die 8-Bit-Fassung schneidet Löcher in dunkle Kleidung | Apache 2.0 |
 | `u2netp.onnx` | U²-Net-p, huggingface.co/BritishWerewolf/U-2-Netp | Apache 2.0 |
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
@@ -77,10 +91,10 @@ Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
 ## Umfang (seit 0.3, Vorbild: Funktionsliste der iPhone-App „Framed“ 2.0.1)
 Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder Grafiken**. Kein Abo, alles frei.
-- Kamera: Formate 3:4, 4:5, 1:1, 9:16 (aufgenommen wird immer 3:4, der Rest ist ein änderbarer Zuschnitt; die Suche bewertet schon das Format), Rahmen verschieben und mit zwei Fingern vergrößern, 30 eigene Posen-Vorlagen, Selfie-Kamera, Profi-Regler (Helligkeit, ISO, Zeit), RAW als zweite Datei, falls das Handy es anbietet.
+- Kamera: Formate 3:4, 4:5, 1:1, 9:16 (aufgenommen wird immer 3:4, der Rest ist ein änderbarer Zuschnitt; die Suche bewertet schon das Format), Rahmen verschieben und mit zwei Fingern vergrößern, Selfie-Kamera, Profi-Regler (Helligkeit, ISO, Zeit), RAW als zweite Datei, falls das Handy es anbietet.
 - Editor: 20 Filter, 24 Regler, Farbmischer für 8 Farben, Kurve, Effekte, Zuschnitt, Drehen, Spiegeln, 6 Rahmen, Datumsstempel. Das Original bleibt immer unverändert, gespeichert wird nur die Einstellungsliste (`Edit.encode`).
 - Bibliothek: eigene Aufnahmen und importierte Fotos (Foto-Auswahl von Android, keine Speicher-Berechtigung nötig). Direkt zu Instagram.
-- Bewusst nicht drin: Pose automatisch vergleichen (bräuchte ein weiteres KI-Modell), Bearbeiten der RAW-Datei selbst, ProRAW (gibt es nur bei Apple).
+- Bewusst nicht drin: Bearbeiten der RAW-Datei selbst, ProRAW (gibt es nur bei Apple).
 - Selfie-Kamera: Blickachse der Lage wird umgedreht (`CameraEngine.poseAt`), Analysebild und gespeichertes Foto sind gespiegelt wie die Vorschau.
 
 ## Für Instagram (seit 0.4)
@@ -126,6 +140,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 1.4: Posen mit echten Vorbildern, „Allein“, Auswahl, Editor nach Vorbild, Platz in Blickrichtung. Auf dem Gerät noch nicht geprüft, vor allem Stimme, Ansagen aus ein paar Metern Entfernung und wie schnell die Haltung verfolgt wird. Alltagsfotos unverändert (38 und 59 von 79, Doppelte 0 von 63); bei Profilblick ist in 70 % statt 63 % der ersten Vorschläge vor dem Gesicht mindestens so viel Platz wie dahinter.
 Version 1.3: neues Aussehen mit Menü, Tiefe, Unschärfe, eigenes Symbol. Auf dem Gerät noch nicht geprüft, vor allem Dauer der Suche und der Unschärfe. Alltagsfotos: erster Vorschlag trifft 38 von 79 (1.2: 39), irgendeiner 59 (57), Doppelte 0 von 63. Die Gestaltungs-KI rechnet vier Rahmen auf einmal, das ist ein Drittel schneller.
 Version 1.2: Daniel bekam fast jedes Foto zweimal. Auf dem Gerät noch nicht geprüft. Vier Ursachen, alle behoben:
 - Naher und weiter Rahmen derselben Stelle galten als zwei Vorschläge (`Composer.same`; in Testsuchen 104 von 148, jetzt 2 von 93 beim zweiten Vorschlag).

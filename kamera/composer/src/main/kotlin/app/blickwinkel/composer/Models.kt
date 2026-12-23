@@ -40,6 +40,11 @@ class ModelFiles(internal val read: (String) -> ByteBuffer)
  * - Depth Anything V2 (small): Was ist nah, was ist fern?
  */
 class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
+    private val body = lazy { BodyFinder(files, threads) }
+
+    /** Blickrichtung der Person in [box], siehe [Body.gaze]. */
+    fun gaze(img: RgbImage, box: Frame): Int = body.value.at(img, box)?.gaze ?: 0
+
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(threads) }
 
@@ -316,6 +321,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     override fun close() {
+        if (body.isInitialized()) body.value.close()
         depth.close()
         cropper.close()
         spotter.close()

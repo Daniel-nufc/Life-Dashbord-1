@@ -38,6 +38,11 @@ object Library {
 
     fun saveEdit(context: Context, uri: Uri, edit: Edit) = prefs(context).edit().putString(EDIT + uri, edit.encode()).apply()
 
+    /** Mit welchem Vorbild ein Foto entstanden ist. */
+    fun saveTemplate(context: Context, uri: Uri, id: String, flip: Boolean) = prefs(context).edit().putString(MODEL + uri, "$id $flip").apply()
+
+    fun template(context: Context, uri: Uri): Pair<String, Boolean>? = prefs(context).getString(MODEL + uri, null)?.split(' ')?.takeIf { it.size == 2 }?.let { it[0] to it[1].toBoolean() }
+
     /** Hat hier noch niemand einen Filter gewählt, weder die KI noch der Mensch? Dann darf die KI den ersten aussuchen. */
     fun isNew(context: Context, uri: Uri) = !prefs(context).contains(CHOSEN + uri) && edit(context, uri).let { it.look == Look.AUTO && it.amount == 1f && it.tune.neutral }
 
@@ -73,7 +78,7 @@ object Library {
                 images, "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(rawName(name), PhotoStore.FOLDER + "%"),
             )
         }
-        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).apply()
+        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).remove(MODEL + shot.uri).apply()
         PhotoStore.forgetTilt(context, shot.uri)
         DepthStore.forget(context, shot.uri)
     }
@@ -81,5 +86,6 @@ object Library {
     private const val EDIT = "edit:"
     private const val CHOSEN = "chosen:"
     private const val SAVED = "saved:"
+    private const val MODEL = "model:"
     private const val IMPORT = "import:"
 }

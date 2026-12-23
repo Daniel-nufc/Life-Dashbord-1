@@ -1,0 +1,175 @@
+package app.blickwinkel
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+/** Vorbilder zum Nachstellen: antippen, und das Foto liegt über der Kamera. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PosesScreen(
+    all: List<Template>,
+    own: List<Template>,
+    photo: suspend (Template) -> Bitmap?,
+    /** Ein eigenes Vorbild wird gerade freigestellt. */
+    busy: Boolean,
+    onPick: (Template) -> Unit,
+    onImport: () -> Unit,
+    onDelete: (Template) -> Unit,
+    go: (Place) -> Unit,
+) {
+    var group by remember { mutableStateOf<PoseGroup?>(null) }
+    var asked by remember { mutableStateOf<Template?>(null) }
+    val grid = rememberLazyGridState()
+    // Neue Gruppe: wieder von oben, sonst bleibt die Liste an der alten Überschrift hängen
+    LaunchedEffect(group) { grid.scrollToItem(0) }
+    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+        PageHead("Posen") { WordButton(Icons.Rounded.AddPhotoAlternate, "Eigenes Vorbild", onClick = onImport) }
+        OptionRow(Modifier.padding(bottom = 8.dp)) {
+            Option("Alle", group == null) { group = null }
+            PoseGroup.entries.forEach { g -> Option(g.title, g == group) { group = g } }
+        }
+        LazyVerticalGrid(
+            GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), grid, verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            fun head(key: String, title: String, text: String? = null) = item(key, { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+                    Text(title, style = Label, fontSize = Heading.fontSize * 0.9f)
+                    if (text != null) Text(text, Modifier.padding(top = 2.dp), style = Small)
+                }
+            }
+
+            fun tiles(list: List<Template>) = items(list, { it.id }) { t ->
+                val image by produceState<Bitmap?>(null, t.id) { value = photo(t) }
+                Box(
+                    Modifier.aspectRatio(3f / 4).background(Panel)
+                        .combinedClickable(onClickLabel = "Über die Kamera legen", onLongClickLabel = if (t.own) "Löschen" else null, onLongClick = if (t.own) ({ asked = t }) else null) { onPick(t) }
+                        .semantics { contentDescription = t.title },
+                    Alignment.BottomStart,
+                ) {
+                    image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    if (!t.own) Text(t.title, Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.62f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (group == null) {
+                item("allein", { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(Panel, Corner).padding(14.dp)) {
+                        Text("Niemand da, der dich fotografiert?", style = Heading)
+                        Text("Such dir ein Vorbild aus, stell das Handy irgendwo hin und tippe auf „Allein“. Ich sage dir laut, wie du stehen sollst, und drücke für dich ab.", Modifier.padding(top = 4.dp))
+                    }
+                }
+                if (own.isNotEmpty() || busy) {
+                    head("eigene", "Deine Vorbilder", "Zum Löschen lange drücken")
+                    if (busy) item("neu") { Box(Modifier.aspectRatio(3f / 4).background(Panel), Alignment.Center) { CircularProgressIndicator(color = Yellow) } }
+                    tiles(own)
+                } else head("eigene", "Was auf Instagram gesehen?", "Mach ein Bildschirmfoto und teile es mit Blickwinkel, oder hol es oben über „Eigenes Vorbild“ herein.")
+            }
+            PoseGroup.entries.filter { group == null || it == group }.forEach { g ->
+                head(g.name, g.title)
+                tiles(all.filter { it.group == g })
+            }
+        }
+        NavBar(Place.POSES, go)
+    }
+    asked?.let { t ->
+        AlertDialog(
+            { asked = null }, confirmButton = { QuietButton("Löschen", color = Red) { asked = null; onDelete(t) } }, dismissButton = { QuietButton("Behalten") { asked = null } },
+            title = { Text("Vorbild löschen?") }, text = { Text("Das Bild in deiner Galerie bleibt, wie es ist.") }, containerColor = Panel, shape = Corner,
+        )
+    }
+}
+
+/** Nach einer Sitzung: Kontaktstreifen mit allen Bildern, die besten zuerst. Was nicht gewählt ist, verschwindet. [shots] leer = wird noch sortiert. */
+@Composable
+fun PickScreen(shots: List<SoloShot>, busy: Boolean, onKeep: (List<SoloShot>) -> Unit, onAgain: () -> Unit, onDiscard: () -> Unit) {
+    var chosen by remember(shots) { mutableStateOf(shots.take(1).toSet()) }
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+    BackHandler { if (shots.isEmpty()) onDiscard() else leaving = onDiscard }
+    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+        PageHead("Such dir die besten aus")
+        if (shots.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = Yellow)
+            Text("Ich lege die schärfsten nach vorn …", style = Label, color = Soft)
+        }
+        else {
+            val pager = rememberPagerState { shots.size }
+            val scope = rememberCoroutineScope()
+            val now = shots[pager.currentPage.coerceIn(shots.indices)]
+            fun toggle(s: SoloShot) { chosen = if (s in chosen) chosen - s else chosen + s }
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), pageSpacing = 8.dp) { i ->
+                Image(shots[i].image.asImageBitmap(), "Bild ${i + 1}", Modifier.fillMaxSize().padding(horizontal = 16.dp), contentScale = ContentScale.Fit)
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Text(if (pager.currentPage == 0) "Mein Favorit" else "Bild ${pager.currentPage + 1} von ${shots.size}", Modifier.weight(1f), style = Label, color = if (pager.currentPage == 0) Yellow else Soft)
+                Option(if (now in chosen) "Dabei" else "Dieses auch nehmen", now in chosen) { toggle(now) }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(6.dp)) {
+                shots.forEachIndexed { i, s ->
+                    Box(Modifier.height(88.dp).aspectRatio(3f / 4).clip(FrameCorner).marked(s in chosen).clickable(onClickLabel = "Groß ansehen") { scope.launch { pager.animateScrollToPage(i) } }.padding(4.dp).background(if (i == pager.currentPage) Paper else Panel).padding(if (i == pager.currentPage) 2.dp else 0.dp)) {
+                        Image(s.image.asImageBitmap(), "Kleines Bild ${i + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+                ActionButton("Noch mal", Modifier.weight(1f)) { leaving = onAgain }
+                val n = chosen.size
+                ActionButton(if (busy) "Moment …" else if (n == 0) "Keins gewählt" else if (n == 1) "1 behalten" else "$n behalten", Modifier.weight(1.6f), strong = true, enabled = n > 0 && !busy) { onKeep(shots.filter { it in chosen }) }
+            }
+            Text("Die anderen Bilder werden nicht gespeichert.", Modifier.fillMaxWidth().padding(bottom = 10.dp), style = Small, textAlign = TextAlign.Center)
+        }
+    }
+    leaving?.let { then ->
+        AlertDialog(
+            { leaving = null }, confirmButton = { QuietButton("Wegwerfen", color = Red) { leaving = null; then() } }, dismissButton = { QuietButton("Zurück zur Auswahl") { leaving = null } },
+            title = { Text("Alle Bilder wegwerfen?") }, text = { Text("Von dieser Sitzung bleibt dann nichts übrig.") }, containerColor = Panel, shape = Corner,
+        )
+    }
+}

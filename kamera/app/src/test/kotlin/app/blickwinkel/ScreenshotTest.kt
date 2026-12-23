@@ -339,15 +339,6 @@ class ScreenshotTest {
     }
 
     @Test
-    fun posen() {
-        assertEquals(POSES.size, POSES.map { it.title }.distinct().size)
-        rule.show {
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF335544))) { POSES.forEach { PoseIcon(it, false, androidx.compose.ui.graphics.Color.White, Modifier.size(60.dp, 84.dp)) } }
-        }
-        shot("posen")
-    }
-
-    @Test
     fun kameraWerkzeuge() {
         val log = mutableListOf<String>()
         var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f, limits = ProLimits(50f..3200f, 1e5f..5e8f, true)))
@@ -393,12 +384,6 @@ class ScreenshotTest {
         tools.tap()
         rule.onNodeWithContentDescription("Einstellungen").tap()
         assertEquals(listOf("rundum", "einstellungen"), log.takeLast(2))
-        tools.tap()
-        rule.onNodeWithContentDescription("Posen").tap()
-        rule.onNodeWithText("Arme verschränkt").tap()
-        rule.onNodeWithText("Kinn leicht runter, Schultern locker").assertExists()
-        shot("20_posen")
-        rule.onNodeWithText("Fertig").tap()
         tools.tap()
         rule.onNodeWithContentDescription("Profi").tap()
         rule.onNodeWithText("ISO Auto").tap()

@@ -52,7 +52,10 @@ class Composer(private val models: Models) {
     }
 
     private fun understand(img: RgbImage, segments: IntArray = models.segment(img)) =
-        Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img)).also { it.look(models.depth(img)) }
+        Scene.analyse(img, models.saliency(img), segments, models.detect(img), models.spot(img)).also { s ->
+            s.look(models.depth(img))
+            s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
+        }
 
     /**
      * Zweiter Blick: [img] ist schon herangezoomt. Aus der Nähe zeigt sich, was vorher nur ein Punkt war – ein Musiker
@@ -382,6 +385,8 @@ class Composer(private val models: Models) {
         }
         val sx = (b.centerX - f.left) / f.width
         score += 0.5f * bell(min(abs(sx - 0.5f), min(abs(sx - Grid.GOLD), abs(sx - 1 + Grid.GOLD))), 0.07f)
+        // Wer zur Seite schaut, braucht dort Platz. In den Noten nur ein kleiner Unterschied, darum nur eine kleine Vorliebe
+        score -= GAZE * m.gaze * (2 * sx - 1).coerceIn(-0.4f, 0.4f)
         return score
     }
 
@@ -430,6 +435,9 @@ class Composer(private val models: Models) {
 
         /** Abzug für Unruhe am Bildrand. */
         const val EDGE = 0.7f
+
+        /** Vorliebe für Platz in Blickrichtung. */
+        const val GAZE = 0.8f
 
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
@@ -510,6 +518,9 @@ class Horizon(val y: Float, val strength: Float)
 class Subject(val motif: Motif, val box: Frame, val strength: Float, val name: String? = null) {
     /** Was deutlich näher ist als dieses Motiv; null = nichts oder unbekannt. */
     var view: Scene.View? = null
+
+    /** Wohin die Person schaut: -1 links, 1 rechts, 0 zur Kamera oder unklar. */
+    var gaze = 0
 
     val cutOff = (box.left < 0.015f || box.right > 0.985f) && motif != Motif.BUILDING && motif != Motif.DETAIL && motif != Motif.TREE && motif != Motif.SUN
 }

@@ -150,8 +150,8 @@ fun Modifier.underlined(on: Boolean): Modifier = composed {
     }
 }
 
-/** Die drei Orte der App. Sie stehen immer unten, an derselben Stelle. */
-enum class Place(val title: String) { PHOTOS("Fotos"), CAMERA("Kamera"), SORT("Aufräumen") }
+/** Die vier Orte der App. Sie stehen immer unten, an derselben Stelle. */
+enum class Place(val title: String) { PHOTOS("Fotos"), CAMERA("Kamera"), POSES("Posen"), SORT("Aufräumen") }
 
 @Composable
 fun NavBar(now: Place, go: (Place) -> Unit) = Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {

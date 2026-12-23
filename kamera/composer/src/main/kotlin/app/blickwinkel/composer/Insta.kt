@@ -10,6 +10,8 @@ data class Proposal(
     val look: Look, val amount: Float, val format: Format, val cropX: Float, val cropY: Float, val cropZoom: Float, val mood: Mood? = null,
     /** Unschärfe um das Motiv herum, 0 = keine. */
     val blur: Float = 0f,
+    /** Zuschnitt und Farben nach einem Vorbild. */
+    val model: Boolean = false,
 )
 
 /** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */

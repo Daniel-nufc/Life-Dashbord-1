@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -68,20 +69,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    /** Aus einer anderen App geteiltes Bild, das ein Vorbild werden soll. */
+    private var shared by mutableStateOf<Uri?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    private fun take(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { shared = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Journal(this).watchCrashes()
+        // Nach dem Drehen oder Wiederherstellen nicht noch einmal
+        if (savedInstanceState == null) take(intent)
         val black = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(black, black)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
-            BlickwinkelTheme { Root() }
+            BlickwinkelTheme { Root(shared) { shared = null } }
         }
     }
 }
 
 @Composable
-private fun Root() {
+private fun Root(shared: Uri?, onShared: () -> Unit) {
     val context = LocalContext.current
     fun allowed() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var granted by remember { mutableStateOf(allowed()) }
@@ -98,7 +113,7 @@ private fun Root() {
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { granted = allowed() } }
 
     when {
-        granted -> CameraRoute()
+        granted -> CameraRoute(shared, onShared)
         intro -> IntroScreen("Kamera erlauben und los") {
             prefs.edit().putBoolean("intro", true).apply()
             intro = false
@@ -118,7 +133,7 @@ private fun Root() {
 private enum class Page { SETTINGS, HELP, LICENSES }
 
 @Composable
-private fun CameraRoute() {
+private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val androidView = LocalView.current
@@ -135,6 +150,7 @@ private fun CameraRoute() {
                 awaitCancellation()
             } finally {
                 engine.pose.stop()
+                engine.stopSolo()
                 engine.forgetShots()
             }
         }
@@ -151,7 +167,13 @@ private fun CameraRoute() {
         }
     }
 
+    LaunchedEffect(engine.match?.ready) { if (engine.match?.ready == true && engine.solo == null) androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+
     val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
+    var ghost by remember { mutableStateOf<Ghost?>(null) }
+    var cutting by remember { mutableStateOf(false) }
+    var own by remember { mutableStateOf<List<Template>>(emptyList()) }
+    val templates = remember { Templates.builtIn(context) }
     var grid by remember { mutableStateOf(Grid.entries.find { it.name == prefs.getString("grid", null) } ?: Grid.GOLDEN) }
     var place by remember { mutableStateOf(Place.CAMERA) }
     var page by remember { mutableStateOf<Page?>(null) }
@@ -170,14 +192,85 @@ private fun CameraRoute() {
         }
         place = to
     }
+
+    fun useTemplate(t: Template) {
+        scope.launch {
+            val s = Templates.stencil(context, t) ?: return@launch
+            val style = GhostStyle.entries.find { it.name == prefs.getString("ghost", null) } ?: GhostStyle.PERSON
+            ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person?.asImageBitmap(), s.outline?.asImageBitmap(), style, prefs.getFloat("strength", 0.5f))
+            engine.useTemplate(t)
+            place = Place.CAMERA
+        }
+    }
+
+    fun changeGhost(g: Ghost?) {
+        if (g == null) engine.useTemplate(null)
+        else {
+            if (g.flip != ghost?.flip) engine.useTemplate(engine.template, g.flip)
+            prefs.edit().putString("ghost", g.style.name).putFloat("strength", g.strength).apply()
+        }
+        ghost = g
+    }
+
+    fun addTemplate(uri: Uri) {
+        if (cutting) return
+        cutting = true
+        page = null
+        place = Place.POSES
+        scope.launch {
+            try {
+                val t = Templates.add(context, uri, engine.files)
+                own = withContext(Dispatchers.IO) { Templates.own(context) }
+                useTemplate(t)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Das Bild ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+            } finally {
+                cutting = false
+            }
+        }
+    }
+    LaunchedEffect(shared) {
+        shared?.let {
+            open = null
+            engine.stopSolo()
+            addTemplate(it)
+            onShared()
+        }
+    }
+    // Der Rundumblick legt das Vorbild weg
+    LaunchedEffect(engine.template) { if (engine.template == null) ghost = null }
+    LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
     LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers) {
+        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like) {
             open = null
             engine.restart()
         }
+        return
+    }
+    engine.picks?.let { shots ->
+        var busy by remember { mutableStateOf(false) }
+        PickScreen(
+            shots, busy,
+            onKeep = { chosen ->
+                busy = true
+                scope.launch {
+                    try {
+                        // Das beste gleich zum Bearbeiten öffnen, die anderen liegen unter „Fotos“
+                        open = engine.keepPicks(chosen).firstOrNull()
+                        if (chosen.size > 1) Toast.makeText(context, "Die anderen findest du unter „Fotos“", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onAgain = { scope.launch { engine.dropPicks() } },
+            onDiscard = { scope.launch { engine.dropPicks() } },
+        )
         return
     }
     when (page) {
@@ -217,6 +310,22 @@ private fun CameraRoute() {
         return
     }
 
+    if (place == Place.POSES) {
+        BackHandler { go(Place.CAMERA) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::addTemplate) }
+        PosesScreen(
+            templates, own, { t -> thumbs[t.id] ?: Templates.photo(context, t)?.let { b -> Bitmap.createScaledBitmap(b, 360, 480, true) }?.also { thumbs.put(t.id, it) } }, cutting,
+            onPick = ::useTemplate,
+            onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onDelete = { t ->
+                if (engine.template?.id == t.id) changeGhost(null)
+                scope.launch { own = withContext(Dispatchers.IO) { Templates.remove(context, t); Templates.own(context) } }
+            },
+            go = ::go,
+        )
+        return
+    }
+
     // Läuft im Takt des Bildschirms, nur solange die Kamera sichtbar ist
     LaunchedEffect(engine) { while (true) withFrameNanos { engine.frame() } }
     val thumb by produceState<ImageBitmap?>(null, engine.lastPhoto) {
@@ -224,7 +333,7 @@ private fun CameraRoute() {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.hasMore, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo),
         remember(engine) {
             CameraActions(
                 shoot = {
@@ -246,6 +355,8 @@ private fun CameraRoute() {
                 auto = ::changeAuto,
                 settings = { page = Page.SETTINGS },
                 go = ::go,
+                ghost = ::changeGhost,
+                solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },
             )
         },
     ) {
@@ -295,7 +406,7 @@ private fun LibraryRoute(onOpen: (Uri) -> Unit, go: (Place) -> Unit) {
 }
 
 @Composable
-private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, onBack: () -> Unit) {
+private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -331,7 +442,9 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
         val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
         val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
-        val found = propose(b, target)
+        // Mit Vorbild fotografiert: Zuschnitt und Farben von dort stehen ganz vorn
+        val model = Library.template(context, uri)?.let { (id, flip) -> withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { like(b, it, flip) } }
+        val found = listOfNotNull(model) + propose(b, target)
         // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
         if (isNew && found.isNotEmpty()) {
             if (edit.look == Look.AUTO && edit.amount == 1f) edit = edit.lookOf(found.first())
@@ -346,7 +459,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         value = null
         val l = layers?.takeIf { it.clear } ?: return@produceState
         val r = raw ?: return@produceState
-        val p = ready?.firstOrNull()?.first?.copy(blur = 0.6f) ?: return@produceState
+        val p = ready?.firstOrNull { !it.first.model }?.first?.copy(blur = 0.6f) ?: return@produceState
         val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
         val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
         value = p to Darkroom(small, PhotoStore.tiltOf(context, uri), PhotoStore.Info("", Date()), layers = l).render(turned.with(p))
@@ -406,7 +519,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
 
     ResultScreen(
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) }, edit, canStraighten, busy || shown == null,
-        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstOrNull()?.first?.mood?.let { "Erkannt: ${it.title}" } },
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
         onEdit = { edit = it },
         actions = ResultActions(
             back = onBack,
