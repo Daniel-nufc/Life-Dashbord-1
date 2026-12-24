@@ -221,3 +221,30 @@ owl|Eule|ANIMAL|1
 seagull|Möwe|ANIMAL|0.95
 eagle|Greifvogel|ANIMAL|1
 party balloon|Luftballon|DECOR|0.9
+house|Haus|BUILDING|0.65
+apartment building|Wohnblock|BUILDING|0.4
+row of old town houses|Altbau|BUILDING|0.8
+office building|Gebäude|BUILDING|0.5
+modern glass building|Gebäude|BUILDING|0.7
+skyscraper|Hochhaus|TOWER|0.85
+warehouse|Halle|BUILDING|0.35
+domed cathedral|Dom|BUILDING|1
+radio mast|Funkmast|TOWER|0.45
+wooden barrel|Fass|DECOR|0.7
+fish|Fisch|ANIMAL|0.95
+animal skull with horns|Schädel|DECOR|0.8
+cow skull|Schädel|DECOR|0.8
+umbrella|Schirm|DECOR|0.75
+grandfather clock|Standuhr|DECOR|0.8
+flag|Flagge|DECOR|0.7
+spiral staircase|Treppe|BUILDING|0.9
+stairs|Treppe|BUILDING|0.5
+ladder|||0
+picnic table|||0
+wooden pews|||0
+railing|||0
+brick wall|||0
+projector screen|||0
+napkin|||0
+plastic chair|||0
+shop window|||0

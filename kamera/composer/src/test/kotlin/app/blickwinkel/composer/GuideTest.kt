@@ -52,6 +52,24 @@ class GuideTest {
     }
 
     @Test
+    fun `am Ziel nimmt ein kurzes Zittern das Grün nicht weg, Weggehen schon`() {
+        val g = Guide()
+        g.lock(Frame.centered(0.5f, 0.5f, 0.2f), pose(0f, 0f), 1f, 10f, 0)
+        var t = 0L
+        while (g.phase != Phase.READY && t < 5000) { t += 16; g.update(pose(0f, 0f), t) }
+        assertEquals(Phase.READY, g.phase)
+        // 1,6 Grad sind bei fünffachem Zoom gut ein Viertel des halben Bildes
+        repeat(12) { t += 16; assertEquals(Hint.READY, g.update(pose(1.6f, 0f), t).hint) }
+        repeat(20) { t += 16; assertEquals(Hint.READY, g.update(pose(0f, 0f), t).hint) }
+        repeat(40) { t += 16; g.update(pose(1.6f, 0f), t) }
+        assertEquals(Phase.GUIDING, g.phase)
+        // Fast da: keine Richtungen mehr, die beim Zittern wechseln
+        val rng = java.util.Random(2)
+        val hints = (1..30).map { t += 16; g.update(pose(1.1f + 0.1f * rng.nextFloat(), 0.4f * rng.nextFloat()), t).hint }
+        assertEquals(setOf(Hint.ALMOST), hints.toSet())
+    }
+
+    @Test
     fun `Handy nach rechts drehen schiebt den Rahmen nach links`() {
         val g = Guide()
         g.lock(Frame(0.6f, 0.375f, 0.25f, 0.25f), pose(0f, 0f), 1f, 10f, 0)

@@ -19,7 +19,7 @@ data class Lens(val tanX: Float, val tanY: Float) {
 
 enum class Phase { IDLE, STEADY, SEARCHING, GUIDING, ZOOMING, READY }
 
-enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ZOOMING, STRAIGHTEN, LOOK_AROUND, TAKEN, READY }
+enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ALMOST, ZOOMING, STRAIGHTEN, LOOK_AROUND, TAKEN, READY }
 
 /** Was gerade gezeichnet wird. Positionen in halben Bildschirmen: 0 = Mitte, -1/1 = Rand (y nach unten). */
 data class GuideView(
@@ -74,6 +74,8 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var scoutSince = 0L
     private var patient = false
     private var sideways: Boolean? = null
+    private var outSince = -1L
+    private var almost = false
 
     /** Schon fotografiert: Richtung im Raum, halbe Bildbreite (Tangens), Motiv und Zeit. */
     private class Shot(val ray: FloatArray, val half: Float, val motif: Motif?, val at: Long)
@@ -216,11 +218,16 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
             phase == Phase.ZOOMING -> Unit
             !atTarget -> {
                 // Je stärker der Zoom, desto genauer muss vorher gezielt werden
-                val limit = (0.5f * zoom / targetZoom).coerceIn(0.06f, 0.16f)
+                val limit = (0.5f * zoom / targetZoom).coerceIn(0.06f, AIM)
                 nearSince = if (off < limit) (if (nearSince < 0) nowMs else nearSince) else -1
-                if (nearSince >= 0 && nowMs - nearSince > 220 && nowMs - lockedAt > APPEAR_MS) startZoom(targetZoom, nowMs)
+                if (nearSince >= 0 && nowMs - nearSince > AIM_MS && nowMs - lockedAt > APPEAR_MS) startZoom(targetZoom, nowMs)
             }
-            phase == Phase.READY -> if (off > 0.2f || (needsStraightening(roll) && abs(roll) > 7f)) go(Phase.GUIDING, nowMs)
+            phase == Phase.READY -> {
+                // Ein kurzes Zittern nimmt das Grün nicht gleich wieder weg, sonst flackert es bei starkem Zoom
+                val out = off > LOSE || (needsStraightening(roll) && abs(roll) > 7f)
+                outSince = if (out) (if (outSince < 0) nowMs else outSince) else -1
+                if (off > 2 * LOSE || (out && nowMs - outSince > LOSE_MS)) go(Phase.GUIDING, nowMs)
+            }
             off < 0.11f && !needsStraightening(roll) -> go(Phase.READY, nowMs)
         }
         // Motiv verloren: wieder rauszoomen, damit man es findet
@@ -237,10 +244,13 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
             return GuideView(phase, if (auto) Hint.HOLD_STILL else Hint.POINT, zoom, rollDegrees = roll)
         }
 
+        // Kurz vor dem Ziel würden die Richtungen mit jedem Zittern wechseln
+        almost = off < if (almost) CLOSE * STICKY else CLOSE
         val hint = when {
             phase == Phase.READY -> Hint.READY
             phase == Phase.ZOOMING -> Hint.ZOOMING
             atTarget && off < 0.2f && needsStraightening(roll) -> Hint.STRAIGHTEN
+            almost -> Hint.ALMOST
             sideways(abs(x) * lens.tanX, abs(y) * lens.tanY) -> if (x > 0) Hint.RIGHT else Hint.LEFT
             else -> if (y > 0) Hint.DOWN else Hint.UP
         }
@@ -265,6 +275,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private fun go(p: Phase, nowMs: Long) {
         phase = p
         phaseSince = nowMs
+        outSince = -1
     }
 
     private fun trackMotion(r: FloatArray, nowMs: Long) {
@@ -312,6 +323,17 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
         /** So viel weiter muss es in die andere Richtung sein, bis die Ansage wechselt. */
         const val STICKY = 1.4f
+
+        /** So nah (in halben Bildschirmen) und so lange muss der Punkt am Ring sein, bis es heranzoomt. */
+        const val AIM = 0.16f
+        const val AIM_MS = 220
+
+        /** Ab hier heißt es nur noch „fast“. */
+        const val CLOSE = 0.25f
+
+        /** So weit und so lange darf es am Ziel wackeln, bevor das Grün verschwindet. */
+        const val LOSE = 0.2f
+        const val LOSE_MS = 350
         const val MAX_STEADY_SPEED = 7f
         const val SCOUT_DEGREES = 18f
         const val SCOUT_MS = 4000L

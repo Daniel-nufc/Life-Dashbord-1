@@ -113,8 +113,12 @@ class ComposerTest {
         val frames = List(11) { Frame(0.05f * it, 0.04f * it, 0.4f, 0.4f) }
         val all = m.taste(cliff(), frames)
         assertEquals(frames.size, all.size)
-        // Das verkleinerte Netz rundet je Stapel etwas anders, auf echten Fotos um etwa 0,05
-        for (i in listOf(0, 7, 8, 10)) assertEquals(m.taste(cliff(), listOf(frames[i]))[0], all[i], 0.3f, "Ausschnitt $i")
+        val beauty = m.beauty(cliff(), frames)
+        // Im Paket gerechnet wären die Noten verrauscht, darum rechnet jeder für sich
+        for (i in listOf(0, 7, 8, 10)) {
+            assertEquals(m.taste(cliff(), listOf(frames[i]))[0], all[i], 1e-3f, "Ausschnitt $i")
+            assertEquals(m.beauty(cliff(), listOf(frames[i]))[0], beauty[i], 1e-3f, "Ausschnitt $i")
+        }
         val wall = RgbImage(600, 800, IntArray(600 * 800) { 0xFFD8D4CC.toInt() - (it * 7919 % 5) * 0x010101 })
         val best = Composer(m).suggest(wall).first()
         assertTrue(best.weak, "$best")

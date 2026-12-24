@@ -1,5 +1,8 @@
 package app.blickwinkel.composer
 
+import java.util.stream.IntStream
+import kotlin.math.floor
+
 /** Ausschnitt in Anteilen des Bildes (0..1). Breite und Höhe gleich groß = gleiches Seitenverhältnis wie das Bild. */
 data class Frame(val left: Float, val top: Float, val width: Float, val height: Float) {
     val right get() = left + width
@@ -76,31 +79,60 @@ class RgbImage(val width: Int, val height: Int, val pixels: IntArray) {
         val sy = f.height * height / outH
         val nx = kotlin.math.ceil(sx).toInt().coerceIn(1, 4)
         val ny = kotlin.math.ceil(sy).toInt().coerceIn(1, 4)
-        for (y in 0 until outH) for (x in 0 until outW) {
-            var r = 0f
-            var g = 0f
-            var b = 0f
-            for (j in 0 until ny) for (i in 0 until nx) {
-                val px = x0 + (x + (i + 0.5f) / nx) * sx - 0.5f
-                val py = y0 + (y + (j + 0.5f) / ny) * sy - 0.5f
-                val ix = kotlin.math.floor(px).toInt()
-                val iy = kotlin.math.floor(py).toInt()
-                val fx = px - ix
-                val fy = py - iy
-                for (k in 0..3) {
-                    val cx = (ix + (k and 1)).coerceIn(0, width - 1)
-                    val cy = (iy + (k shr 1)).coerceIn(0, height - 1)
-                    val w = (if (k and 1 == 1) fx else 1 - fx) * (if (k shr 1 == 1) fy else 1 - fy)
-                    val p = pixels[cy * width + cx]
-                    r += w * (p shr 16 and 255)
-                    g += w * (p shr 8 and 255)
-                    b += w * (p and 255)
+        // Welche Bildpunkte mit welchem Anteil zählen, ist für jede Spalte und jede Zeile gleich: einmal ausrechnen, dann nur noch summieren
+        val across = Taps(outW, nx, x0, sx, width)
+        val down = Taps(outH, ny, y0, sy, height)
+        val n = (nx * ny).toFloat()
+        fun row(y: Int) {
+            for (x in 0 until outW) {
+                var r = 0f
+                var g = 0f
+                var b = 0f
+                for (j in y * ny until y * ny + ny) {
+                    val top = down.first[j] * width
+                    val bottom = down.second[j] * width
+                    val fy = down.part[j]
+                    for (i in x * nx until x * nx + nx) {
+                        val left = across.first[i]
+                        val right = across.second[i]
+                        val fx = across.part[i]
+                        val a = pixels[top + left]
+                        val b1 = pixels[top + right]
+                        val c = pixels[bottom + left]
+                        val d = pixels[bottom + right]
+                        val wa = (1 - fx) * (1 - fy)
+                        val wb = fx * (1 - fy)
+                        val wc = (1 - fx) * fy
+                        val wd = fx * fy
+                        r = r + wa * (a shr 16 and 255) + wb * (b1 shr 16 and 255) + wc * (c shr 16 and 255) + wd * (d shr 16 and 255)
+                        g = g + wa * (a shr 8 and 255) + wb * (b1 shr 8 and 255) + wc * (c shr 8 and 255) + wd * (d shr 8 and 255)
+                        b = b + wa * (a and 255) + wb * (b1 and 255) + wc * (c and 255) + wd * (d and 255)
+                    }
                 }
+                out[y * outW + x] = (255 shl 24) or ((r / n).toInt().coerceIn(0, 255) shl 16) or
+                    ((g / n).toInt().coerceIn(0, 255) shl 8) or (b / n).toInt().coerceIn(0, 255)
             }
-            val n = (nx * ny).toFloat()
-            out[y * outW + x] = (255 shl 24) or ((r / n).toInt().coerceIn(0, 255) shl 16) or
-                ((g / n).toInt().coerceIn(0, 255) shl 8) or (b / n).toInt().coerceIn(0, 255)
         }
+        // Große Bilder auf alle Kerne verteilen, bei kleinen kostet das Verteilen mehr, als es bringt
+        if (outW * outH * nx * ny > 60_000) IntStream.range(0, outH).parallel().forEach(::row) else for (y in 0 until outH) row(y)
         return RgbImage(outW, outH, out)
+    }
+}
+
+/** Für jede Stichprobe entlang einer Richtung: die zwei Nachbarpunkte und wie viel der zweite zählt. */
+private class Taps(size: Int, per: Int, start: Float, step: Float, limit: Int) {
+    val first = IntArray(size * per)
+    val second = IntArray(size * per)
+    val part = FloatArray(size * per)
+
+    init {
+        for (o in 0 until size) for (i in 0 until per) {
+            val at = start + (o + (i + 0.5f) / per) * step - 0.5f
+            val whole = floor(at).toInt()
+            val k = o * per + i
+            first[k] = whole.coerceIn(0, limit - 1)
+            second[k] = (whole + 1).coerceIn(0, limit - 1)
+            part[k] = at - whole
+        }
     }
 }

@@ -128,6 +128,8 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 | `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
+| `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
+| `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „Geschmack“) | eigen |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
@@ -183,7 +185,7 @@ Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aus
 Geprüft an 200 Fotos mit 17 000 Ausschnitten, die Menschen benotet haben (GAIC-Datensatz, nur zum Messen, nicht in der App). Zusammenhang mit der Note, 1 = perfekt:
 Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 · Goldener Schnitt 0,34 · Drittelpunkt 0,18 · Linien allein etwa 0.
 - Darum: Gold statt Drittel in `rate`, Abzug für unruhigen Rand mehr als verdoppelt (`EDGE`), Linien nur als kleiner Bonus. Die Gestaltungs-KI (`beauty`) vergleicht verschiedene Stellen, für den genauen Rahmen taugt sie kaum (0,17).
-- Hilfslinien (Werkzeuge, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, wachsen die gefundenen Linien als gestrichelte Pfeile ins Bild. Keine Texte daran, das will Daniel nicht.
+- Hilfslinien (Werkzeuge, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, zeichnen sich gefundene Linien kurz als dünne Striche ein und verschwinden wieder. Seit 2.4 gibt es im Bild **keine Pfeile** mehr: Daniel fand den Pfeil neben dem Rahmen komisch. Beim Führen gibt es nur Rahmen, Ring, Punkt und einen Satz Text; jede Zutat mehr muss sich rechtfertigen.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.

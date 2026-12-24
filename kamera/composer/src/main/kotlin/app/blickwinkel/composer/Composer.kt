@@ -1,5 +1,7 @@
 package app.blickwinkel.composer
 
+import java.util.concurrent.FutureTask
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -60,10 +62,15 @@ class Composer(private val models: Models) {
     }
 
     private fun understand(img: RgbImage, segments: IntArray = models.segment(img)): Scene {
-        val words = models.spot(img)
-        val things = models.believe(img, models.detect(img), words)
-        return Scene.analyse(img, models.saliency(img), segments, things, words).also { s ->
-            s.look(models.depth(img))
+        // Die Erkennung läuft neben dem Rest her: Moderne Handys haben acht Kerne, ein Netz allein nutzt nur vier
+        val detected = FutureTask { models.detect(img) }
+        thread(name = "Erkennung") { detected.run() }
+        val rest = runCatching { Triple(models.spot(img), models.saliency(img), models.depth(img)) }
+        // Immer zu Ende warten, sonst könnten die Modelle geschlossen werden, während noch gerechnet wird
+        val found = runCatching { detected.get() }.getOrElse { throw it.cause ?: it }
+        val (words, saliency, depth) = rest.getOrThrow()
+        return Scene.analyse(img, saliency, segments, models.believe(img, found, words), words).also { s ->
+            s.look(depth)
             s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
         }
     }
@@ -86,7 +93,8 @@ class Composer(private val models: Models) {
     }
 
     internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC): List<Suggestion> {
-        val finalists = mutableListOf<Candidate>()
+        val chosen = mutableListOf<Candidate>()
+        val sure = mutableListOf<Candidate>()
         // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, der Geschmack wählt davon aus. Er ist viel schneller als die Gestaltungs-KI.
         fun pick(groups: List<Pair<List<Candidate>, Int>>, maxOverlap: Float) {
             val heats = groups.map { (all, n) -> distinct(all.sortedByDescending { it.rule }, n * HEAT, HEAT_OVERLAP) }
@@ -94,7 +102,9 @@ class Composer(private val models: Models) {
             models.taste(img, each.map { format.crop(it.frame) }).forEachIndexed { i, t -> each[i].taste = t }
             heats.forEachIndexed { g, heat ->
                 val n = groups[g].second
-                finalists += distinct(heat.sortedByDescending { it.rule + TASTE_WEIGHT * it.taste }, n, maxOverlap, finalists)
+                val some = distinct(heat.sortedByDescending { it.promise }, n, maxOverlap, chosen)
+                chosen += some
+                sure += some.take(SURE)
             }
         }
         val grid = grid(maxZoom).toList()
@@ -103,9 +113,11 @@ class Composer(private val models: Models) {
         }, 0.72f)
         // Feste Plätze für weit, mittel und nah: Die Regeln mögen Dichtes, sonst kämen in Szenen ohne klares Motiv nur starke Zooms in die Endrunde
         val open = grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }
-        val left = FINALISTS - finalists.size
+        val left = CHOSEN - chosen.size
         val seats = left / SEATS
         pick(listOf(open.filter { it.frame.width >= WIDE } to seats, open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE } to seats, open to left - 2 * seats), 0.62f)
+        // Endrunde: von jedem Motiv und jeder Entfernung die besten, dann der Reihe nach. Mehr Plätze ändern den Sieger fast nie, kosten aber viel Zeit
+        val finalists = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
@@ -118,14 +130,14 @@ class Composer(private val models: Models) {
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste,
             ) to c.subject
-        }.sortedByDescending { it.first.score }.let(::preferLife).let(::stayWide)
+        }.sortedByDescending { it.first.score }.let(::preferLife)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
         for (b in best) {
             if (out.any { same(it, b) }) continue
             // Lieber nur ein guter Vorschlag als noch zwei mit kahlen Ästen oder leerem Himmel
-            if (out.isNotEmpty() && nothing(b.second) && b.first.beauty < FILLER) continue
+            if (out.isNotEmpty() && nothing(b.second) && b.first.taste < FILLER) continue
             val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
             // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
             out += if (out.any { same(it, fine) }) b else fine
@@ -150,18 +162,6 @@ class Composer(private val models: Models) {
         val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
         val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && s.score > top.first.score - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
         return listOf(life) + (all - life)
-    }
-
-    /**
-     * Überzeugt nichts, soll die App nicht tief in kahles Geäst oder leeren Himmel zoomen: dann lieber die ganze Szene,
-     * etwa den Weg durch den Wald. Aber nur, wenn die Gestaltungs-KI sie wirklich schöner findet.
-     */
-    private fun stayWide(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
-        val top = all.firstOrNull()?.takeIf { nothing(it.second) && it.first.beauty < DULL && it.first.frame.width < WIDE } ?: return all
-        val wide = all.firstOrNull { (s, subject) ->
-            nothing(subject) && s.frame.width >= WIDE && s.score > top.first.score - WIDE_TIE && s.beauty > top.first.beauty + NICER
-        } ?: return all
-        return listOf(wide) + (all - wide)
     }
 
     private fun seen(f: Frame, b: Frame) = inside(f, b) > 0.9f && max(b.width / f.width, b.height / f.height) > SEEN
@@ -269,9 +269,12 @@ class Composer(private val models: Models) {
      * Dazu seine Note (0..1) zum Sortieren, null = kein Schatz.
      */
     fun treasure(img: RgbImage, maxZoom: Float): Pair<Proposal, Float>? {
-        val best = finds(img, maxZoom).filter { p -> p.find!!.let { it.beauty >= TREASURE && it.score >= TREASURE_SCORE } }.maxByOrNull { it.find!!.beauty } ?: return null
-        val whole = models.beauty(img, best.format.cut(img.width, img.height, 0f, 0f, 1f))
-        return (best to best.find!!.beauty).takeIf { it.second > whole + if (best.find.let { f -> f.name == null && f.motif == Motif.HORIZON }) 0.02f else -0.03f }
+        // Beide KIs zusammen erkennen ein starkes Foto besser als jede allein
+        fun mark(beauty: Float, taste: Float) = beauty + TASTE_SHARE * taste
+        val (best, mark) = finds(img, maxZoom).filter { it.find!!.score >= TREASURE_SCORE }.map { p -> p to p.find!!.let { mark(it.beauty, it.taste) } }.maxByOrNull { it.second }?.takeIf { it.second >= TREASURE } ?: return null
+        val all = best.format.cut(img.width, img.height, 0f, 0f, 1f)
+        val whole = mark(models.beauty(img, all), models.taste(img, listOf(all))[0])
+        return (best to mark).takeIf { mark > whole + if (best.find!!.let { f -> f.name == null && f.motif == Motif.HORIZON }) 0.02f else -0.03f }
     }
 
     /**
@@ -361,7 +364,9 @@ class Composer(private val models: Models) {
             b.right <= f.right - (if (f.right < 0.999f) air else 0f) && b.bottom <= f.bottom - (if (f.bottom < 0.999f) air else 0f)
     }
 
-    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var taste: Float = 0f)
+    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var taste: Float = 0f) {
+        val promise get() = rule + TASTE_WEIGHT * taste
+    }
 
     /** Die ersten [n] aus [all], die sich untereinander und mit [taken] nicht zu sehr überdecken. */
     private fun distinct(all: List<Candidate>, n: Int, maxOverlap: Float, taken: List<Candidate> = emptyList()): List<Candidate> {
@@ -549,18 +554,15 @@ class Composer(private val models: Models) {
         const val SEEN = 0.13f
         const val TREASURE = 0.70f
         const val TREASURE_SCORE = 7.5f
+        const val TASTE_SHARE = 0.12f
         const val LIFE_BEAUTY = 0.45f
-        /** Weitere Vorschläge ohne klares Motiv müssen der Gestaltungs-KI mindestens so gut gefallen. */
-        const val FILLER = 0.42f
+        /** Weitere Vorschläge ohne klares Motiv müssen dem Geschmack mindestens so gut gefallen. */
+        const val FILLER = -0.7f
         val FLYING = setOf("Flugzeug", "Drachen")
-        /** Schwächere Noten sind nicht überzeugend, siehe [stayWide]. */
-        const val DULL = 0.58f
         const val WIDE = 0.55f
         const val MIDDLE = 0.33f
         /** Jeder wievielte freie Platz der Endrunde geht an weite und an mittlere Ausschnitte. */
         const val SEATS = 4
-        const val WIDE_TIE = 2f
-        const val NICER = 0.05f
         /** Beim zweiten Blick: höchstens so weit noch heran, und so viel besser muss es sein. */
         const val CLOSER_ZOOM = 2.4f
         const val CLOSER_GAIN = 0.8f
@@ -576,9 +578,13 @@ class Composer(private val models: Models) {
 
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
-        const val FINALISTS = 24
+        const val CHOSEN = 24
+
+        /** So viele benotet am Ende auch die Gestaltungs-KI. */
+        const val FINALISTS = 12
+        const val SURE = 2
         /** So viele Ausschnitte je Platz der Endrunde sieht sich der Geschmack vorher an. */
-        const val HEAT = 3
+        const val HEAT = 2
         const val HEAT_OVERLAP = 0.8f
         const val BEAUTY_WEIGHT = 9f
         const val RULE_WEIGHT = 1f

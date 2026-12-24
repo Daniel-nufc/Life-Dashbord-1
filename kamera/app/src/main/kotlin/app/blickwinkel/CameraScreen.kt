@@ -205,6 +205,7 @@ fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
     Hint.RIGHT -> "Handy nach rechts"
     Hint.UP -> "Handy nach oben"
     Hint.DOWN -> "Handy nach unten"
+    Hint.ALMOST -> "Fast. Punkt in den Kreis"
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
     Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
     Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"

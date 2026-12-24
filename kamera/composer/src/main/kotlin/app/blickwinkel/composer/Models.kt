@@ -7,6 +7,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.ForkJoinPool
+import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -48,6 +50,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
 
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(threads) }
+
+    /** Eigene Helfer: So rechnen nie mehr als [threads] Ausschnitte gleichzeitig, und der Speicher bleibt klein. */
+    private val pool = ForkJoinPool(threads)
 
     // Eins nach dem anderen laden, damit nie alle Dateien gleichzeitig im Speicher liegen
     private val spotter = env.createSession(files.read("spot.onnx"), options)
@@ -270,33 +275,37 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     fun beauty(img: RgbImage, frame: Frame): Float = beauty(img, listOf(frame))[0]
 
     /** Dasselbe für mehrere Ausschnitte. Vier auf einmal sind ein Drittel schneller als einzeln. */
-    fun beauty(img: RgbImage, frames: List<Frame>): FloatArray = frames.chunked(4).flatMap { beautyOf(img, it).asIterable() }.toFloatArray()
+    fun beauty(img: RgbImage, frames: List<Frame>): FloatArray = each(frames) { beautyOf(img, it) }
 
-    private fun beautyOf(img: RgbImage, frames: List<Frame>): FloatArray {
+    /**
+     * Jeden Ausschnitt für sich benoten, mehrere gleichzeitig. Im Paket wären die Noten verrauscht:
+     * Die auf 8 Bit verkleinerten Netze runden je Paket anders, eine Note hinge dann davon ab, was sonst noch im Paket liegt.
+     */
+    private fun each(frames: List<Frame>, mark: (Frame) -> Float): FloatArray {
+        val out = FloatArray(frames.size)
+        pool.submit { IntStream.range(0, frames.size).parallel().forEach { out[it] = mark(frames[it]) } }.get()
+        return out
+    }
+
+    private fun beautyOf(img: RgbImage, frame: Frame): Float {
         val p = PATCH
         val tokens = 1 + GRID_W * GRID_H
-        // Jedes Bild in Kacheln zerlegt; Kachel 0 ist ein leerer Platzhalter
-        val each = tokens * 3 * p * p
-        val data = FloatArray(frames.size * each)
-        frames.forEachIndexed { f, frame ->
-            val small = img.resample(frame, GRID_W * p, GRID_H * p)
-            for (i in small.pixels.indices) {
-                val x = i % small.width
-                val y = i / small.width
-                val token = 1 + (y / p) * GRID_W + x / p
-                val inTile = (y % p) * p + x % p
-                for (c in 0..2) data[f * each + (token * 3 + c) * p * p + inTile] = normal(small.pixels[i], c)
-            }
+        // Das Bild in Kacheln zerlegt; Kachel 0 ist ein leerer Platzhalter
+        val data = FloatArray(tokens * 3 * p * p)
+        val small = img.resample(frame, GRID_W * p, GRID_H * p)
+        for (i in small.pixels.indices) {
+            val x = i % small.width
+            val y = i / small.width
+            val token = 1 + (y / p) * GRID_W + x / p
+            val inTile = (y % p) * p + x % p
+            for (c in 0..2) data[(token * 3 + c) * p * p + inTile] = normal(small.pixels[i], c)
         }
-        val b = frames.size.toLong()
         val n = tokens.toLong()
-        val places = FloatArray(positions.size * frames.size) { positions[it % positions.size] }
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(b, n, 3, p.toLong(), p.toLong())).use { patches ->
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(places), longArrayOf(b, n, positions.size / n)).use { pos ->
-                OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(tokens * frames.size)), longArrayOf(b, n)).use { scale ->
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, n, 3, p.toLong(), p.toLong())).use { patches ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(positions), longArrayOf(1, n, positions.size / n)).use { pos ->
+                OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(tokens)), longArrayOf(1, n)).use { scale ->
                     beauty.run(mapOf("patches" to patches, "pos_embed" to pos, "scale_ids" to scale), setOf("score")).use { r ->
-                        val out = (r[0] as OnnxTensor).floatBuffer
-                        return FloatArray(frames.size) { out.get(it) }
+                        return (r[0] as OnnxTensor).floatBuffer.get(0)
                     }
                 }
             }
@@ -304,21 +313,16 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     /** Wie gern man diese Ausschnitte posten würde, ein Punkt = eine Schulnote (0..4); 0 = so gut wie ein üblicher Vorschlag. */
-    fun taste(img: RgbImage, frames: List<Frame>): FloatArray = frames.chunked(8).flatMap { some ->
+    fun taste(img: RgbImage, frames: List<Frame>): FloatArray = each(frames) { frame ->
         val size = TASTE_W * TASTE_H
-        val data = FloatArray(some.size * 3 * size)
-        some.forEachIndexed { f, frame ->
-            val small = img.resample(frame, TASTE_W, TASTE_H)
-            for (i in 0 until size) for (c in 0..2) data[(f * 3 + c) * size + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
-        }
-        val out = run(taster, data, longArrayOf(some.size.toLong(), 3, TASTE_H.toLong(), TASTE_W.toLong()))
-        val n = out.size / some.size
-        some.indices.map { f ->
-            var sum = likes[n]
-            for (i in 0 until n) sum += likes[i] * out[f * n + i]
-            sum
-        }
-    }.toFloatArray()
+        val data = FloatArray(3 * size)
+        val small = img.resample(frame, TASTE_W, TASTE_H)
+        for (i in 0 until size) for (c in 0..2) data[c * size + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
+        val out = run(taster, data, longArrayOf(1, 3, TASTE_H.toLong(), TASTE_W.toLong()))
+        var sum = likes[out.size]
+        for (i in out.indices) sum += likes[i] * out[i]
+        sum
+    }
 
     /**
      * Noten für viele Ausschnitte derselben Stelle auf einmal, etwa 1 bis 5. Vergleichbar nur innerhalb eines Aufrufs.
@@ -361,6 +365,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     override fun close() {
+        pool.shutdown()
         if (body.isInitialized()) body.value.close()
         depth.close()
         cropper.close()
