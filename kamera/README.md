@@ -1,7 +1,7 @@
 # Blickwinkel – Kamera, die den besten Ausschnitt findet
 
 Eigenständige Android-App für Daniel (Galaxy S25). Ablauf wie bei den iPhone-Apps aus seinen Beispielvideos, aber komplett eigener Code:
-weit anpeilen → „Ich suche deinen Ausschnitt …“ → gelber Rahmen gleitet ein, gestrichelte Linie zeigt hin →
+weit anpeilen → „Ich suche deinen Ausschnitt …“ → gelber Rahmen gleitet ein, Punkte führen von der Bildmitte zum Ring →
 „Handy nach links“ → automatische Zoomfahrt → grün „Perfekt. Abdrücken!“ → Filter, Rahmen, Story-Format, teilen.
 Ziel (Daniels Worte): aus einem ganz normalen Alltagsblick, den nie jemand fotografiert hätte, ein Foto machen, das man posten kann.
 Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat keine Internet-Berechtigung.**
@@ -60,12 +60,16 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 | a, e, d | **2.2** | wie 2.1 (44/56, 43/50, 45/50) | wie 2.1 | wie 2.1 |
 | b | **2.2** | 44 → **45/56** | wie 1.9 (14/18) | wie 1.9 (23/39) |
 | – | **2.3** | Suche unverändert, vier Versuche verworfen (unten) | | |
+| a | **2.4** | 44/56 | 36 → **38/54** | 25 → **28/40** |
+| b | **2.4** | 45 → 44/56 | 14/18 | 23 → **28/39** |
+| d, e | **2.4** | 45/50, 43/50 | – | – |
+| c | **2.4** | – | 25 → 26/55 | – |
 | c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
 
 - **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
 - **1.9 auf gewöhnlichen Szenen:** 16 von 90 ersten Vorschlägen sind anders als in 1.8. Eine Vorstufe (18 geänderte) wurde blind verglichen: 11-mal neu besser, 7-mal alt. Das ist ein Hinweis, kein Beweis.
 - **1.9, behalten – feste Plätze (`SEATS`):** Ohne klares Motiv kamen fast nur 4- bis 5-fache Zooms in die Endrunde, die weiten Bilder sah die Gestaltungs-KI nie. Jetzt gehen je ein Viertel der freien Plätze an weite und mittlere Ausschnitte.
-- **1.9, behalten – `stayWide`:** Überzeugt nichts und ist ein weiter Ausschnitt messbar schöner, gewinnt er: der Waldweg statt kahler Äste.
+- **1.9 behalten, 2.4 entfernt – `stayWide`:** Überzeugt nichts und ist ein weiter Ausschnitt messbar schöner, gewinnt er. Seit der Geschmack mitredet, schadet die Regel: Von 16 Eingriffen auf 585 benoteten Szenen war einer besser, sieben schlechter.
 - **1.9, behalten – `preferLife`:** Bei fast gleicher Note gewinnen Mensch und Tier. Sind sie im weiten Bild schon gut zu sehen (Paar im Nebel, Leuchtturm auf der Insel), bleibt es weit. Ohne diese Bremse waren es mehr Treffer bei Winzigem (92 statt 87 von 106), aber zu starke Zooms in Stimmungsbilder. Geparkte Autos zählen nicht.
 - **1.9, behoben:** Gewann das weite Bild, fiel das Tier darin auch aus den weiteren Vorschlägen (`same`).
 - **1.9, verworfen – größeres Erkennungsnetz (D-FINE-S statt YOLOX-nano):** erkennt für sich allein mehr (60 statt 51 von 77 Dingen), die Suche wurde damit aber nicht besser (80 statt 84 von 106), weil Wortsuche und Blickfang das meiste schon abdecken. Es sucht jetzt nur Leute im Hintergrund.
@@ -87,10 +91,34 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 - **1.8, verworfen:** eigene Rahmen „nur ein Hauch näher“ in der Endrunde. Schadeten auf a bei fast guten Bildern (34 statt 37) und Dingen; der Feinschliff kann das schon.
 - **Merken:** Gewichte sind ausgereizt, mehr bringt nur besseres Erkennen. Satz c enthält viele Passanten, die nicht das Motiv sind; für die nächste Runde einen von Hand geprüften Satz d anlegen. b und c sind für Entscheidungen verbraucht.
 
+### 2.4: eigener Geschmack
+Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlichen Szenen sagt es wenig (Zusammenhang mit den Noten 0,24). Darum gibt es jetzt ein zweites Urteil, das an **gewöhnlichen Szenen** gelernt ist.
+- **Gelernt:** 315 zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0), je sechs Ausschnitte, ohne zu wissen, welcher von der App stammt, mit 0 bis 4 benotet. `taste.onnx` macht aus einem Ausschnitt 512 Zahlen, darauf ein einfacher linearer Kopf (`taste.bin`). Die Note zählt mit `TASTE_WEIGHT` = 4 neben Gestaltungs-KI und Regeln. Die Noten kommen von **einem** Bewerter, sind also Geschmack, keine Wahrheit.
+- **Geprüft an Szenen, die beim Lernen nicht dabei waren** (Durchschnittsnote des ersten Vorschlags, blind):
+
+| Szenen | ohne Geschmack | mit Geschmack | besser / schlechter |
+|---|---|---|---|
+| 180 frische Blicke draußen und drinnen | 3,15 | **3,34** | 45 / 15 |
+| 90 Schnappschüsse mit Leuten, Tieren, Essen | 3,37 | **3,48** | 11 / 2 |
+| 45 Zimmer und Straßen | 2,84 | **2,98** | 9 / 3 |
+
+- **Ganze App 2.3 gegen 2.4, blind, 90 nie gesehene Szenen:** 46 erste Vorschläge sind anders. Davon neu besser 22, alt besser 6, gleich gut 18. An Daniels neun eigenen Fotos sind vier anders und etwa gleich gut.
+- **Schneller:** Der Geschmack ist billig und wählt schon die Endrunde aus (`HEAT`, `FINALISTS`), darum muss die langsame Gestaltungs-KI weniger ansehen. Verkleinern der Bilder (`resample`) ist achtmal schneller und auf den Bildpunkt gleich. Eine Suche dauert auf dem Messrechner 3,2 statt 3,8 Sekunden; auf dem S25 nicht gemessen.
+- **Weitere Vorschläge zeigen nie zweimal dasselbe (`Impression`, `TWIN`):** Die 512 Zahlen sagen auch, wie ähnlich zwei Ausschnitte aussehen. Über 0,93 ist es dasselbe Feld ein Stück weiter links und fällt weg. Lieber zwei Vorschläge als drei gleiche.
+- **Namen:** 27 neue Wörter, damit Schloss, Kirche oder Eidechse nicht mehr falsch beschriftet werden.
+- **2.4, verworfen – alles nachgemessen, nicht noch einmal versuchen:**
+  - Kopf mit 495 statt 315 Szenen neu gelernt: Schutzsätze 312 statt 316 Treffer. Mehr Noten helfen kaum noch (60 → 138 Orte: +0,03).
+  - Größeres Netz für den Geschmack (TinyCLIP 39M statt 8M): 3,19 gegen 3,19.
+  - Geschmack über acht leicht verschobene Ausschnitte mitteln: 9-mal besser, 7-mal schlechter.
+  - Gelernte Mischung aus allen Einzelwerten statt fester Gewichte, gelernter Abzug für angeschnittene Köpfe (die App zieht dafür schon genug ab).
+  - Überlappende Vorschläge zulassen, wenn sie verschieden aussehen: 4 neue, nur 1 guter.
+  - **Feinschliff (`polish`) weglassen:** 250 Paare blind verglichen, ohne besser 74, mit besser 54, gleich 122. Das sah nach Abschaffen aus, aber „fast gut“ fällt dann von 78 auf 56 von 127. Nur bei kleinen Rahmen weglassen hielt den Schutzsätzen stand (309 statt 310) und verlor dann an frischen Szenen 6 zu 14. Auch eine Mischung mit dem Geschmack ist schlechter (303) und langsamer.
+- **Grenze:** Schwenkt man um 2 bis 4 %, kommt nur in 48 % der Fälle praktisch derselbe Vorschlag. Meist liegen mehrere Ausschnitte gleichauf. Im Sucher fällt das nicht auf, weil einmal gesucht und der Rahmen dann festgehalten wird.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
-3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Danach entscheidet die Gestaltungs-KI, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand.
+3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Der Geschmack wählt daraus die Endrunde, dann entscheiden Gestaltungs-KI, Geschmack und Regeln zusammen, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand, und auch anders aussehen (`TWIN`).
 4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
 5. **Motiv ragt aus dem Bild?** (`cutOff`) → automatisch mit dem Weitwinkel noch mal suchen.
 
@@ -101,7 +129,7 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
   `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
 - **Niemals automatisch auslösen.** Einzige Ausnahmen sind „Allein“ und „Shooting“ (siehe Posen), und beide starten nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
 - Filter „Auto“ ist voreingestellt und muss sichtbar anders sein als das Original; alle Filter müssen sich deutlich unterscheiden (`LookTest`). Daniel mag es warm und nach Kino.
-- „Neu suchen“ lehnt den gezeigten Ausschnitt ab (`Guide.reject`) und bietet den nächsten an. Erst wenn alles gezeigt wurde, geht es mit Hinweis von vorn los. Gemerkt wird zwei Minuten und nur solange die Kamera offen ist, weil der Lagesensor danach neu anfängt.
+- „Neu suchen“ lehnt den gezeigten Ausschnitt ab (`Guide.reject`) und bietet den nächsten an. Oben im Bild steht „Anderer Vorschlag 1/4“, solange es mehrere gibt. Erst wenn alles gezeigt wurde, geht es mit Hinweis von vorn los. Gemerkt wird zwei Minuten und nur solange die Kamera offen ist, weil der Lagesensor danach neu anfängt.
 - Wer zur Seite schaut, bekommt etwas mehr Platz vor dem Gesicht (`Body.gaze`, `GAZE`). An 92 benoteten Fotos gemessen: nur bei klarem Profil und nur ein kleiner Effekt (r = 0,09).
 
 ## Posen (seit 1.4)
@@ -129,7 +157,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 | `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
 | `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
-| `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „Geschmack“) | eigen |
+| `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
@@ -177,6 +205,7 @@ Daniels Handy ist voll. Unten „Aufräumen“: `Gallery.kt` (Galerie lesen, Mer
 ## Filter nach Motiv (seit 0.8)
 Daniel: „Auto sieht immer gleich aus“, nicht jedes Bild soll nach Sommer aussehen. Vorher färbte Auto in allen sechs Stimmungen das Licht warm.
 - `Composer.moodOf` erkennt mit der KI 13 Arten (Himmel, Wasser, Natur, Herbst, Schnee, trüber Tag, Nacht, Abendlicht, Menschen, Drinnen, Essen, Blumen, Unterwegs). `looksFor(mood, traits)` wählt vier Filter und stellt je nach Licht den passendsten nach vorne.
+- **Reihenfolge seit 2.4 aus einem Blindvergleich:** 63 gewöhnliche Ausschnitte in je acht Fassungen, gemischt und ohne Namen angesehen. Fast immer gut: Leuchtend (95 %), Klar (74 %), Auto (59 %), Lecker (58 %). Meist schlecht auf Alltagsbildern: Pastell, Moody, Noir, Nachtfilm, Retro; die stehen weiter in der Liste, werden aber nicht mehr zuerst empfohlen. Gegenprobe an 36 anderen Bildern: erste Empfehlung gut 31 statt 18, schlecht 1 statt 5. Ein Bewerter, also ein Hinweis.
 - `Look.AUTO` schaut nur auf Farben und Licht (`Look.traits`, `Look.autoGrade`), weil er auch ohne KI laufen muss. **Warm nur, wo das Licht warm war.**
 - `Grade.neutral` rechnet den Farbstich des Lichts heraus (gelbe Lampen, blauer Schatten). Neue Filter: Klar, Frisch, Wald, Lecker.
 - Prüfen: `PhotoLab.fresh` mit `-Pfresh.dir` zeigt Original, Auto und die vier Filter nebeneinander. Immer mit gemischten Fotos ansehen (drinnen, Nacht, Schnee, Essen, Haut).
