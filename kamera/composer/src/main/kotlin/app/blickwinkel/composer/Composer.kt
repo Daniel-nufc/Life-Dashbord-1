@@ -36,6 +36,8 @@ data class Suggestion(
     val framed: Boolean = false,
     /** Wie gern man es posten würde, siehe [Models.taste]: 0 = üblich, darunter eher nicht. */
     val taste: Float = 0f,
+    /** Ein Fernblick, siehe [Composer.faraway]. */
+    val far: Boolean = false,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in SCENERY
@@ -68,12 +70,40 @@ data class Suggestion(
 class Composer(private val models: Models) {
 
     /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
-    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, scenery: () -> Unit = {}): List<Suggestion> =
+    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, far: Boolean = false, scenery: () -> Unit = {}): List<Suggestion> =
         inLight(img) { clear, segments ->
             val scene = understand(clear, segments)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
-            suggest(clear, scene, maxZoom, count, format)
+            val usual = suggest(clear, scene, maxZoom, count, format)
+            if (far) usual.take(1) + listOfNotNull(faraway(clear, scene, maxZoom, format, usual)) + usual.drop(1) else usual
         }
+
+    /**
+     * Fernblick: ein enger Ausschnitt aus der Weite, wie mit dem Teleobjektiv, etwa der beleuchtete Eingang hinten im Hof.
+     * Die Endrunde von [suggest] hat dafür zu wenige Plätze und mag es lieber weit.
+     *
+     * Er ist immer der erste „andere Vorschlag“, nie der erste überhaupt: An 112 frischen Blicken war er ganz vorn
+     * viermal besser und sechsmal schlechter, als zweiter an 33 anderen vierzehnmal besser und viermal schlechter.
+     */
+    private fun faraway(img: RgbImage, scene: Scene, maxZoom: Float, format: Format, shown: List<Suggestion>): Suggestion? {
+        val all = FAR_SIZES.filter { it >= 0.99f / maxZoom }.flatMap { size ->
+            val step = size * 0.4f
+            val xs = generateSequence(0f) { it + step }.takeWhile { it <= 1f - size + 1e-4f }
+            // Ganz oben ist meist nur Himmel, ganz unten der Boden vor den Füßen
+            val ys = generateSequence(0.2f - size / 2) { it + step }.takeWhile { it + size / 2 <= 0.85f && it + size <= 1f }.filter { it >= 0f }
+            ys.flatMap { y -> xs.map { x -> Frame(min(x, 1f - size), y, size, size) } }
+        }.filter { f -> shown.none { it.frame.overlap(f) > FAR_OVERLAP } }
+        val some = all.map { Candidate(it, null, rate(format.crop(it), scene, null)) }.sortedByDescending { it.rule }.take(FAR_TASTED)
+        if (some.isEmpty()) return null
+        models.impressions(img, some.map { format.crop(it.frame) }).forEachIndexed { i, s -> some[i].impression = s }
+        val top = some.sortedByDescending { it.taste }.take(FAR_FINALISTS)
+        val marks = models.beauty(img, top.map { format.crop(it.frame) })
+        val i = top.indices.maxBy { TASTE_WEIGHT * top[it].taste + BEAUTY_WEIGHT * marks[it] }
+        val c = top[i]
+        if (c.taste < FILLER) return null
+        val s = Suggestion(c.frame, BEAUTY_WEIGHT * (marks[i] + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = marks[i], taste = c.taste, far = true)
+        return finished(img, s, scene.subjects.firstOrNull { inside(c.frame, it.box) > 0.8f && it.box.area > 0.08f * c.frame.area }, format)
+    }
 
     /** Sucht bei wenig Licht im aufgehellten Bild, siehe [RgbImage.lit]. Wie hell das Foto werden soll, entscheidet trotzdem das echte. */
     private fun inLight(img: RgbImage, search: (RgbImage, IntArray) -> List<Suggestion>): List<Suggestion> {
@@ -173,14 +203,16 @@ class Composer(private val models: Models) {
             seen += impression!!
             if (out.size == count) break
         }
-        return out.map { (s, subject) ->
-            val f = s.frame
-            s.copy(
-                lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
-                heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
-                framed = framed(format.crop(f), subject?.view) > 0.5f,
-            )
-        }
+        return out.map { (s, subject) -> finished(img, s, subject, format) }
+    }
+
+    private fun finished(img: RgbImage, s: Suggestion, subject: Subject?, format: Format): Suggestion {
+        val f = s.frame
+        return s.copy(
+            lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
+            heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
+            framed = framed(format.crop(f), subject?.view) > 0.5f,
+        )
     }
 
     /**
@@ -577,6 +609,14 @@ class Composer(private val models: Models) {
         /** Wirkt erst aus der Nähe. Häuser, Bäume und die Sonne brauchen Umgebung. */
         val CLOSER = setOf(Motif.PERSON, Motif.ANIMAL, Motif.STATUE, Motif.VEHICLE, Motif.BOAT, Motif.TOWER, Motif.FOUNTAIN, Motif.FLOWER)
         const val NEAR = 5f
+
+        /** Zweieinhalb- bis fünffach: Näher ran wird es auch mit dem Teleobjektiv unscharf. */
+        val FAR_SIZES = floatArrayOf(0.4f, 0.31f, 0.25f, 0.2f)
+        const val FAR_TASTED = 48
+
+        /** Wer sich mehr mit einem schon gezeigten Vorschlag deckt, sieht aus wie dasselbe Foto. */
+        const val FAR_OVERLAP = 0.28f
+        const val FAR_FINALISTS = 4
 
         /** Abzug, wenn ein Ausschnitt an dem vorbeigeht, was hier am meisten zählt. */
         const val MISSED = 4f

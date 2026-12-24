@@ -503,7 +503,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         val found = try {
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
-            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }.orEmpty()
+            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format, far = !mirrored && zoom > 0.95f) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }.orEmpty()
         } catch (e: Exception) {
             log("Suche", e)
             emptyList()
@@ -919,11 +919,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         return true
     }
 
-    /** [other]: was der normale Blick vorher gefunden hatte, kommt als weiterer Vorschlag dazu. */
+    /** [other]: was der normale Blick vorher gefunden hatte. Sein bester Fund und sein Fernblick kommen als weitere Vorschläge dazu. */
     private fun offer(f: Found, other: Found? = null) {
         insisted = false
-        val more = other?.takeIf { it !== f }?.best?.let { s -> guide.carry(s.frame, other.pose, other.zoom, f.pose, f.zoom)?.let { s.copy(frame = it) } }
-        suggestions = f.list + listOfNotNull(more?.takeIf { m -> f.list.none { it.frame.overlap(m.frame) > 0.4f } })
+        val more = other?.takeIf { it !== f }?.let { o -> o.list.filter { it.far || it === o.best }.mapNotNull { s -> guide.carry(s.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { s.copy(frame = it) } } }.orEmpty()
+        val (far, usual) = more.filter { m -> f.list.none { it.frame.overlap(m.frame) > 0.4f } }.partition { it.far }
+        suggestions = f.list.take(1) + far + f.list.drop(1) + usual
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0

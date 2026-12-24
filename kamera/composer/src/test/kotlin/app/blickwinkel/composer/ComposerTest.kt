@@ -209,6 +209,29 @@ class ComposerTest {
     }
 
     @Test
+    fun `Fernblick kommt als zweiter Vorschlag dazu und lässt die anderen in Ruhe`() = loadModels().use { m ->
+        val c = Composer(m)
+        val people = listOf(151 to 90, 130 to 600).map { (n, x) -> javax.imageio.ImageIO.read(javaClass.getResource("/gesichter/$n.jpg")).toRgb().resample(Frame.FULL, 210, 280) to x }
+        val img = RgbImage(900, 1200, IntArray(900 * 1200) { i ->
+            val x = i % 900
+            val y = i / 900
+            people.firstOrNull { (_, x0) -> x in x0 until x0 + 210 && y in 480 until 760 }?.let { (p, x0) -> p.pixels[(y - 480) * 210 + x - x0] }
+                ?: if (y < 520) (0xFF shl 24) or ((150 + y / 6) shl 16) or ((185 + y / 10) shl 8) or 235 else 0xFFB8A478.toInt() + (x * 7919 + y * 104729) % 13 * 0x010101
+        })
+        val usual = c.suggest(img)
+        val all = c.suggest(img, far = true)
+        assertTrue(usual.none { it.far })
+        assertEquals(usual.map { it.frame }, all.filterNot { it.far }.map { it.frame })
+        assertEquals(1, all.indexOfFirst { it.far }, "$all")
+        val f = all[1].frame
+        assertTrue(usual.none { it.frame.overlap(f) > 0.3f }, "sonst wäre es dasselbe Foto")
+        assertTrue(f.zoom in 2.4f..5.1f && f.left >= 0 && f.top >= 0 && f.right <= 1.0001f && f.bottom <= 1.0001f, "$f")
+        assertTrue(c.suggest(img, 2f, far = true).none { it.far }, "Weiter als erlaubt darf er nicht zoomen")
+        // Ist in der Ferne nichts Schönes, gibt es auch keinen Fernblick
+        assertTrue(c.suggest(cliff(), far = true).none { it.far })
+    }
+
+    @Test
     fun `nested erkennt dieselbe Stelle aus anderem Abstand`() {
         assertEquals(1f, Frame.centered(0.5f, 0.5f, 0.8f).nested(Frame.centered(0.5f, 0.5f, 0.2f)), 0.001f)
         assertEquals(0f, Frame(0f, 0f, 0.3f, 0.3f).nested(Frame(0.5f, 0.5f, 0.3f, 0.3f)), 0.001f)
