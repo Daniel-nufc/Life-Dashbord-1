@@ -135,7 +135,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var previewView: PreviewView? = null
     @Volatile
     private var searchId = 0
-    private var suggestions: List<Suggestion> = emptyList()
+    /** Beobachtbar, weil der Fernblick später dazukommt und dann „1/2“ dastehen soll. */
+    private var suggestions by mutableStateOf<List<Suggestion>>(emptyList())
     private var suggestionPose: FloatArray? = null
     private var suggestionZoom = 1f
     private var suggestionIndex = 0
@@ -501,19 +502,21 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             searchedAt = SystemClock.uptimeMillis()
             return
         }
-        val found = try {
+        val result = try {
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
-            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format, far = !mirrored && zoom > 0.95f) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }.orEmpty()
+            composer?.search(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }
         } catch (e: Exception) {
             log("Suche", e)
-            emptyList()
+            null
         }
+        val found = result?.list.orEmpty()
         searchedAt = SystemClock.uptimeMillis()
         journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + (if (it.weak) ", schwach" else "") + if (zoom < 0.95f) ", Ultraweit" else "" }.orEmpty())
+        val all = Found(found, r, zoom, search = result?.takeIf { !mirrored && zoom > 0.95f })
         scope.launch(Dispatchers.Main) {
             if (id == early) {
                 early = -1
-                arrived(Found(found, r, zoom))
+                arrived(all)
                 return@launch
             }
             // Kurz „suchen“ zeigen, damit das Auge mitkommt; beim zweiten Blick steht es schon da
@@ -524,7 +527,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 if (!keepNear()) if (widened) backToNormal(at) else guide.reset(at)
                 return@launch
             }
-            present(Found(found, r, zoom))
+            present(all)
         }
     }
 
@@ -824,7 +827,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
-    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis()) {
+    /** [search]: Daraus lässt sich noch der Fernblick rechnen, sobald etwas angezeigt wird. */
+    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis(), val search: Composer.Search? = null) {
+        fun only(fresh: List<Suggestion>) = Found(fresh, pose, zoom, at, search)
         val best get() = list.first()
     }
 
@@ -847,7 +852,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             guide.lookAround(now, taken = true)
             return
         }
-        val f = Found(fresh, all.pose, all.zoom)
+        val f = all.only(fresh)
         val wide = zoomRange.start
         tour?.let { t ->
             t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
@@ -893,7 +898,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val now = SystemClock.uptimeMillis()
         val fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
         if (!widened || fresh.isEmpty()) return
-        near = Found(fresh, all.pose, all.zoom, all.at)
+        near = all.only(fresh)
         if (fresh.first().wantsWide) return
         // Doch ein klares Motiv: Das gilt sofort
         searchId++
@@ -919,17 +924,46 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         return true
     }
 
-    /** [other]: was der normale Blick vorher gefunden hatte. Sein bester Fund und sein Fernblick kommen als weitere Vorschläge dazu. */
+    /** [other]: was der normale Blick vorher gefunden hatte. Sein bester Fund kommt als weiterer Vorschlag dazu. */
     private fun offer(f: Found, other: Found? = null) {
         insisted = false
-        val more = other?.takeIf { it !== f }?.let { o -> o.list.filter { it.far || it === o.best }.mapNotNull { s -> guide.carry(s.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { s.copy(frame = it) } } }.orEmpty()
-        val (far, usual) = more.filter { m -> f.list.none { it.frame.overlap(m.frame) > 0.4f } }.partition { it.far }
-        suggestions = f.list.take(1) + far + f.list.drop(1) + usual
+        val before = other?.takeIf { it !== f }?.let { o -> guide.carry(o.best.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { o.best.copy(frame = it) } }
+        suggestions = f.list + listOfNotNull(before?.takeIf { b -> f.list.none { it.frame.overlap(b.frame) > 0.4f } })
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0
         seenUpTo = 0
         show(f.best, f.pose, f.zoom)
+        (f.takeIf { it.search != null } ?: other)?.let(::lookFar)
+    }
+
+    /** Der erste Vorschlag steht schon da. Jetzt in Ruhe den Fernblick rechnen und als nächsten einreihen. */
+    private fun lookFar(l: Found) {
+        val search = l.search ?: return
+        // Kamera gerade geschlossen: nichts mehr anfangen
+        if (worker.isShutdown) return
+        val id = searchId
+        worker.execute {
+            val started = SystemClock.uptimeMillis()
+            val s = try {
+                search.far()
+            } catch (e: Exception) {
+                log("Fernblick", e)
+                null
+            }
+            searchedAt = SystemClock.uptimeMillis()
+            journal.add(Journal.SEARCH, "Fernblick ${searchedAt - started} ms")
+            if (s != null) scope.launch(Dispatchers.Main) {
+                val pose = suggestionPose
+                if (id != searchId || pose == null || suggestions.isEmpty() || guide.taken(s, l.pose, l.zoom, SystemClock.uptimeMillis())) return@launch
+                val here = if (pose === l.pose) s else {
+                    val f = guide.carry(s.frame, l.pose, l.zoom, pose, suggestionZoom) ?: return@launch
+                    if (suggestions.any { it.frame.overlap(f) > 0.4f }) return@launch
+                    s.copy(frame = f)
+                }
+                suggestions = suggestions.toMutableList().apply { add(minOf(seenUpTo + 1, size), here) }
+            }
+        }
     }
 
     /** Rundumblick starten; läuft er schon, sofort zum besten Fund führen. */

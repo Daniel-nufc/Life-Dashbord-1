@@ -69,14 +69,29 @@ data class Suggestion(
  */
 class Composer(private val models: Models) {
 
+    /** Ergebnis einer Suche. [far] rechnet den Fernblick erst auf Wunsch: Er steht nie vorn, also muss niemand auf ihn warten. */
+    class Search(val list: List<Suggestion>, private val further: () -> Suggestion?) {
+        fun far(): Suggestion? = if (list.isEmpty()) null else further()
+    }
+
     /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
-    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, far: Boolean = false, scenery: () -> Unit = {}): List<Suggestion> =
-        inLight(img) { clear, segments ->
+    fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, scenery: () -> Unit = {}): Search {
+        var further: () -> Suggestion? = { null }
+        val list = inLight(img) { clear, segments ->
             val scene = understand(clear, segments)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
             val usual = suggest(clear, scene, maxZoom, count, format)
-            if (far) usual.take(1) + listOfNotNull(faraway(clear, scene, maxZoom, format, usual)) + usual.drop(1) else usual
+            further = { inLight(img, clear, segments, listOfNotNull(faraway(clear, scene, maxZoom, format, usual))).firstOrNull() }
+            usual
         }
+        return Search(list, further)
+    }
+
+    /** Alles auf einmal; mit [far] steht der Fernblick an zweiter Stelle. */
+    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, far: Boolean = false, scenery: () -> Unit = {}): List<Suggestion> {
+        val s = search(img, maxZoom, count, format, scenery)
+        return if (far) s.list.take(1) + listOfNotNull(s.far()) + s.list.drop(1) else s.list
+    }
 
     /**
      * Fernblick: ein enger Ausschnitt aus der Weite, wie mit dem Teleobjektiv, etwa der beleuchtete Eingang hinten im Hof.
@@ -99,9 +114,21 @@ class Composer(private val models: Models) {
         val top = some.sortedByDescending { it.taste }.take(FAR_FINALISTS)
         val marks = models.beauty(img, top.map { format.crop(it.frame) })
         val i = top.indices.maxBy { TASTE_WEIGHT * top[it].taste + BEAUTY_WEIGHT * marks[it] }
-        val c = top[i]
+        var c = top[i]
+        var beauty = marks[i]
+        // Einen halben Schmetterling zurechtrücken, wenn das ganze Tier nicht deutlich schwächer aussieht
+        sliced(format.crop(c.frame), scene)?.let { cut ->
+            val f = around(c.frame, cut.box, format)
+            if (shown.any { it.frame.overlap(f) > SAME_PLACE }) return@let
+            val whole = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
+            val mark = models.beauty(img, listOf(format.crop(f))).first()
+            if (TASTE_WEIGHT * (whole.taste - c.taste) + BEAUTY_WEIGHT * (mark - beauty) > -SLICED) {
+                c = whole
+                beauty = mark
+            }
+        }
         if (c.taste < FILLER) return null
-        val s = Suggestion(c.frame, BEAUTY_WEIGHT * (marks[i] + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = marks[i], taste = c.taste, far = true)
+        val s = Suggestion(c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = beauty, taste = c.taste, far = true)
         return finished(img, s, scene.subjects.firstOrNull { inside(c.frame, it.box) > 0.8f && it.box.area > 0.08f * c.frame.area }, format)
     }
 
@@ -109,8 +136,11 @@ class Composer(private val models: Models) {
     private fun inLight(img: RgbImage, search: (RgbImage, IntArray) -> List<Suggestion>): List<Suggestion> {
         val clear = img.lit()
         val segments = models.segment(clear)
-        val found = search(clear, segments)
-        if (clear === img) return found
+        return inLight(img, clear, segments, search(clear, segments))
+    }
+
+    private fun inLight(img: RgbImage, clear: RgbImage, segments: IntArray, found: List<Suggestion>): List<Suggestion> {
+        if (clear === img || found.isEmpty()) return found
         val real = Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), segments, emptyList())
         return found.map { it.copy(exposure = real.exposureFor(it.frame)) }
     }
@@ -233,6 +263,28 @@ class Composer(private val models: Models) {
         val b = s.box
         (s.motif == Motif.PERSON || s.motif == Motif.ANIMAL) && s.strength > 0.6f && b.top > 0.02f && b.height > 0.12f && min(b.right, f.right) - max(b.left, f.left) > 0.5f * b.width &&
             (f.top - b.top) / b.height in (if (b.width < 0.9f * f.width) 0.05f else 0.25f)..0.5f
+    }
+
+    /**
+     * Was der Rahmen mitten durchschneidet, obwohl es ganz hineingepasst hätte, zum Beispiel ein halber Schmetterling.
+     * Was dafür zu groß ist, etwa ein Schiff oder ein Zug, darf angeschnitten sein.
+     */
+    internal fun sliced(f: Frame, scene: Scene): Subject? = scene.subjects.firstOrNull { s ->
+        if (s.motif !in WHOLE || s.strength < 0.35f || max(s.box.width, s.box.height) > 0.45f) return@firstOrNull false
+        val seen = max(0f, min(s.box.right, f.right) - max(s.box.left, f.left)) * max(0f, min(s.box.bottom, f.bottom) - max(s.box.top, f.top))
+        seen in 0.1f * s.box.area..0.85f * s.box.area && seen > 0.04f * f.area
+    }
+
+    /** [f] so weit verschoben und wenn nötig geweitet, dass [box] mit etwas Luft ganz darin liegt. */
+    internal fun around(f: Frame, box: Frame, format: Format): Frame {
+        val c = format.crop(Frame.FULL)
+        val size = max(f.width, 1.25f * max(box.width / c.width, box.height / c.height)).coerceAtMost(1f)
+        fun place(from: Float, low: Float, high: Float, share: Float): Float {
+            val air = max(0f, (size * share - (high - low)) / 2).coerceAtMost(0.1f * size)
+            val edge = size * (1 - share) / 2
+            return from.coerceIn(min(high + air - size * share - edge, low - air - edge), max(high + air - size * share - edge, low - air - edge)).coerceIn(0f, 1f - size)
+        }
+        return Frame(place(f.left + (f.width - size) / 2, box.left, box.right, c.width), place(f.top + (f.height - size) / 2, box.top, box.bottom, c.height), size, size)
     }
 
     private fun nothing(s: Subject?) = s == null || s.motif == Motif.TREE || s.motif == Motif.DETAIL
@@ -617,6 +669,11 @@ class Composer(private val models: Models) {
         /** Wer sich mehr mit einem schon gezeigten Vorschlag deckt, sieht aus wie dasselbe Foto. */
         const val FAR_OVERLAP = 0.28f
         const val FAR_FINALISTS = 4
+        /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
+        const val SLICED = 1f
+
+        /** Halb abgeschnitten sieht das nach Versehen aus; bei Häusern und Bäumen ist ein Stück davon normal. */
+        val WHOLE = setOf(Motif.PERSON, Motif.ANIMAL, Motif.STATUE, Motif.VEHICLE, Motif.BOAT, Motif.FLOWER, Motif.FOUNTAIN, Motif.FOOD, Motif.DECOR, Motif.OBJECT)
 
         /** Abzug, wenn ein Ausschnitt an dem vorbeigeht, was hier am meisten zählt. */
         const val MISSED = 4f

@@ -232,6 +232,36 @@ class ComposerTest {
     }
 
     @Test
+    fun `der Fernblick wird erst gerechnet, wenn ihn jemand braucht`() = loadModels().use { m ->
+        val c = Composer(m)
+        val s = c.search(cliff())
+        assertEquals(c.suggest(cliff()).map { it.frame }, s.list.map { it.frame })
+        assertEquals(c.suggest(cliff(), far = true).firstOrNull { it.far }?.frame, s.far()?.frame)
+    }
+
+    @Test
+    fun `ein halber Schmetterling wird zurechtgerückt, ein langes Schiff darf angeschnitten sein`() {
+        val s = scene(Detection(Motif.ANIMAL, 0.8f, Frame(0.5f, 0.5f, 0.15f, 0.12f))) { _, _ -> 9 }
+        loadModels().use { m ->
+            val c = Composer(m)
+            val half = Frame(0.25f, 0.4f, 0.31f, 0.31f)
+            val cut = c.sliced(half, s)
+            assertEquals(Motif.ANIMAL, cut?.motif)
+            assertEquals(null, c.sliced(Frame(0.45f, 0.4f, 0.31f, 0.31f), s), "ganz drauf")
+            assertEquals(null, c.sliced(Frame(0f, 0f, 0.31f, 0.31f), s), "gar nicht drauf")
+            val ship = scene(Detection(Motif.BOAT, 0.8f, Frame(0.05f, 0.5f, 0.8f, 0.2f))) { _, y -> if (y < 0.5f) 2 else 21 }
+            assertEquals(null, c.sliced(half, ship))
+            for (format in Format.entries) for (box in listOf(cut!!.box, Frame(0f, 0.8f, 0.4f, 0.2f), Frame(0.7f, 0.02f, 0.3f, 0.4f))) {
+                val f = c.around(half, box, format)
+                assertTrue(f.left >= 0f && f.top >= 0f && f.right <= 1.0001f && f.bottom <= 1.0001f && f.width >= half.width, "$f")
+                val seen = format.crop(f)
+                // Am Bildrand kann ein schmales Format etwas verlieren, sonst ist alles drauf
+                if (box === cut.box) assertTrue(box.left > seen.left && box.right < seen.right && box.top > seen.top && box.bottom < seen.bottom, "$format $seen")
+            }
+        }
+    }
+
+    @Test
     fun `nested erkennt dieselbe Stelle aus anderem Abstand`() {
         assertEquals(1f, Frame.centered(0.5f, 0.5f, 0.8f).nested(Frame.centered(0.5f, 0.5f, 0.2f)), 0.001f)
         assertEquals(0f, Frame(0f, 0f, 0.3f, 0.3f).nested(Frame(0.5f, 0.5f, 0.3f, 0.3f)), 0.001f)

@@ -160,6 +160,14 @@ Daniels Wunsch: sich an fertigen Fotos von Fotografen orientieren, denn so solle
   - Vorbild-Wert aller 234 Fotos: altes Auto +0,26, neues +0,36. Blind bewertet hat nur Claude, nicht Daniel.
   - **Vorsicht mit dem Messwert:** Er liebt „Kino“ (+0,81), das macht Weiß aber sichtbar gelb. Darum immer auch mit Augen prüfen.
 
+### 2.9: Fernblick schneidet nichts mehr durch
+Eingabe waren 214 gewöhnliche Fotos aus derselben gemeinfreien Quelle, die die Suche noch nie gesehen hatte. Der erste Vorschlag war meist in Ordnung, der Fernblick (zweiter Vorschlag) schnitt aber oft mitten durch Auto, Schmetterling oder Boot.
+- **Behalten – zurechtrücken (`sliced`, `around`):** Schneidet der Fernblick etwas durch, das ganz hineingepasst hätte, wird er verschoben oder geweitet, bis es drauf ist. Schiffe und Züge, die zu groß sind, dürfen angeschnitten sein. **212 Fotos mit kleinen Motiven, 19 geändert, blind: 18 besser, 0 schlechter, 1 gleich.** An den 214 gewöhnlichen Fotos 9 geändert: 3 besser, 1 schlechter, 5 gleich. Der erste Vorschlag ist nirgends anders, gefunden wird gleich viel (202 von 212 unter den ersten drei).
+- **Verworfen – zerschnittene Rahmen verbieten oder abwerten:** Dann rückt oft etwas Schlechteres nach (rotes Blatt statt Schmetterling, Strommast statt Dreirad).
+- **Der erste Vorschlag wartet nicht mehr auf den Fernblick (`Composer.Search.far`, `CameraEngine.lookFar`):** Er erscheint, sobald er feststeht, der Fernblick reiht sich danach ein. Messrechner, 20 Fotos: 2,8 → 2,3 s bis zum ersten Rahmen, der Fernblick folgt nach 0,5 s.
+- **Verworfen – Farben des ähnlichsten Vorbilds übernehmen:** Für jedes Foto die Farbstimmung des ähnlichsten von 975 fertigen Fotos (oder das Mittel aus 5 oder 15) mit `Palette`. Blauer Himmel wird dabei oft grau oder grünlich, der Vorbild-Wert ist nicht höher als mit Auto (+0,39 / +0,29 / +0,27 gegen +0,41).
+- **Verworfen – Motiv aufhellen, Umgebung abdunkeln:** Fertige Fotos haben das Motiv nicht stärker hervorgehoben als Knipsbilder (Helligkeit gegen die Umgebung −0,067 zu −0,065, je rund 300 Fotos). Darum gar nicht erst gebaut.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -289,6 +297,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 2.9: Der Fernblick zeigt Motive ganz, der erste Vorschlag erscheint früher. Alle 223 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: ob „Anderer Vorschlag 1/2“ einen Moment nach dem Rahmen sauber dazukommt.
 Version 2.8: „Auto“ an fertigen Fotografen-Fotos ausgerichtet (dunkler, mehr Kontrast, ruhigere Farben), bei Schnee steht Auto vorn. Schon mit Auto bearbeitete Fotos sehen beim nächsten Öffnen etwas anders aus. Alle 221 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.7: Der erste „andere Vorschlag“ ist jetzt ein Fernblick, ein enger Ausschnitt aus der Weite. Alle 220 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.6: gleiche Vorschläge, ein Drittel schneller, und das Ultraweit schaltet früher um. Alle 219 Tests grün. Auf dem Gerät noch nicht geprüft.
