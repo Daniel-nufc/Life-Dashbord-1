@@ -183,7 +183,7 @@ class Composer(private val models: Models) {
     /** Schneidet [f] jemandem den Kopf ab, der im Bild ganz zu sehen war? Wer den Rahmen fast ausfüllt, ist eine Nahaufnahme, da darf das sein. */
     internal fun beheads(f: Frame, scene: Scene) = scene.subjects.any { s ->
         val b = s.box
-        (s.motif == Motif.PERSON || s.motif == Motif.ANIMAL) && s.strength > 0.6f && b.top > 0.02f && b.height > 0.12f && min(b.right, f.right) - max(b.left, f.left) > 0.5f * b.width &&
+        (s.motif == Motif.PERSON || s.motif == Motif.ANIMAL || s.motif == Motif.STATUE) && s.strength > 0.6f && b.top > 0.02f && b.height > 0.12f && min(b.right, f.right) - max(b.left, f.left) > 0.5f * b.width &&
             (f.top - b.top) / b.height in (if (b.width < 0.9f * f.width) 0.05f else 0.25f)..0.5f
     }
 
