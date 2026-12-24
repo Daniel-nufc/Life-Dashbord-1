@@ -26,22 +26,23 @@ data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?, val mood: 
 
 /**
  * Vier Filter, die zu dieser Art Foto passen und sich klar unterscheiden, der passendste zuerst.
- * Überall sind kühle oder neutrale und warme dabei; warm steht nur vorne, wo das Licht warm ist.
+ * Reihenfolge nach einem Blindvergleich an gewöhnlichen Szenen (README, "Filter"): vorne die, die fast
+ * immer gefallen, hinten einer mit eigener Stimmung.
  */
 fun looksFor(mood: Mood): List<Pair<Look, Float>> = when (mood) {
-    Mood.NIGHT -> listOf(Look.AUTO to 0.9f, Look.NACHT to 0.7f, Look.NACHTFILM to 0.8f, Look.NOIR to 0.85f)
-    Mood.GOLDEN -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.85f, Look.ABENDROT to 0.7f, Look.FILM to 0.85f)
-    Mood.SKY -> listOf(Look.LEUCHTEND to 0.75f, Look.KINO to 0.9f, Look.PASTELL to 0.8f, Look.DIA to 0.7f)
-    Mood.WATER -> listOf(Look.TROPEN to 0.6f, Look.KLAR to 0.9f, Look.KINO to 0.85f, Look.NORDISCH to 0.85f)
-    Mood.GREEN -> listOf(Look.WALD to 0.8f, Look.FRISCH to 0.85f, Look.GOLD to 0.75f, Look.MOODY to 0.8f)
-    Mood.AUTUMN -> listOf(Look.AUTO to 0.9f, Look.HERBST to 0.7f, Look.MOODY to 0.8f, Look.FILM to 0.85f)
-    Mood.SNOW -> listOf(Look.EIS to 0.55f, Look.KLAR to 0.9f, Look.PASTELL to 0.75f, Look.SW to 0.9f)
-    Mood.GREY -> listOf(Look.MOODY to 0.8f, Look.KLAR to 0.9f, Look.NORDISCH to 0.85f, Look.NOIR to 0.85f)
-    Mood.PEOPLE -> listOf(Look.PORTRAET to 0.9f, Look.KLAR to 0.8f, Look.FILM to 0.8f, Look.SW to 0.95f)
-    Mood.INDOOR -> listOf(Look.KLAR to 0.9f, Look.FILM to 0.85f, Look.MOODY to 0.75f, Look.PASTELL to 0.7f)
-    Mood.FOOD -> listOf(Look.LECKER to 0.9f, Look.KLAR to 0.85f, Look.MOODY to 0.75f, Look.RETRO to 0.7f)
-    Mood.FLOWER -> listOf(Look.FRISCH to 0.85f, Look.KLAR to 0.9f, Look.PASTELL to 0.8f, Look.WALD to 0.8f)
-    Mood.CITY -> listOf(Look.AUTO to 0.9f, Look.KINO to 0.85f, Look.NORDISCH to 0.8f, Look.NOIR to 0.85f)
+    Mood.NIGHT -> listOf(Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.NACHT to 0.7f, Look.NACHTFILM to 0.8f)
+    Mood.GOLDEN -> listOf(Look.LEUCHTEND to 0.75f, Look.KLAR to 0.85f, Look.AUTO to 0.9f, Look.ABENDROT to 0.7f)
+    Mood.SKY -> listOf(Look.LEUCHTEND to 0.75f, Look.AUTO to 0.9f, Look.KINO to 0.9f, Look.DIA to 0.7f)
+    Mood.WATER -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.9f, Look.TROPEN to 0.6f, Look.KINO to 0.85f)
+    Mood.GREEN -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.WALD to 0.8f, Look.FRISCH to 0.85f)
+    Mood.AUTUMN -> listOf(Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.HERBST to 0.7f, Look.FILM to 0.85f)
+    Mood.SNOW -> listOf(Look.KLAR to 0.9f, Look.EIS to 0.55f, Look.AUTO to 0.9f, Look.SW to 0.9f)
+    Mood.GREY -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.KINO to 0.85f, Look.MOODY to 0.8f)
+    Mood.PEOPLE -> listOf(Look.KLAR to 0.8f, Look.AUTO to 0.9f, Look.PORTRAET to 0.9f, Look.FILM to 0.8f)
+    Mood.INDOOR -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.FILM to 0.85f)
+    Mood.FOOD -> listOf(Look.LECKER to 0.9f, Look.KLAR to 0.85f, Look.AUTO to 0.9f, Look.FILM to 0.8f)
+    Mood.FLOWER -> listOf(Look.KLAR to 0.9f, Look.LECKER to 0.7f, Look.FRISCH to 0.85f, Look.AUTO to 0.9f)
+    Mood.CITY -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.KINO to 0.85f, Look.DIA to 0.7f)
 }
 
 /**
@@ -50,18 +51,8 @@ fun looksFor(mood: Mood): List<Pair<Look, Float>> = when (mood) {
  */
 fun looksFor(mood: Mood, t: Traits): List<Pair<Look, Float>> {
     val first = when (mood) {
-        // Wolken werden Kino, klare Tage kräftig. Dunkle Fotos brauchen einen Filter, der aufhellt
-        Mood.SKY -> if (t.light < 0.42f) Look.LEUCHTEND else if (t.dull > 0.5f) Look.KINO else if (t.light > 0.55f && t.plants < 0.3f) Look.DIA else Look.LEUCHTEND
-        // Dunkles Grün wird Wald, helles wird frisch
-        Mood.GREEN -> if (t.light > 0.56f) Look.FRISCH else Look.WALD
-        // Viel Holz und Lampenlicht darf gemütlich bleiben
-        Mood.INDOOR -> if (t.orange > 0.45f) Look.FILM else Look.KLAR
-        // Kräftige Farben ringsum: klar, sonst sanft
-        Mood.PEOPLE -> if (t.dull < 0.3f && t.light > 0.45f) Look.KLAR else Look.PORTRAET
-        Mood.CITY -> if (t.dull > 0.6f) Look.KINO else Look.AUTO
-        // Dunkel und trüb erst einmal aufklaren, sonst wird es nur noch trüber
-        Mood.GREY -> if (t.light > 0.6f) Look.NORDISCH else Look.KLAR
-        Mood.SNOW -> if (t.dull < 0.7f) Look.KLAR else Look.EIS
+        // Blasse, bewölkte Tage baut Auto passend auf, klare werden kräftig
+        Mood.SKY -> if (t.dull > 0.5f) Look.AUTO else Look.LEUCHTEND
         else -> null
     }
     return looksFor(mood).sortedByDescending { it.first == first }

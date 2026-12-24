@@ -80,7 +80,8 @@ class LookTest {
     @Test
     fun `gleiche Art, anderes Licht, anderer Filter`() {
         fun t(light: Float, dull: Float) = Traits(Mood.SKY, 0f, dull, false, 0f, 0.1f, light)
-        assertEquals(3, listOf(t(0.3f, 0f), t(0.6f, 0.7f), t(0.6f, 0f)).map { looksFor(Mood.SKY, it).first().first }.distinct().size)
+        assertEquals(listOf(Look.AUTO, Look.LEUCHTEND), listOf(t(0.6f, 0.7f), t(0.6f, 0f)).map { looksFor(Mood.SKY, it).first().first })
+        assertTrue(Mood.entries.map { looksFor(it).first().first }.distinct().size >= 4)
         for (m in Mood.entries) assertEquals(looksFor(m).toSet(), looksFor(m, t(0.6f, 0f)).toSet())
     }
 
