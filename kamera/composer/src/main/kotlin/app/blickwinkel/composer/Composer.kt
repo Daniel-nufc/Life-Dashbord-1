@@ -247,7 +247,7 @@ class Composer(private val models: Models) {
         val all = windows.flatMap { w ->
             val h = min(1440, img.height)
             val view = if (w == Frame.FULL) img else img.resample(w, h * 3 / 4, h)
-            suggest(view, maxZoom, 3).filter { it.score > 5f && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
+            suggest(view, maxZoom, 3).filter { it.score > FIND_SCORE && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
                 val f = s.frame
                 s to Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height)
             }
@@ -567,6 +567,8 @@ class Composer(private val models: Models) {
         const val TIE_SEEN = 0.2f
         /** So groß muss es im weiten Bild sein, damit man es ohne Suchen sieht. */
         const val SEEN = 0.13f
+        /** Ab hier lohnt sich ein Fund in einem fertigen Foto: 80 von 100 sind dann brauchbar. */
+        const val FIND_SCORE = 4f
         const val TREASURE = 0.78f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f
