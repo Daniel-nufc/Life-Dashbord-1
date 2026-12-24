@@ -150,6 +150,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Was der normale Blick gefunden hat, während das Ultraweit noch sucht. */
     private var near: Found? = null
 
+    /** Diese Suche ist noch nicht fertig, die Linse aber schon auf dem Weg ins Ultraweit. */
+    private var early = -1
+
+    /** Ende der letzten Suche. Nur im Bilder-Faden benutzt. */
+    private var searchedAt = 0L
+
     /** Ein ferner Vorschlag, bei dem sich am Ziel ein zweiter Blick lohnt. */
     private var distant = false
     @Volatile
@@ -466,6 +472,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun analyze(proxy: ImageProxy) {
         val now = SystemClock.uptimeMillis()
+        // Während einer Suche wartet schon das nächste Bild. Es ist so alt wie die Suche lang war und zeigt vielleicht noch eine andere Linse
+        if (now - searchedAt < STALE_MS) {
+            proxy.close()
+            return
+        }
         if (now - measuredAt > 90) {
             measuredAt = now
             light = proxy.lightLevel()
@@ -487,17 +498,24 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (closer) {
             closer = false
             lookCloser(img, id, r, zoom)
+            searchedAt = SystemClock.uptimeMillis()
             return
         }
         val found = try {
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
-            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format).orEmpty()
+            composer?.suggest(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }.orEmpty()
         } catch (e: Exception) {
             log("Suche", e)
             emptyList()
         }
+        searchedAt = SystemClock.uptimeMillis()
         journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + (if (it.weak) ", schwach" else "") + if (zoom < 0.95f) ", Ultraweit" else "" }.orEmpty())
         scope.launch(Dispatchers.Main) {
+            if (id == early) {
+                early = -1
+                arrived(Found(found, r, zoom))
+                return@launch
+            }
             // Kurz „suchen“ zeigen, damit das Auge mitkommt; beim zweiten Blick steht es schon da
             if (!widened) delay((MIN_SEARCH_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
             if (id != searchId || guide.phase != Phase.SEARCHING) return@launch
@@ -838,7 +856,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return
         }
         // Das Motiv passt nicht ganz ins Bild oder es gibt nur Umgebung: mit dem Ultraweit noch mal schauen. Wer selbst herangezoomt hat, meint genau das hier
-        if (!widened && f.zoom > wide * 1.1f && (f.best.cutOff || (f.best.wantsWide && !front && f.zoom < 1.05f))) {
+        if (!widened && f.zoom > wide * 1.1f && (f.best.cutOff || (f.best.wantsWide && canWiden(f.zoom)))) {
             widened = true
             near = f
             guide.lookWider(now, wide)
@@ -858,6 +876,29 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scouted = null
         scoutCount = 0
         offer(best, first)
+    }
+
+    private fun canWiden(zoom: Float) = !front && zoom > zoomRange.start * 1.1f && zoom < 1.05f
+
+    /** Kein Motiv im normalen Blick: Der zweite Blick kommt sicher. Also schon jetzt umschalten, während die Vorschläge aus dem ersten noch entstehen. */
+    private fun goEarly(id: Int, zoom: Float) {
+        if (id != searchId || guide.phase != Phase.SEARCHING || widened || tour != null || !canWiden(zoom)) return
+        early = id
+        widened = true
+        guide.lookWider(SystemClock.uptimeMillis(), zoomRange.start)
+    }
+
+    /** Der normale Blick ist fertig, die Linse schon weiter: Fund merken, das Ultraweit sucht noch. */
+    private fun arrived(all: Found) {
+        val now = SystemClock.uptimeMillis()
+        val fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
+        if (!widened || fresh.isEmpty()) return
+        near = Found(fresh, all.pose, all.zoom, all.at)
+        if (fresh.first().wantsWide) return
+        // Doch ein klares Motiv: Das gilt sofort
+        searchId++
+        wantFrame.set(false)
+        keepNear()
     }
 
     private fun backToNormal(now: Long) {
@@ -1022,6 +1063,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scoutCount = 0
         widened = false
         near = null
+        early = -1
         distant = false
         lines = emptyList()
         heart = null
@@ -1446,6 +1488,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private companion object {
         const val TAG = "Blickwinkel"
         const val MIN_SEARCH_MS = 1100L
+        const val STALE_MS = 60L
 
         /** So lange gilt der Fund aus dem normalen Blick, während das Ultraweit sucht. */
         const val NEAR_MS = 12_000L

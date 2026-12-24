@@ -129,6 +129,8 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
   - 36 Orte zum Finden der Regel: 27-mal besser, 4-mal schlechter, 27-mal gleich. **30 frische Orte mit fertiger Regel: 23-mal besser, 2-mal schlechter, 40-mal gleich** (65 von 90 Szenen bekommen ein anderes Bild).
   - Nur noch weit suchen wäre schneller, verliert aber kleine Motive: 113 statt 164 von 212 gefunden. Mit der Regel sind es 160, weil ein klares Motiv im normalen Blick sofort gilt.
   - Preis: In Szenen ohne klares Motiv sucht die App zweimal. Wie lange das auf dem S25 dauert, ist noch nicht gemessen (steht im Protokoll der App).
+- **2.6, behalten – schneller bei gleichem Ergebnis:** Netze, die viele kleine Ausschnitte ansehen (Erkennung, Gestaltung, Geschmack), rechnen jeden Ausschnitt auf einem Kern und dafür vier gleichzeitig. Vorher teilten sich vier Kerne jeden Ausschnitt und standen sich im Weg. Messrechner mit vier Kernen, 27 Szenen: 2,8 → 1,9 s je Suche, alle Vorschläge gleich.
+  - **Früh umschalten:** Erkennt die Suche nur Umgebung (`SCENERY`), kam in 144 von 144 Szenen auch der zweite Blick. Darum schaltet die Linse schon um, während die Vorschläge aus dem normalen Blick noch entstehen (`goEarly`). Ein Kamerabild, das während der Suche gewartet hat, wird verworfen: Es stammt noch von der alten Linse. Beide Blicke zusammen, gerechnet: 6,3 → 3,7 s.
 - **Grenze:** Schwenkt man um 2 bis 4 %, kommt nur in 48 % der Fälle praktisch derselbe Vorschlag. Meist liegen mehrere Ausschnitte gleichauf. Im Sucher fällt das nicht auf, weil einmal gesucht und der Rahmen dann festgehalten wird.
 
 ## So wird gesucht
@@ -260,6 +262,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 2.6: gleiche Vorschläge, ein Drittel schneller, und das Ultraweit schaltet früher um. Alle 219 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.5: zweiter Blick durchs Ultraweit, wenn der normale kein klares Motiv zeigt. Alle 218 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange beide Suchen zusammen dauern und wie sich das Umschalten der Linse anfühlt.
 Version 2.4: gelernter Geschmack in der Suche, schneller, mehr Erkennung bei wenig Licht, niemand wird geköpft, ruhiger Sucher ohne Pfeil, „Anderer Vorschlag 1/4“, „Auto“ richtet sich nach dem Erkannten. Alle 215 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange die Suche auf dem S25 dauert, ob echte Abendfotos wie in der Nachbildung erkannt werden und wie sich der ruhigere Rahmen in der Hand anfühlt.
 Version 2.3: Nebel, Schnee, Sonnenstrahlen und „Nur Motiv farbig“. Suche unverändert (vier Versuche gemessen und verworfen). Alle 204 Tests grün. Auf dem Gerät noch nicht geprüft, auch nicht: ob Instagram die Karussell-Seiten (2.2) als einen Beitrag annimmt und ob beim Tippen von „Schrift dahinter“ genug Foto zu sehen bleibt.

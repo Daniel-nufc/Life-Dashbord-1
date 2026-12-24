@@ -9,6 +9,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** Umgebung statt eines bestimmten Motivs. */
+internal val SCENERY = setOf(Motif.SUNSET, Motif.HORIZON, Motif.DETAIL, Motif.TREE, Motif.BRIDGE, Motif.BUILDING, Motif.LIGHT)
+
 /**
  * [exposure]: empfohlene Belichtungskorrektur in Blendenstufen, damit helle Stellen nicht ausfressen.
  * [cutOff]: Das Hauptmotiv ragt aus dem Kamerabild – weiter rauszoomen und neu suchen lohnt sich.
@@ -35,7 +38,7 @@ data class Suggestion(
     val taste: Float = 0f,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
-    val open get() = motif in setOf(Motif.SUNSET, Motif.HORIZON, Motif.DETAIL, Motif.TREE, Motif.BRIDGE, Motif.BUILDING, Motif.LIGHT)
+    val open get() = motif in SCENERY
 
     /** Würde man nicht posten: Weiterschwenken lohnt sich mehr. Bei Menschen, Tieren und Statuen erst, wenn es wirklich nichts ist. */
     val weak get() = taste < if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) WEAK_LIFE else WEAK
@@ -64,8 +67,13 @@ data class Suggestion(
  */
 class Composer(private val models: Models) {
 
-    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> =
-        inLight(img) { clear, segments -> suggest(clear, understand(clear, segments), maxZoom, count, format) }
+    /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
+    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, scenery: () -> Unit = {}): List<Suggestion> =
+        inLight(img) { clear, segments ->
+            val scene = understand(clear, segments)
+            if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
+            suggest(clear, scene, maxZoom, count, format)
+        }
 
     /** Sucht bei wenig Licht im aufgehellten Bild, siehe [RgbImage.lit]. Wie hell das Foto werden soll, entscheidet trotzdem das echte. */
     private fun inLight(img: RgbImage, search: (RgbImage, IntArray) -> List<Suggestion>): List<Suggestion> {

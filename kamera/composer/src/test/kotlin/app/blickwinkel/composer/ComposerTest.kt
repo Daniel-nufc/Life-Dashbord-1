@@ -138,6 +138,21 @@ class ComposerTest {
     }
 
     @Test
+    fun `ohne Motiv kommt das Signal zum Umschalten vor den Vorschlägen`() = loadModels().use { m ->
+        val c = Composer(m)
+        fun search(img: RgbImage): Pair<Boolean, Suggestion> {
+            var early = false
+            return c.suggest(img) { early = true }.first().let { early to it }
+        }
+        val (empty, view) = search(RgbImage(600, 800, IntArray(600 * 800) { 0xFFD8D4CC.toInt() - (it * 7919 % 5) * 0x010101 }))
+        assertTrue(empty)
+        assertTrue(view.wantsWide, "$view")
+        val face = javaClass.getResourceAsStream("/gesichter/130.jpg")!!.use { javax.imageio.ImageIO.read(it).toRgb() }
+        val (_, person) = search(face).also { assertFalse(it.first, "${it.second}") }
+        assertEquals(Motif.PERSON, person.motif)
+    }
+
+    @Test
     fun `dasselbe Feld ein Stück weiter gilt als dasselbe Foto`() = loadModels().use { m ->
         val (left, right, sky) = m.impressions(cliff(), listOf(Frame(0.1f, 0.5f, 0.4f, 0.4f), Frame(0.13f, 0.5f, 0.4f, 0.4f), Frame(0f, 0f, 0.3f, 0.3f)))
         assertEquals(1f, left.like(left), 1e-3f)

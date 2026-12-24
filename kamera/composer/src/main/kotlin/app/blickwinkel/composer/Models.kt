@@ -64,16 +64,19 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(threads) }
 
+    /** Für Netze, die viele kleine Ausschnitte nacheinander ansehen: jeder Ausschnitt auf einem Kern, dafür [threads] gleichzeitig. Ein Drittel schneller als umgekehrt. */
+    private val single = OrtSession.SessionOptions().apply { setIntraOpNumThreads(1) }
+
     /** Eigene Helfer: So rechnen nie mehr als [threads] Ausschnitte gleichzeitig, und der Speicher bleibt klein. */
     private val pool = ForkJoinPool(threads)
 
     // Eins nach dem anderen laden, damit nie alle Dateien gleichzeitig im Speicher liegen
     private val spotter = env.createSession(files.read("spot.onnx"), options)
     private val saliency = env.createSession(files.read("u2netp.onnx"), options)
-    private val detector = env.createSession(files.read("yolox.onnx"), options)
+    private val detector = env.createSession(files.read("yolox.onnx"), single)
     private val segmenter = env.createSession(files.read("segment.onnx"), options)
-    private val beauty = env.createSession(files.read("beauty.onnx"), options)
-    private val taster = env.createSession(files.read("taste.onnx"), options)
+    private val beauty = env.createSession(files.read("beauty.onnx"), single)
+    private val taster = env.createSession(files.read("taste.onnx"), single)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
     private val depth = env.createSession(files.read("depth.onnx"), options)
     private val positions = floats(files.read("beauty_pos.bin"))
@@ -171,10 +174,14 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
 
     /** Einmal das ganze Bild und dann neun Ausschnitte: so findet die App auch Kleines und Entferntes. */
     fun detect(img: RgbImage): List<Detection> {
-        val found = detectOnce(img).toMutableList()
-        for (ty in 0..2) for (tx in 0..2) {
-            val tile = Frame(tx * 0.25f, ty * 0.25f, 0.5f, 0.5f)
-            for (d in detectOnce(img.resample(tile, 624, 832))) {
+        val found = mutableListOf<Detection>()
+        val tiles = List(9) { Frame(it % 3 * 0.25f, it / 3 * 0.25f, 0.5f, 0.5f) }
+        val seen = parallel(10) { if (it == 0) detectOnce(img) else detectOnce(img.resample(tiles[it - 1], 624, 832)) }
+        found += seen[0]
+        tiles.forEachIndexed { n, tile ->
+            val tx = n % 3
+            val ty = n / 3
+            for (d in seen[n + 1]) {
                 val b = d.box
                 // An der Kachelkante Abgeschnittenes sieht eine Nachbarkachel besser
                 val cut = (b.left < 0.01f && tx > 0) || (b.right > 0.99f && tx < 2) || (b.top < 0.01f && ty > 0) || (b.bottom > 0.99f && ty < 2)
@@ -185,9 +192,12 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         // Nichts Deutliches dabei: noch genauer hinsehen, vielleicht versteckt sich hinten etwas
         if (found.any { it.score > 0.5f && it.box.area > 0.015f }) return distinct(found)
         val hints = mutableListOf<Detection>()
-        for (ty in 0..3) for (tx in 0..3) {
-            val tile = Frame(tx * 0.24f, ty * 0.24f, 0.28f, 0.28f)
-            for (d in detectOnce(img.resample(tile, 312, 416))) {
+        val small = List(16) { Frame(it % 4 * 0.24f, it / 4 * 0.24f, 0.28f, 0.28f) }
+        val near = parallel(small.size) { detectOnce(img.resample(small[it], 312, 416)) }
+        small.forEachIndexed { n, tile ->
+            val tx = n % 4
+            val ty = n / 4
+            for (d in near[n]) {
                 val b = d.box
                 val cut = (b.left < 0.01f && tx > 0) || (b.right > 0.99f && tx < 3) || (b.top < 0.01f && ty > 0) || (b.bottom > 0.99f && ty < 3)
                 val there = d.copy(score = d.score * 0.9f, box = Frame(tile.left + b.left * 0.28f, tile.top + b.top * 0.28f, b.width * 0.28f, b.height * 0.28f))
@@ -295,9 +305,15 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * Die auf 8 Bit verkleinerten Netze runden je Paket anders, eine Note hinge dann davon ab, was sonst noch im Paket liegt.
      */
     private fun each(frames: List<Frame>, mark: (Frame) -> Float): FloatArray {
-        val out = FloatArray(frames.size)
-        pool.submit { IntStream.range(0, frames.size).parallel().forEach { out[it] = mark(frames[it]) } }.get()
-        return out
+        val marks = parallel(frames.size) { mark(frames[it]) }
+        return FloatArray(marks.size) { marks[it] }
+    }
+
+    private fun <T : Any> parallel(n: Int, job: (Int) -> T): List<T> {
+        val out = arrayOfNulls<Any>(n)
+        pool.submit { IntStream.range(0, n).parallel().forEach { out[it] = job(it) } }.get()
+        @Suppress("UNCHECKED_CAST")
+        return out.map { it as T }
     }
 
     private fun beautyOf(img: RgbImage, frame: Frame): Float {
@@ -329,11 +345,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     fun taste(img: RgbImage, frames: List<Frame>): FloatArray = impressions(img, frames).let { all -> FloatArray(all.size) { all[it].taste } }
 
     /** Geschmack und Eindruck jedes Ausschnitts in einem Rutsch. */
-    internal fun impressions(img: RgbImage, frames: List<Frame>): List<Impression> {
-        val out = arrayOfNulls<Impression>(frames.size)
-        pool.submit { IntStream.range(0, frames.size).parallel().forEach { out[it] = impression(img, frames[it]) } }.get()
-        return out.map { it!! }
-    }
+    internal fun impressions(img: RgbImage, frames: List<Frame>): List<Impression> = parallel(frames.size) { impression(img, frames[it]) }
 
     private fun impression(img: RgbImage, frame: Frame): Impression {
         val size = TASTE_W * TASTE_H
