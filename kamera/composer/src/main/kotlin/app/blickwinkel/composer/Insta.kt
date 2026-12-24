@@ -32,17 +32,17 @@ data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?, val mood: 
 fun looksFor(mood: Mood): List<Pair<Look, Float>> = when (mood) {
     Mood.NIGHT -> listOf(Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.NACHT to 0.7f, Look.NACHTFILM to 0.8f)
     Mood.GOLDEN -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.KLAR to 0.85f, Look.ABENDROT to 0.7f)
-    Mood.SKY -> listOf(Look.LEUCHTEND to 0.75f, Look.AUTO to 0.9f, Look.KINO to 0.9f, Look.DIA to 0.7f)
-    Mood.WATER -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.9f, Look.TROPEN to 0.6f, Look.KINO to 0.85f)
+    Mood.SKY -> listOf(Look.LEUCHTEND to 0.75f, Look.AUTO to 0.9f, Look.KINO to 0.5f, Look.DIA to 0.5f)
+    Mood.WATER -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.6f, Look.TROPEN to 0.75f, Look.KINO to 0.5f)
     Mood.GREEN -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.WALD to 0.8f, Look.FRISCH to 0.85f)
     Mood.AUTUMN -> listOf(Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.HERBST to 0.7f, Look.FILM to 0.85f)
     Mood.SNOW -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.9f, Look.EIS to 0.55f, Look.SW to 0.9f)
-    Mood.GREY -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.KINO to 0.85f, Look.MOODY to 0.8f)
-    Mood.PEOPLE -> listOf(Look.KLAR to 0.8f, Look.AUTO to 0.9f, Look.PORTRAET to 0.9f, Look.FILM to 0.8f)
-    Mood.INDOOR -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.FILM to 0.85f)
+    Mood.GREY -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.6f, Look.KLAR to 0.9f, Look.KINO to 0.5f)
+    Mood.PEOPLE -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.6f, Look.KLAR to 0.8f, Look.PORTRAET to 0.5f)
+    Mood.INDOOR -> listOf(Look.LEUCHTEND to 0.6f, Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.KLAR to 0.9f)
     Mood.FOOD -> listOf(Look.LECKER to 0.9f, Look.KLAR to 0.85f, Look.AUTO to 0.9f, Look.FILM to 0.8f)
     Mood.FLOWER -> listOf(Look.KLAR to 0.9f, Look.LECKER to 0.7f, Look.FRISCH to 0.85f, Look.AUTO to 0.9f)
-    Mood.CITY -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.KINO to 0.85f, Look.DIA to 0.7f)
+    Mood.CITY -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.DIA to 0.7f, Look.KINO to 0.5f)
 }
 
 /**

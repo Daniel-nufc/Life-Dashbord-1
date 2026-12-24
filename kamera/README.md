@@ -201,6 +201,24 @@ Auf 88 frisch durchgesehenen Fotos war der häufigste Fehler ein Tor, Haus oder 
 - Kleine Motive: 15 von 212 Bildern schauen jetzt zusätzlich weit, der Rest ist unverändert.
 - Preis: Von den Fotos mit einem Motiv in der Mitte sucht etwa jedes zehnte jetzt zweimal. Zeigt man einfach irgendwohin, ändert sich fast nichts, weil dort meist schon vorher weit geschaut wurde.
 
+### 3.3: Bessere Filter-Vorschläge
+Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gewöhnlichen Fotos, dazu die vorgeschlagenen Filter, alle Fassungen gemischt und ohne Namen benotet (1 bis 5, ein Bewerter).
+- **Behalten – neue Reihenfolgen in `looksFor`:** Bei trübem Licht und bei Menschen stand „Klar“ vorn, machte dort aber flau oder lila; jetzt „Auto“. Drinnen steht „Leuchtend“ vorn. „Kino“ und „Porträt“ kommen nur noch halb so stark, „Dia“ am Himmel auch. „Moody“ und „Film“ werden bei trübem Licht, Menschen und drinnen nicht mehr vorgeschlagen. Auswählen kann man weiter alle.
+- Gefunden an 84 Fotos, **geprüft an 44 anderen**, neu gegen alt, besser/schlechter/gleich:
+
+| | erster Filter | alle vier zusammen |
+|---|---|---|
+| trübes Licht (9) | 3 / 2 / 4 | 7 / 1 / 1 |
+| drinnen (9) | 5 / 2 / 2 | 6 / 0 / 3 |
+| Menschen (8) | 3 / 1 / 4 | 8 / 0 / 0 |
+| Himmel (9) | unverändert | 6 / 0 / 3 |
+| Wasser (9) | unverändert | 7 / 0 / 2 |
+| **zusammen** | **11 / 5 / 10** | **34 / 1 / 9** |
+
+- Mittlere Note der vier Filter: 3,15 → 3,49. „Tropen“ am Wasser ist danach von 0,6 auf 0,75 gestiegen, weil es „Leuchtend“ sonst zu ähnlich sah (Test „vier klar verschiedene Filter“); diese Stärke ist nicht noch einmal benotet.
+- „Unterwegs“ bekam die sanftere „Kino“-Stärke mit, ohne eigene Schlussprobe. Essen, Blumen, Herbst, Schnee und Nacht sind unverändert: zu wenige Fotos.
+- **Verworfen – auch den ersten Vorschlag zurechtrücken (`sliced`, wie beim Fernblick):** 13 von 214 Fotos geändert, 3 besser, 3 schlechter, 7 gleich.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -332,6 +350,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.3: bessere Filter-Vorschläge bei trübem Licht, drinnen, Menschen, Himmel und Wasser. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.2: Große Motive wie Autos, Tore und Türme bekommen durchs Ultraweit Platz drumherum. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.1: Schilder sind jetzt Motive (Wegweiser, Straßenschild, Ladenschild). Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.0: Der Rand schneidet keine lesbaren Wörter mehr durch, wenn es sich vermeiden lässt. Alle 224 Tests grün. Auf dem Gerät noch nicht geprüft.

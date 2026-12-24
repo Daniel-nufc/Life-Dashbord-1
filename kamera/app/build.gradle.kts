@@ -24,8 +24,8 @@ android {
         applicationId = "app.blickwinkel"
         minSdk = 31
         targetSdk = 35
-        versionCode = 33
-        versionName = "3.2"
+        versionCode = 34
+        versionName = "3.3"
         ndk { abiFilters += "arm64-v8a" }
     }
     // Unkomprimiert, damit die App die Dateien direkt einblenden kann (CameraEngine)
