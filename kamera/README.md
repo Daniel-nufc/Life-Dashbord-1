@@ -116,6 +116,8 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
   - Geschmack über acht leicht verschobene Ausschnitte mitteln: 9-mal besser, 7-mal schlechter.
   - Gelernte Mischung aus allen Einzelwerten statt fester Gewichte, gelernter Abzug für angeschnittene Köpfe (die App zieht dafür schon genug ab).
   - Überlappende Vorschläge zulassen, wenn sie verschieden aussehen: 4 neue, nur 1 guter.
+  - **Motiv lieber größer im Rahmen** (Wunschgröße 60 → 72 %, angeschnitten strenger): auf 135 benoteten Szenen im Rechner 9-mal besser, 4-mal schlechter, auf den Schutzbildern aber „fast gut“ a 39 → 32 und winzig b 44 → 41, e 43 → 41.
+  - **Quer gehaltenes Handy: Bild vor der Suche aufrecht drehen.** 25 Szenen: 7-mal besser, 3-mal schlechter. 40 frische: 6 zu 9. Zusammen 13 zu 12, also kein Gewinn. Die Netze erkennen Tiere und Dinge auch auf der Seite liegend.
   - **Feinschliff (`polish`) weglassen:** 250 Paare blind verglichen, ohne besser 74, mit besser 54, gleich 122. Das sah nach Abschaffen aus, aber „fast gut“ fällt dann von 78 auf 56 von 127. Nur bei kleinen Rahmen weglassen hielt den Schutzsätzen stand (309 statt 310) und verlor dann an frischen Szenen 6 zu 14. Auch eine Mischung mit dem Geschmack ist schlechter (303) und langsamer.
 - **Grenze:** Schwenkt man um 2 bis 4 %, kommt nur in 48 % der Fälle praktisch derselbe Vorschlag. Meist liegen mehrere Ausschnitte gleichauf. Im Sucher fällt das nicht auf, weil einmal gesucht und der Rahmen dann festgehalten wird.
 
