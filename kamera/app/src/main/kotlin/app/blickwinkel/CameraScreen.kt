@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.Grid3x3
 import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -124,7 +123,8 @@ data class CameraUi(
     val auto: Boolean = true,
     val flash: Boolean = false,
     val capturing: Boolean = false,
-    val hasMore: Boolean = false,
+    /** Welcher Vorschlag von wie vielen; null = es gibt nur einen. */
+    val place: Pair<Int, Int>? = null,
     val thumbnail: ImageBitmap? = null,
     val frozen: ImageBitmap? = null,
     val format: Format = Format.CLASSIC,
@@ -660,12 +660,13 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                 guide(ui, inside, measurer, dash, sweep)
             }
         }
-        if (ui.hasMore && ui.view.phase == Phase.GUIDING) Row(
+        val place = ui.place
+        if (place != null && ui.view.phase == Phase.GUIDING) Row(
             Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp).clip(Corner).background(Ink.copy(alpha = 0.72f)).clickable(onClick = actions.next).padding(horizontal = 14.dp),
-            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
             Text("Anderer Vorschlag", style = Label)
-            Icon(Icons.Rounded.SkipNext, null, tint = Paper, modifier = Modifier.size(20.dp))
+            Text("${place.first}/${place.second}", color = Yellow, style = Label)
         }
     }
 }

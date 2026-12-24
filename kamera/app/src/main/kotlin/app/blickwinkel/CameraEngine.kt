@@ -259,7 +259,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     val files = ModelFiles { name ->
         context.assets.openFd(name).use { fd -> FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) }
     }
-    val hasMore get() = suggestions.size > 1
+    /** Welcher Vorschlag von wie vielen gerade zu sehen ist; null, wenn es nur einen gibt. */
+    val place get() = if (suggestions.size > 1) suggestionIndex + 1 to suggestions.size else null
 
     init {
         scope.launch(Dispatchers.Default) {

@@ -107,7 +107,7 @@ class ScreenshotTest {
         ui = ui.copy(view = GuideView(Phase.SEARCHING, Hint.SEARCHING, 1f))
         shot("2_suche")
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
-        ui = ui.copy(view = v, motif = Motif.HORIZON, hasMore = true, tip = Tip.TURN_TO_LIGHT)
+        ui = ui.copy(view = v, motif = Motif.HORIZON, place = 1 to 4, tip = Tip.TURN_TO_LIGHT)
         shot("3_fuehren")
         // Ziel außerhalb: Der Ring wartet am Rand
         ui = ui.copy(view = v.copy(x = 1.5f, y = 0.7f, hint = Hint.RIGHT))
@@ -119,7 +119,7 @@ class ScreenshotTest {
         shown = crop(target)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 2.8f, 0.02f, 0.03f, 1f, 1f, 0.3f))
         shot("4_bereit")
-        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), hasMore = false)
+        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), place = null)
         shot("8_weiter")
         ui = ui.copy(tour = TourView(3, listOf("Adventskranz", "Lampe", "Pflanze")), tip = null)
         shot("9_rundum")
