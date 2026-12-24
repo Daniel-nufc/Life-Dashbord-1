@@ -56,9 +56,17 @@ data class Suggestion(
  */
 class Composer(private val models: Models) {
 
-    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> {
-        val scene = understand(img)
-        return suggest(img, scene, maxZoom, count, format)
+    fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC): List<Suggestion> =
+        inLight(img) { clear, segments -> suggest(clear, understand(clear, segments), maxZoom, count, format) }
+
+    /** Sucht bei wenig Licht im aufgehellten Bild, siehe [RgbImage.lit]. Wie hell das Foto werden soll, entscheidet trotzdem das echte. */
+    private fun inLight(img: RgbImage, search: (RgbImage, IntArray) -> List<Suggestion>): List<Suggestion> {
+        val clear = img.lit()
+        val segments = models.segment(clear)
+        val found = search(clear, segments)
+        if (clear === img) return found
+        val real = Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), segments, emptyList())
+        return found.map { it.copy(exposure = real.exposureFor(it.frame)) }
     }
 
     private fun understand(img: RgbImage, segments: IntArray = models.segment(img)): Scene {
@@ -80,7 +88,7 @@ class Composer(private val models: Models) {
      * unter den Palmen, ein Reh am Waldrand. Null, wenn das Bild so bleiben soll, wie es ist.
      */
     fun closer(img: RgbImage, maxZoom: Float, format: Format = Format.CLASSIC): Suggestion? =
-        closer(img, understand(img), maxZoom, format)
+        inLight(img) { clear, segments -> listOfNotNull(closer(clear, understand(clear, segments), maxZoom, format)) }.firstOrNull()
 
     internal fun closer(img: RgbImage, scene: Scene, maxZoom: Float, format: Format): Suggestion? {
         if (maxZoom < MIN_ZOOM) return null
@@ -559,7 +567,7 @@ class Composer(private val models: Models) {
         const val TIE_SEEN = 0.2f
         /** So groß muss es im weiten Bild sein, damit man es ohne Suchen sieht. */
         const val SEEN = 0.13f
-        const val TREASURE = 0.70f
+        const val TREASURE = 0.78f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f
         const val LIFE_BEAUTY = 0.45f

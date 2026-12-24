@@ -2,6 +2,11 @@ package app.blickwinkel.composer
 
 import java.util.stream.IntStream
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Ausschnitt in Anteilen des Bildes (0..1). Breite und Höhe gleich groß = gleiches Seitenverhältnis wie das Bild. */
 data class Frame(val left: Float, val top: Float, val width: Float, val height: Float) {
@@ -68,6 +73,48 @@ enum class Format(val title: String, val ratio: Float) {
 class RgbImage(val width: Int, val height: Int, val pixels: IntArray) {
     init {
         require(pixels.size == width * height)
+    }
+
+    /**
+     * Dämmerung und Lampenlicht: Die Netze kennen fast nur helle Bilder und erkennen im Dunkeln viel weniger. Darum bekommen sie ein aufgehelltes Bild,
+     * nur zum Hinsehen, das Foto selbst bleibt, wie es ist. Leuchtet schon etwas, wird nur so weit aufgehellt, dass es nicht ausreißt.
+     */
+    internal fun lit(): RgbImage {
+        val step = max(1, pixels.size / 20_000)
+        val counts = IntArray(256)
+        for (i in pixels.indices step step) {
+            val p = pixels[i]
+            counts[(54 * (p shr 16 and 255) + 183 * (p shr 8 and 255) + 19 * (p and 255)) shr 8]++
+        }
+        val n = counts.sum()
+        fun mean(gain: Float) = counts.indices.sumOf { (counts[it] * brighter(it, gain)).toDouble() }.toFloat() / n / 255f
+        if (mean(1f) >= DUSK) return this
+        var seen = 0
+        val bright = counts.indices.first { seen += counts[it]; seen >= 0.97f * n }
+        val limit = 0.85f / max(1e-4f, linear(bright / 255f))
+        var low = 1f
+        var high = 64f
+        repeat(14) { val g = sqrt(low * high); if (mean(g) < DAYLIGHT) low = g else high = g }
+        val gain = min(low, limit)
+        if (gain < 1.3f) return this
+        val table = IntArray(256) { brighter(it, gain) }
+        return RgbImage(width, height, IntArray(pixels.size) { i ->
+            val p = pixels[i]
+            (255 shl 24) or (table[p shr 16 and 255] shl 16) or (table[p shr 8 and 255] shl 8) or table[p and 255]
+        })
+    }
+
+    private fun linear(v: Float) = if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
+
+    private fun brighter(v: Int, gain: Float): Int {
+        val x = min(1f, linear(v / 255f) * gain)
+        return ((if (x <= 0.0031308f) 12.92f * x else 1.055f * x.pow(1 / 2.4f) - 0.055f) * 255).roundToInt()
+    }
+
+    private companion object {
+        /** Darunter (mittlere Helligkeit, 0..1) gilt ein Bild als zu dunkel zum Erkennen. */
+        const val DUSK = 0.25f
+        const val DAYLIGHT = 0.38f
     }
 
     /** Verkleinert einen Ausschnitt durch Mitteln (sauber beim Verkleinern, bilinear beim Vergrößern). */
