@@ -621,11 +621,11 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         // Karten von vor 2.3 wissen noch nicht, was das Motiv ist
         value = known?.takeIf { it.subject != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
     }
-    val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, edit.format, edit.turns, edit.flip) {
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, edit.format, edit.turns, edit.flip, edit.mood) {
         val r = pic ?: return@produceState
         val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
-        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l))
+        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood))
     }
     var own by remember { mutableStateOf(Library.filters(context)) }
     val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, edit.straight, edit.format, edit.turns, edit.flip) {
@@ -670,7 +670,12 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             Library.saveEdit(context, uri, edit)
             Library.chosen(context, uri)
         }
-        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette) }
+        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette, p.mood) }
+    }
+    // „Auto“ richtet sich nach dem Erkannten. Fotos, die schon mit dem alten „Auto“ bearbeitet sind, ändern sich nicht von selbst
+    LaunchedEffect(ready, edit.look, edit.palette) {
+        val seen = ready?.firstNotNullOfOrNull { it.first.mood }
+        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) edit = edit.copy(mood = seen)
     }
     // Auf Knopfdruck: Was steckt noch in diesem Foto?
     var finds by remember(pic, edit.straight, edit.turns, edit.flip) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
@@ -688,7 +693,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         scope.launch {
             val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
             val found = hunt(b, PhotoStore.longSide(context, uri))
-            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount) }
+            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount, mood = p.mood) }
             if (hunting != id) return@launch
             hunting = 0
             finds = shown
@@ -773,7 +778,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
     suspend fun export(insta: Boolean, share: Boolean): Uri {
         val e = edit
-        if (!insta && e.copy(straight = e.straight && canStraighten) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
+        if (!insta && e.copy(straight = e.straight && canStraighten, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
         if (share) return PhotoStore.share(context, Darkroom.open(context, uri, 6000, insta).render(e))
         // Zweimal auf Speichern getippt: eine Kopie genügt
         if (Library.isSaved(context, uri, e)) return uri

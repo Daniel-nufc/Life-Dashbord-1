@@ -74,7 +74,7 @@ object Library {
     suspend fun isSaved(context: Context, uri: Uri, edit: Edit): Boolean = withContext(Dispatchers.IO) {
         val (file, old) = prefs(context).getString(SAVED + uri, null)?.split("\n", limit = 2)?.takeIf { it.size == 2 } ?: return@withContext false
         // In den Papierkorb geschoben oder gelöscht zählt nicht mehr
-        old == edit.encode() && runCatching { context.contentResolver.query(Uri.parse(file), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } }.getOrNull() == true
+        Edit.decode(old)?.same(Edit.decode(edit.encode())!!) == true && runCatching { context.contentResolver.query(Uri.parse(file), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } }.getOrNull() == true
     }
 
     /** Foto aus der Galerie dazunehmen; die Leseerlaubnis bleibt auch nach einem Neustart. */

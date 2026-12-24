@@ -4,6 +4,7 @@ import app.blickwinkel.composer.Air
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
@@ -40,6 +41,8 @@ data class Edit(
     val airAmount: Float = 0f,
     /** Nur das Motiv bleibt farbig, 0 = aus. */
     val splash: Float = 0f,
+    /** Was die KI im Foto erkannt hat, danach richtet sich „Auto“. null = nur aus den Farben raten, wie vor 2.4. */
+    val mood: Mood? = null,
 ) {
     /** Ein anderes Wetter löst das alte ab. */
     fun weather(a: Air, amount: Float) = if (amount <= 0f) copy(air = null, airAmount = 0f) else copy(air = a, airAmount = amount)
@@ -47,15 +50,19 @@ data class Edit(
     /** Fertigen Filter wählen. */
     fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
     fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
+    /** Sieht das Foto genauso aus? Das Erkannte zählt nur bei „Auto“ mit. */
+    fun same(o: Edit) = settled == o.settled
+    private val settled get() = if (look == Look.AUTO && palette == null) this else copy(mood = null)
+
     val plain get() = look == Look.ORIGINAL && palette == null
 
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
-    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur, palette = p.palette)
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur, palette = p.palette, mood = p.mood ?: mood)
 
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
-    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette)
+    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette, mood = p.mood ?: mood)
 
-    fun matches(p: Proposal) = with(p) == this
+    fun matches(p: Proposal) = with(p).copy(mood = mood) == this
 
     /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? Alles 0..1. */
     fun original(x: Float, y: Float, width: Int, height: Int): Pair<Float, Float> {
@@ -74,7 +81,7 @@ data class Edit(
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
         .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
-        .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble())
+        .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble()).put("mood", mood?.name)
         .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
 
     companion object {
@@ -92,7 +99,7 @@ data class Edit(
                 Border.entries.find { it.name == o.optString("border") } ?: d.border, o.optBoolean("stamp"),
                 num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o), Palette.decode(o.optString("palette")),
                 o.optString("spots").split(';').mapNotNull(Spot::decode),
-                Air.entries.find { it.name == o.optString("air") }, num("airAmount", 0f).coerceIn(0f, 1f), num("splash", 0f).coerceIn(0f, 1f),
+                Air.entries.find { it.name == o.optString("air") }, num("airAmount", 0f).coerceIn(0f, 1f), num("splash", 0f).coerceIn(0f, 1f), Mood.entries.find { it.name == o.optString("mood") },
             )
         }
 

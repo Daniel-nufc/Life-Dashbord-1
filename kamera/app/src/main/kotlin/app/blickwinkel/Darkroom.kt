@@ -94,9 +94,9 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     suspend fun render(e: Edit, border: Boolean = true): Bitmap {
         val b = base(e)
-        val look = Triple(baseKey, e.look, e.palette)
+        val look = listOf(baseKey, e.look, e.palette, e.mood)
         if (devKey != look) {
-            dev = if (e.plain) null else PhotoStore.prepare(b, e.look, e.palette)
+            dev = if (e.plain) null else PhotoStore.prepare(b, e.look, e.palette, e.mood)
             devKey = look
             lookKey = null
         }

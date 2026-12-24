@@ -211,8 +211,9 @@ enum class Look(val title: String, internal val grade: Grade?) {
         /**
          * Stellt den Auto-Look passend zum Foto zusammen. Warm wird es nur, wo das Licht wirklich warm war:
          * Abendsonne bleibt golden, blauer Himmel klar, Schnee und Nebel kühl, Essen und Räume bekommen echtes Weiß.
+         * [mood]: was die KI im Foto erkannt hat; ohne sie wird nur aus den Farben geraten.
          */
-        fun autoGrade(img: RgbImage): Grade {
+        fun autoGrade(img: RgbImage, mood: Mood? = null): Grade {
             val t = traits(img)
             val flat = t.flat
             val dull = t.dull
@@ -220,7 +221,7 @@ enum class Look(val title: String, internal val grade: Grade?) {
                 exposure = 0.02f, contrast = 0.26f + 0.16f * flat, shadows = 0.55f, highlights = 0.60f,
                 clarity = 0.38f + 0.15f * flat, saturation = 1.04f, vibrance = 0.40f + 0.25f * dull, vignette = 0.12f, glow = 0.08f, neutral = 0.35f,
             )
-            return when (t.mood) {
+            return when (mood ?: t.mood) {
                 // Nacht: Lampen bernsteinfarben, Schatten tiefblau
                 Mood.NIGHT -> base.copy(
                     shadows = 0.65f, contrast = 0.30f, warmth = -0.004f, shadowTint = Tint(258f, 0.040f), lightTint = Tint(62f, 0.020f), glow = 0.35f, neutral = 0.45f,
@@ -339,10 +340,10 @@ private val PLAIN = Grade(shadows = 0.35f, highlights = 0.4f, clarity = 0.15f)
 /**
  * Wendet einen Look auf ein Foto an. [small] ist eine kleine Fassung (etwa 256 px) des ganzen Fotos,
  * daraus entstehen die örtlichen Anpassungen; [apply] kann dann zeilenweise und parallel laufen.
- * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen.
+ * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen. [mood]: siehe [Look.autoGrade].
  */
-class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null) {
-    private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small) else look.grade
+class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null) {
+    private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small, mood) else look.grade
     private val sw = small.width
     private val sh = small.height
     private val map = LightMap(small)

@@ -71,6 +71,18 @@ class LookTest {
     }
 
     @Test
+    fun `Auto richtet sich nach dem, was die KI erkannt hat`() {
+        // Blasser Sonnenuntergang: Aus den Farben allein sieht er grau aus, und das warme Licht würde herausgerechnet
+        val pale = bands(0xEFE2C4, 0xE9DCC0, 0xC9C2B4)
+        assertTrue(Look.traits(pale).mood != Mood.GOLDEN)
+        fun warm(mood: Mood?): Float {
+            val out = pale.pixels.copyOf().also { Developer(Look.AUTO, pale, pale.width, pale.height, mood = mood).apply(it, 0) }
+            return labAt(out, 15)[1]
+        }
+        assertTrue(warm(Mood.GOLDEN) > warm(null) + 0.01f, "${warm(Mood.GOLDEN)} gegen ${warm(null)}")
+    }
+
+    @Test
     fun `Klar rechnet gelbes Lampenlicht heraus`() {
         val room = bands(0xE6D2A8, 0xCDBB95, 0x5A4632)
         val before = labAt(room.pixels, 15)[2]

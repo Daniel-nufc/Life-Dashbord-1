@@ -25,6 +25,7 @@ import app.blickwinkel.composer.LensBlur
 import app.blickwinkel.composer.Splash
 import app.blickwinkel.composer.Weather
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Retoucher
@@ -114,7 +115,7 @@ object PhotoStore {
     }
 
     /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
-    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette) }
+    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null, mood: Mood? = null): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette, mood) }
 
     suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = striped(src) { px, y -> dev.apply(px, y, amount) }
 
@@ -222,8 +223,8 @@ object PhotoStore {
     /** Legt eine fertige Aufnahme unverändert in die Galerie. */
     suspend fun publish(context: Context, file: File, name: String): Uri = insert(context, name) { out -> file.inputStream().use { it.copyTo(out) } }
 
-    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null): Bitmap =
-        if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette), amount)
+    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null, mood: Mood? = null): Bitmap =
+        if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood), amount)
 
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
     suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {

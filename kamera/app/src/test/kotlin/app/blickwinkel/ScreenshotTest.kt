@@ -995,6 +995,10 @@ class ScreenshotTest {
         assertEquals(edit, Edit.decode(edit.encode()))
         val foggy = Edit(air = app.blickwinkel.composer.Air.SNOW, airAmount = 0.4f, splash = 0.5f)
         assertEquals(foggy, Edit.decode(foggy.encode()))
+        // Das Erkannte bleibt gespeichert, zählt aber nur bei „Auto“ als Änderung. Sonst läge dasselbe Foto zweimal in der Galerie
+        val seen = foggy.copy(mood = app.blickwinkel.composer.Mood.GOLDEN)
+        assertEquals(seen, Edit.decode(seen.encode()))
+        assertTrue(!seen.same(foggy) && seen.use(Look.FILM).same(foggy.use(Look.FILM)))
         // Gleiches Ergebnis, egal was vorher eingestellt war
         for (e in listOf(foggy, foggy.copy(turns = 1), foggy.copy(turns = 1, look = Look.FILM), foggy.copy(cropZoom = 1.5f), foggy.copy(air = null), foggy))
             assertTrue("$e", runBlocking { room.render(e).sameAs(Darkroom(photo, null, info, layers = l).render(e)) })

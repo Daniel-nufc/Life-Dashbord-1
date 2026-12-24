@@ -629,7 +629,7 @@ private fun Crop(edit: Edit, canStraighten: Boolean, onEdit: (Edit) -> Unit) {
         // Nach dem Spiegeln läuft die Drehung andersherum
         Option("Drehen", edit.turns != 0) { onEdit(edit.copy(turns = Math.floorMod(edit.turns + (if (edit.flip) -1 else 1), 4))) }
         Option("Spiegeln", edit.flip) { onEdit(edit.copy(flip = !edit.flip)) }
-        Option("Alles auf Anfang", false) { onEdit(Edit()) }
+        Option("Alles auf Anfang", false) { onEdit(Edit(mood = edit.mood)) }
     }
 }
 

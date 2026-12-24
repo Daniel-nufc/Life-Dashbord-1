@@ -494,7 +494,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
         launch {
             val k = 900f / maxOf(raw.width, raw.height, 900)
             val f = freshen(Bitmap.createScaledBitmap(raw, maxOf(8, (raw.width * k).toInt()), maxOf(8, (raw.height * k).toInt()), true))
-            ui = ui.copy(fresh = f, edit = f.looks.first().let { (look, amount) -> ui.edit.copy(look = look, amount = amount) })
+            ui = ui.copy(fresh = f, edit = f.looks.first().let { (look, amount) -> ui.edit.copy(look = look, amount = amount, mood = f.mood) })
         }
         val room = Darkroom(raw, null, PhotoStore.Info("", Date(m.time)))
         snapshotFlow { ui.edit }.conflate().collect { e ->
