@@ -191,12 +191,22 @@ Bisher galten Schilder nur als Störung. Die Suche zeigte dann den kahlen Baum n
 - **Verworfen – auch kleine Schilder zählen lassen (ab 0,6 %):** auf Schilder-Fotos etwas mehr Treffer (23/10), auf normalen Straßen aber 2/5, weil sich Ladenschilder vor schöne Häuser drängeln.
 - **Offen:** Gleich gute Schilder nebeneinander, Schrift, die das Netz nicht lesen kann (verschnörkelt, nicht lateinisch), und Schilder, die schon im Sucher angeschnitten sind.
 
+### 3.2: Große Motive bekommen Platz
+Auf 88 frisch durchgesehenen Fotos war der häufigste Fehler ein Tor, Haus oder Auto, das ganz im Bild war und trotzdem angeschnitten wurde. Grund: Der weiteste Rahmen, den die Suche prüft, ist 0,87 des Sucherbilds. Was fast den ganzen Sucher füllt, kann darin nicht mit Luft stehen.
+- **Behalten – auch dann durchs Ultraweit schauen (`Suggestion.tight`):** wenn der beste Rahmen mindestens 0,75 des Sucherbilds breit ist oder das Motiv über die Hälfte davon einnimmt. Bisher gab es den zweiten Blick nur ohne klares Motiv, bei schwachen Funden und wenn etwas aus dem Bild ragt. Das weite Bild muss weiter gegen den nahen Fund gewinnen (`beats`), und der nahe bleibt als „Anderer Vorschlag“.
+- Gemessen: Mitte (0,6) eines Fotos als Sucherbild, das ganze Foto als Ultraweit, blind verglichen, besser/schlechter/gleich:
+  - beim Finden der Regel, 214 Fotos, große Motive: 14 / 1 / 4
+  - **Schlussprobe mit fester Regel, 170 andere Fotos: 11 / 1 / 3**
+  - Diese Fotos hat schon ein Mensch gerahmt, das bevorzugt das weite Bild. Darum Gegenprobe an 755 zufälligen Blicken aus Rundum-Aufnahmen. Dort greift die Regel nur 26-mal, 20-mal gewinnt das weite Bild: **12 / 2 / 6** (585 Blicke: 10 / 1 / 3, Straßen: 2 / 1 / 3).
+- Kleine Motive: 15 von 212 Bildern schauen jetzt zusätzlich weit, der Rest ist unverändert.
+- Preis: Von den Fotos mit einem Motiv in der Mitte sucht etwa jedes zehnte jetzt zweimal. Zeigt man einfach irgendwohin, ändert sich fast nichts, weil dort meist schon vorher weit geschaut wurde.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
 3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Der Geschmack wählt daraus die Endrunde, dann entscheiden Gestaltungs-KI, Geschmack und Regeln zusammen, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand, und auch anders aussehen (`TWIN`).
 4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
-5. **Kein klares Motiv, schwach oder das Motiv ragt aus dem Bild?** (`Suggestion.wantsWide`) → automatisch mit dem Ultraweit noch mal suchen („Kurz still, ich schaue weiter …“). Das weite Ergebnis gewinnt, wenn es dem Geschmack nach mithalten kann (`beats`), das andere bleibt als „Anderer Vorschlag“, ebenso der Fernblick (`faraway`) aus dem normalen Bild. Nicht mit der Selfiekamera, nicht, wenn man selbst herangezoomt hat, und im Dunkeln nie unter 1x (dort rauscht das Ultraweit).
+5. **Kein klares Motiv, schwach, ragt das Motiv aus dem Bild oder füllt es den Sucher fast aus?** (`Suggestion.wantsWide`) → automatisch mit dem Ultraweit noch mal suchen („Kurz still, ich schaue weiter …“). Das weite Ergebnis gewinnt, wenn es dem Geschmack nach mithalten kann (`beats`), das andere bleibt als „Anderer Vorschlag“, ebenso der Fernblick (`faraway`) aus dem normalen Bild. Nicht mit der Selfiekamera, nicht, wenn man selbst herangezoomt hat, und im Dunkeln nie unter 1x (dort rauscht das Ultraweit).
 
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
@@ -322,6 +332,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.2: Große Motive wie Autos, Tore und Türme bekommen durchs Ultraweit Platz drumherum. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.1: Schilder sind jetzt Motive (Wegweiser, Straßenschild, Ladenschild). Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.0: Der Rand schneidet keine lesbaren Wörter mehr durch, wenn es sich vermeiden lässt. Alle 224 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.9: Der Fernblick zeigt Motive ganz, der erste Vorschlag erscheint früher. Alle 223 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: ob „Anderer Vorschlag 1/2“ einen Moment nach dem Rahmen sauber dazukommt.

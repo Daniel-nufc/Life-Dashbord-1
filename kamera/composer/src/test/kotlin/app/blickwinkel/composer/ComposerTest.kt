@@ -316,12 +316,14 @@ class ComposerTest {
 
     @Test
     fun `nur ohne klares Motiv lohnt sich der Blick durchs Ultraweit`() {
-        fun s(m: Motif, taste: Float = 0f, cut: Boolean = false) = Suggestion(Frame.FULL, 0f, m, cutOff = cut, taste = taste)
+        fun s(m: Motif, taste: Float = 0f, cut: Boolean = false, zoom: Float = 0.6f, size: Float = 0.3f) = Suggestion(Frame(0f, 0f, zoom, zoom), 0f, m, cutOff = cut, taste = taste, size = size)
         assertTrue(s(Motif.HORIZON).wantsWide)
         assertTrue(s(Motif.FLOWER, taste = -1f).wantsWide)
         assertTrue(s(Motif.PERSON, cut = true).wantsWide)
         assertFalse(s(Motif.PERSON).wantsWide)
         assertFalse(s(Motif.FLOWER).wantsWide)
+        assertTrue(s(Motif.STATUE, zoom = 0.8f).wantsWide, "der Rahmen ist schon fast das ganze Sucherbild")
+        assertTrue(s(Motif.VEHICLE, size = 0.6f).wantsWide, "das Auto füllt den Sucher")
         assertTrue(s(Motif.HORIZON, 0.1f).beats(s(Motif.HORIZON, 0.2f)), "fast gleich: das weite")
         assertFalse(s(Motif.HORIZON, -0.3f).beats(s(Motif.HORIZON, 0.2f)))
         assertTrue(s(Motif.HORIZON, -0.3f).beats(s(Motif.PERSON, 0.2f, cut = true)), "ganz drauf ist wichtiger")

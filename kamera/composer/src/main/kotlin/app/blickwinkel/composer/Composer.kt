@@ -38,6 +38,8 @@ data class Suggestion(
     val taste: Float = 0f,
     /** Ein Fernblick, siehe [Composer.faraway]. */
     val far: Boolean = false,
+    /** So groß ist das Motiv im Sucherbild, die längere Seite (0..1). */
+    val size: Float = 0f,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in SCENERY
@@ -45,14 +47,19 @@ data class Suggestion(
     /** Würde man nicht posten: Weiterschwenken lohnt sich mehr. Bei Menschen, Tieren und Statuen erst, wenn es wirklich nichts ist. */
     val weak get() = taste < if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) WEAK_LIFE else WEAK
 
-    /** Kein klares Motiv oder eins, das aus dem Bild ragt: Dann lohnt sich noch ein Blick durchs Ultraweit. */
-    val wantsWide get() = cutOff || open || weak
+    /** Das Motiv füllt den Sucher fast aus, etwa ein Tor oder ein Auto: Im normalen Blick bleibt kein Platz drumherum. */
+    val tight get() = frame.width >= TIGHT_FRAME || size > TIGHT_SIZE
+
+    /** Kein klares Motiv oder eins, das nicht mit etwas Luft ins Bild passt: Dann lohnt sich noch ein Blick durchs Ultraweit. */
+    val wantsWide get() = cutOff || open || weak || tight
 
     /** Gewinnt dieser Vorschlag aus dem Ultraweit gegen [near] aus dem normalen Blick? Bei Gleichstand ja: Mehr Umgebung war im Blindvergleich fast immer schöner. */
     fun beats(near: Suggestion) = near.cutOff || taste > near.taste - WIDE_MARGIN
 
     private companion object {
         const val WIDE_MARGIN = 0.2f
+        const val TIGHT_FRAME = 0.75f
+        const val TIGHT_SIZE = 0.5f
 
         /** Knapp jeder sechste Vorschlag aus 315 Alltagsszenen liegt darunter; davon war jeder dritte schwach, darüber nur jeder dreißigste. */
         const val WEAK = -0.55f
@@ -246,6 +253,7 @@ class Composer(private val models: Models) {
             lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
             heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
             framed = framed(format.crop(f), subject?.view) > 0.5f,
+            size = subject?.box?.let { max(it.width, it.height) } ?: 0f,
         )
     }
 
