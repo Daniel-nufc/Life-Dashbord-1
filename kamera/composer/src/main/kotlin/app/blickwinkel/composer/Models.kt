@@ -11,6 +11,7 @@ import java.util.concurrent.ForkJoinPool
 import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /** Was ein Motiv ist. [weight]: wie sehr es sich im Alltag lohnt, genau darauf zu halten. */
 enum class Motif(val weight: Float) {
@@ -30,6 +31,18 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 
 /** Modelldateien als direkter Puffer (auf dem Handy eingeblendet statt kopiert) – Namen wie im Ordner assets. */
 class ModelFiles(internal val read: (String) -> ByteBuffer)
+
+/** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. */
+internal class Impression(val taste: Float, private val view: FloatArray) {
+    private val length = sqrt(view.fold(0f) { a, v -> a + v * v })
+
+    /** Wie ähnlich zwei Ausschnitte wirken, 1 = gleich; zwei beliebige Fotos liegen um 0,6. */
+    fun like(o: Impression): Float {
+        var sum = 0f
+        for (i in view.indices) sum += view[i] * o.view[i]
+        return sum / (length * o.length)
+    }
+}
 
 /**
  * Die KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
@@ -313,7 +326,16 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     /** Wie gern man diese Ausschnitte posten würde, ein Punkt = eine Schulnote (0..4); 0 = so gut wie ein üblicher Vorschlag. */
-    fun taste(img: RgbImage, frames: List<Frame>): FloatArray = each(frames) { frame ->
+    fun taste(img: RgbImage, frames: List<Frame>): FloatArray = impressions(img, frames).let { all -> FloatArray(all.size) { all[it].taste } }
+
+    /** Geschmack und Eindruck jedes Ausschnitts in einem Rutsch. */
+    internal fun impressions(img: RgbImage, frames: List<Frame>): List<Impression> {
+        val out = arrayOfNulls<Impression>(frames.size)
+        pool.submit { IntStream.range(0, frames.size).parallel().forEach { out[it] = impression(img, frames[it]) } }.get()
+        return out.map { it!! }
+    }
+
+    private fun impression(img: RgbImage, frame: Frame): Impression {
         val size = TASTE_W * TASTE_H
         val data = FloatArray(3 * size)
         val small = img.resample(frame, TASTE_W, TASTE_H)
@@ -321,7 +343,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         val out = run(taster, data, longArrayOf(1, 3, TASTE_H.toLong(), TASTE_W.toLong()))
         var sum = likes[out.size]
         for (i in out.indices) sum += likes[i] * out[i]
-        sum
+        return Impression(sum, out)
     }
 
     /**

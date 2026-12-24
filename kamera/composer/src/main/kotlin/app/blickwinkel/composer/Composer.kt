@@ -99,7 +99,7 @@ class Composer(private val models: Models) {
         fun pick(groups: List<Pair<List<Candidate>, Int>>, maxOverlap: Float) {
             val heats = groups.map { (all, n) -> distinct(all.sortedByDescending { it.rule }, n * HEAT, HEAT_OVERLAP) }
             val each = heats.flatten()
-            models.taste(img, each.map { format.crop(it.frame) }).forEachIndexed { i, t -> each[i].taste = t }
+            models.impressions(img, each.map { format.crop(it.frame) }).forEachIndexed { i, s -> each[i].impression = s }
             heats.forEachIndexed { g, heat ->
                 val n = groups[g].second
                 val some = distinct(heat.sortedByDescending { it.promise }, n, maxOverlap, chosen)
@@ -133,14 +133,20 @@ class Composer(private val models: Models) {
         }.sortedByDescending { it.first.score }.let(::preferLife)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
+        val views = finalists.associate { it.frame to it.impression }
+        val seen = mutableListOf<Impression>()
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
         for (b in best) {
             if (out.any { same(it, b) }) continue
+            // Dasselbe Feld ein Stück weiter links ist auch dasselbe Foto
+            val impression = views[b.first.frame]
+            if (seen.any { it.like(impression!!) > TWIN }) continue
             // Lieber nur ein guter Vorschlag als noch zwei mit kahlen Ästen oder leerem Himmel
             if (out.isNotEmpty() && nothing(b.second) && b.first.taste < FILLER) continue
             val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
             // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
             out += if (out.any { same(it, fine) }) b else fine
+            seen += impression!!
             if (out.size == count) break
         }
         return out.map { (s, subject) ->
@@ -364,7 +370,8 @@ class Composer(private val models: Models) {
             b.right <= f.right - (if (f.right < 0.999f) air else 0f) && b.bottom <= f.bottom - (if (f.bottom < 0.999f) air else 0f)
     }
 
-    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var taste: Float = 0f) {
+    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var impression: Impression? = null) {
+        val taste get() = impression?.taste ?: 0f
         val promise get() = rule + TASTE_WEIGHT * taste
     }
 
@@ -596,6 +603,9 @@ class Composer(private val models: Models) {
 
         /** Ab hier zeigen zwei Rahmen dieselbe Stelle. */
         const val SAME_PLACE = 0.45f
+
+        /** Ab hier wirken zwei Ausschnitte wie dasselbe Foto, auch von verschiedenen Stellen. */
+        const val TWIN = 0.93f
 
         /** Ein Fund im fertigen Foto muss sich lohnen, ein Hauch näher ist keiner. */
         const val NEW_ZOOM = 1.35f

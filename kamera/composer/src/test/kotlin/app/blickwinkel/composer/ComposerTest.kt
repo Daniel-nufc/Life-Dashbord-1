@@ -125,6 +125,16 @@ class ComposerTest {
     }
 
     @Test
+    fun `dasselbe Feld ein Stück weiter gilt als dasselbe Foto`() = loadModels().use { m ->
+        val (left, right, sky) = m.impressions(cliff(), listOf(Frame(0.1f, 0.5f, 0.4f, 0.4f), Frame(0.13f, 0.5f, 0.4f, 0.4f), Frame(0f, 0f, 0.3f, 0.3f)))
+        assertEquals(1f, left.like(left), 1e-3f)
+        assertTrue(left.like(right) > left.like(sky) + 0.05f, "${left.like(right)} / ${left.like(sky)}")
+        // Kein Vorschlag zeigt fast dasselbe wie ein anderer
+        val all = m.impressions(cliff(), Composer(m).suggest(cliff(), count = 3).map { it.frame })
+        for (i in all.indices) for (j in 0 until i) assertTrue(all[i].like(all[j]) < 0.96f, "$i $j ${all[i].like(all[j])}")
+    }
+
+    @Test
     fun `der zweite Blick bleibt, wenn nichts Neues da ist`() = loadModels().use { m ->
         assertEquals(null, Composer(m).closer(cliff(), 2f))
         assertEquals(null, Composer(m).closer(cliff(), 1f), "Kein Zoom mehr übrig")
