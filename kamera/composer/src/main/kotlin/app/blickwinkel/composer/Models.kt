@@ -11,6 +11,7 @@ import java.util.concurrent.ForkJoinPool
 import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Was ein Motiv ist. [weight]: wie sehr es sich im Alltag lohnt, genau darauf zu halten. */
@@ -53,6 +54,7 @@ internal class Impression(val taste: Float, private val view: FloatArray) {
  * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto? Gut, um verschiedene Stellen zu vergleichen
  * - Geschmack (TinyCLIP mit eigenem Kopf): Welchen Ausschnitt einer Alltagsszene würde man posten? Gelernt aus gut 1800 eigenen Noten
  * - GAIC (MobileNetV2): Welcher Ausschnitt derselben Stelle ist der beste? Gelernt aus Noten von Menschen
+ * - PP-OCRv5 (mobile, zwei Netze): Wo steht Schrift, und lässt sie sich lesen?
  * - Depth Anything V2 (small): Was ist nah, was ist fern?
  */
 class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
@@ -79,6 +81,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val taster = env.createSession(files.read("taste.onnx"), single)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
     private val depth = env.createSession(files.read("depth.onnx"), options)
+    private val writing = env.createSession(files.read("text.onnx"), options)
+    private val reader = env.createSession(files.read("read.onnx"), single)
     private val positions = floats(files.read("beauty_pos.bin"))
     /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
     private val likes = floats(files.read("taste.bin"))
@@ -105,6 +109,44 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     fun saliency(img: RgbImage): FloatArray {
         val n = SALIENCY_SIZE
         return run(saliency, planes(img.resample(Frame.FULL, n, n)), longArrayOf(1, 3, n.toLong(), n.toLong()))
+    }
+
+    /**
+     * Wo Schrift steht: Schilder, Ladennamen, Banner. Je Zeile ein Kasten. Zäune, Fensterreihen und Schnörkel sehen für das
+     * erste Netz auch wie Schrift aus, darum zählt nur, was das zweite lesen kann.
+     */
+    fun writing(img: RgbImage): List<Frame> {
+        // Beide Seiten müssen durch 32 teilbar sein
+        val w = TEXT_SIZE
+        val h = (w.toFloat() * img.height / img.width / 32).roundToInt() * 32
+        val small = img.resample(Frame.FULL, w, h)
+        val data = FloatArray(3 * w * h)
+        for (i in 0 until w * h) for (c in 0..2) data[c * w * h + i] = ((small.pixels[i] shr (8 * c) and 255) / 255f - MEAN[c]) / STD[c] // BGR
+        val found = lines(run(writing, data, longArrayOf(1, 3, h.toLong(), w.toLong())), w, h)
+            .filter { it.height * img.height >= 12 && it.width * img.width >= it.height * img.height }.sortedByDescending { it.area }.take(24)
+        val clear = parallel(found.size) { legible(img, found[it]) }
+        return found.filterIndexed { i, _ -> clear[i] >= LEGIBLE }
+    }
+
+    /** Wie sicher sich in [box] etwas lesen lässt, 0..1. Welches Wort dort steht, ist egal. */
+    private fun legible(img: RgbImage, box: Frame): Float {
+        val h = 48
+        val w = (h * (box.width * img.width) / (box.height * img.height) / 8).roundToInt().coerceIn(6, 80) * 8
+        val small = img.resample(box, w, h)
+        val data = FloatArray(3 * w * h)
+        for (i in 0 until w * h) for (c in 0..2) data[c * w * h + i] = (small.pixels[i] shr (8 * c) and 255) / 127.5f - 1 // BGR
+        val out = run(reader, data, longArrayOf(1, 3, h.toLong(), w.toLong()))
+        // Je Spalte die Wahrscheinlichkeit für jedes Zeichen, 0 = keins; dasselbe Zeichen mehrmals hintereinander ist eins
+        var sum = 0f
+        var n = 0
+        var last = 0
+        for (o in 0 until out.size step CHARACTERS) {
+            var best = 0
+            for (k in 1 until CHARACTERS) if (out[o + k] > out[o + best]) best = k
+            if (best != 0 && best != last) { sum += out[o + best]; n++ }
+            last = best
+        }
+        return if (n < 2) 0f else sum / n
     }
 
     /** Klasse je Feld (ADE20K, 0..149) in einem Raster von 128×128 über das ganze Bild. */
@@ -401,6 +443,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     override fun close() {
         pool.shutdown()
         if (body.isInitialized()) body.value.close()
+        writing.close()
+        reader.close()
         depth.close()
         cropper.close()
         taster.close()
@@ -412,6 +456,47 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     }
 
     companion object {
+        const val TEXT_SIZE = 576
+
+        /** So viele Zeichen kennt read.onnx, dazu „kein Zeichen“ und Leerzeichen. */
+        private const val CHARACTERS = 838
+
+        /** Echte Schrift liegt meist über 0,77, Zäune und Fenster unter 0,7. */
+        private const val LEGIBLE = 0.7f
+
+        /** Zusammenhängende Flecken der Schriftkarte als Kästen. Das Netz markiert Schrift schmaler, als sie ist, darum etwas Rand dazu. */
+        internal fun lines(map: FloatArray, w: Int, h: Int): List<Frame> {
+            val seen = BooleanArray(w * h)
+            val todo = IntArray(w * h)
+            val out = mutableListOf<Frame>()
+            for (start in map.indices) {
+                if (seen[start] || map[start] <= 0.3f) continue
+                var n = 1
+                var next = 0
+                var sum = 0f
+                var left = w; var right = 0; var top = h; var bottom = 0
+                todo[0] = start
+                seen[start] = true
+                fun visit(i: Int) { if (!seen[i] && map[i] > 0.3f) { seen[i] = true; todo[n++] = i } }
+                while (next < n) {
+                    val i = todo[next++]
+                    val x = i % w
+                    val y = i / w
+                    sum += map[i]
+                    left = minOf(left, x); right = maxOf(right, x + 1); top = minOf(top, y); bottom = maxOf(bottom, y + 1)
+                    if (x > 0) visit(i - 1)
+                    if (x < w - 1) visit(i + 1)
+                    if (y > 0) visit(i - w)
+                    if (y < h - 1) visit(i + w)
+                }
+                if (n < 12 || sum / n < 0.6f) continue
+                val rim = 0.75f * n / (right - left + bottom - top)
+                val l = maxOf(0f, (left - rim) / w); val t = maxOf(0f, (top - rim) / h)
+                out += Frame(l, t, minOf(1f, (right + rim) / w) - l, minOf(1f, (bottom + rim) / h) - t)
+            }
+            return out
+        }
+
         const val SALIENCY_SIZE = 320
         const val SEGMENT_SIZE = 128
         /** Lohnt sich auch weit weg und halb versteckt. */

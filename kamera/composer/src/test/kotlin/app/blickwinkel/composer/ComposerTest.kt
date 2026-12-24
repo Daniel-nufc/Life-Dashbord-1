@@ -1,5 +1,9 @@
 package app.blickwinkel.composer
 
+import java.awt.Color
+import java.awt.Font
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -237,6 +241,33 @@ class ComposerTest {
         val s = c.search(cliff())
         assertEquals(c.suggest(cliff()).map { it.frame }, s.list.map { it.frame })
         assertEquals(c.suggest(cliff(), far = true).firstOrNull { it.far }?.frame, s.far()?.frame)
+    }
+
+    @Test
+    fun `Schrift wird gefunden, und der Rand soll nicht durch das Wort gehen`() = loadModels().use { m ->
+        val w = 900
+        val h = 1200
+        fun wall(word: String?, fence: Boolean = false) = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).let { b ->
+            val g = b.createGraphics()
+            g.color = Color(120, 140, 160); g.fillRect(0, 0, w, h)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.color = Color.WHITE; g.font = Font(Font.SANS_SERIF, Font.BOLD, 90)
+            word?.let { g.drawString(it, 300, 600) }
+            if (fence) for (x in 200..700 step 40) g.fillRect(x, 520, 12, 90)
+            RgbImage(w, h, b.getRGB(0, 0, w, h, null, 0, w))
+        }
+        assertEquals(emptyList(), m.writing(wall(null)))
+        assertEquals(emptyList(), m.writing(wall(null, fence = true)), "ein Zaun ist keine Schrift")
+        val found = m.writing(wall("BAHNHOF")).single()
+        assertTrue(found.left in 0.27f..0.36f && found.top in 0.4f..0.47f && found.bottom in 0.49f..0.54f && found.right > 0.7f, "$found")
+
+        val c = Composer(m)
+        assertEquals(0f, c.torn(Frame(0.2f, 0.2f, 0.75f, 0.75f), listOf(found)), "ganz drauf")
+        assertEquals(0f, c.torn(Frame(0f, 0.55f, 0.4f, 0.4f), listOf(found)), "gar nicht drauf")
+        val near = c.torn(Frame(0.1f, 0.2f, 0.4f, 0.4f), listOf(found))
+        val far = c.torn(Frame(0f, 0f, 0.55f, 1f), listOf(found.copy(top = 0.45f, height = 0.022f)))
+        assertTrue(near > far && far > 0f, "große Schrift stört mehr: $near, $far")
+        assertEquals(0f, c.torn(Frame(0f, 0f, 0.5f, 0.5f), listOf(Frame(0.45f, 0.1f, 0.1f, 0.3f))), "eine Säule ist keine Schrift")
     }
 
     @Test

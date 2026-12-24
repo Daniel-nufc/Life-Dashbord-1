@@ -155,6 +155,7 @@ class Composer(private val models: Models) {
         val (words, saliency, depth) = rest.getOrThrow()
         return Scene.analyse(img, saliency, segments, models.believe(img, found, words), words).also { s ->
             s.look(depth)
+            s.read = { models.writing(img) }
             s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
         }
     }
@@ -297,6 +298,15 @@ class Composer(private val models: Models) {
         return !hidden
     }
 
+    /** Schneidet der Rand von [f] durch ein Wort, das groß genug zum Lesen wäre? 0..1, je größer die Schrift, desto mehr stört es. */
+    internal fun torn(f: Frame, writing: List<Frame>): Float = writing.maxOfOrNull { b ->
+        val size = b.height / f.height
+        val x = (min(b.right, f.right) - max(b.left, f.left)) / b.width
+        val y = (min(b.bottom, f.bottom) - max(b.top, f.top)) / b.height
+        // Hohe, schmale Kästen sind meist Säulen oder Fenster, keine Schrift
+        if (size < 0.02f || b.width < b.height || x < 0.08f || y < 0.15f || (x > 0.95f && y > 0.85f)) 0f else min(1f, 0.3f + size / 0.06f)
+    } ?: 0f
+
     /** Feinschliff: Rahmen leicht verschieben, enger oder weiter machen. Das Netz entscheidet, die Fotoregeln passen auf. */
     private fun polish(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
         val size = min(1f, f.width * 1.6f)
@@ -312,7 +322,7 @@ class Composer(private val models: Models) {
             } }
         }.distinct()
         val marks = models.crops(img, window, all.map(format::crop))
-        return all.indices.maxByOrNull { CROP_WEIGHT * marks[it] + RULE_WEIGHT * rate(format.crop(all[it]), scene, subject) }?.let(all::get) ?: f
+        return all.indices.maxByOrNull { CROP_WEIGHT * marks[it] + RULE_WEIGHT * rate(format.crop(all[it]), scene, subject) - TORN * torn(format.crop(all[it]), scene.writing) }?.let(all::get) ?: f
     }
 
     /**
@@ -672,6 +682,9 @@ class Composer(private val models: Models) {
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         const val SLICED = 1f
 
+        /** Abzug beim Feinschliff, wenn der Rand ein Wort durchschneidet. */
+        const val TORN = 2.5f
+
         /** Halb abgeschnitten sieht das nach Versehen aus; bei Häusern und Bäumen ist ein Stück davon normal. */
         val WHOLE = setOf(Motif.PERSON, Motif.ANIMAL, Motif.STATUE, Motif.VEHICLE, Motif.BOAT, Motif.FLOWER, Motif.FOUNTAIN, Motif.FOOD, Motif.DECOR, Motif.OBJECT)
 
@@ -851,6 +864,11 @@ class Scene(
             s.view = View(HeatMap(W, H, front), free(interest), free(dark), free(clutter))
         }
     }
+
+    internal var read: () -> List<Frame> = { emptyList() }
+
+    /** Schriftzeilen, erst gesucht, wenn jemand sie braucht. */
+    internal val writing: List<Frame> by lazy { read() }
 
     val interestTotal = max(interest.total(), 1e-3f)
 

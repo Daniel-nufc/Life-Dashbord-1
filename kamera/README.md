@@ -168,6 +168,15 @@ Eingabe waren 214 gewöhnliche Fotos aus derselben gemeinfreien Quelle, die die 
 - **Verworfen – Farben des ähnlichsten Vorbilds übernehmen:** Für jedes Foto die Farbstimmung des ähnlichsten von 975 fertigen Fotos (oder das Mittel aus 5 oder 15) mit `Palette`. Blauer Himmel wird dabei oft grau oder grünlich, der Vorbild-Wert ist nicht höher als mit Auto (+0,39 / +0,29 / +0,27 gegen +0,41).
 - **Verworfen – Motiv aufhellen, Umgebung abdunkeln:** Fertige Fotos haben das Motiv nicht stärker hervorgehoben als Knipsbilder (Helligkeit gegen die Umgebung −0,067 zu −0,065, je rund 300 Fotos). Darum gar nicht erst gebaut.
 
+### 3.0: Der Rand geht nicht mehr durch Wörter
+Durchsicht von 126 ersten Vorschlägen an gewöhnlichen Fotos: meist gut, aber ein Fehler kam immer wieder. Der Rand ging mitten durch Schilder und Ladennamen („PETR“, „TULLAH“), bei 13 von 214 Fotos.
+- **Behalten – Schrift erkennen (`Models.writing`, `Composer.torn`):** Ein kleines Netz findet Schriftzeilen, ein zweites versucht sie zu lesen. Der Feinschliff (`polish`) zieht `TORN` ab, wenn der Rand ein lesbares Wort durchschneidet, und rückt dann von selbst ein Stück weiter. Blind verglichen, erster Vorschlag: **66 frische Fotos mit Schrift (aus 1047 herausgesucht), 20 geändert: 10 besser, 1 schlechter, 9 gleich.** Beim Bauen benutzte 384 Fotos: 10 besser, 1 schlechter, 2 gleich. Der zweite Vorschlag verschiebt sich manchmal mit: frisch 3 besser, 1 schlechter; beim Bauen 0 zu 2.
+- Auf 112 frischen Straßenblicken ohne auffällige Schrift ändert sich nichts. Kleine Motive: alle vier Gruppen (212 Fotos) genau wie vorher.
+- **Verworfen – nur finden, nicht lesen:** Zäune, Fensterreihen und Balkongitter gelten dann auch als Schrift, an 170 frischen Straßenblicken 1 besser, 3 schlechter, 3 gleich. Die Sicherheit des ersten Netzes trennt das nicht, das Lesen schon (echte Wörter meist über 0,77, der Rest fast immer unter 0,7).
+- **Verworfen – Abzug auch beim Fernblick:** Dann rückt ein ganz anderer, schwächerer Ausschnitt nach (2 besser, 4 schlechter).
+- Kostet auf dem Messrechner 0,2 bis 0,3 s, dazu 13 MB in der APK.
+- **Offen:** Einen auffälligen Wegweiser übersieht die Suche als Motiv noch.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -206,6 +215,8 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `yolox.onnx` | YOLOX-nano 0.1.1rc0 (Megvii), huggingface.co/skillsafe-ai/yolox-nano | Apache 2.0 |
 | `people.onnx` | D-FINE-S (Yansong Peng u. a.), COCO, nur für Leute im Hintergrund beim Putzen, huggingface.co/onnx-community/dfine_s_coco-ONNX, 8-Bit-Fassung; Eingang 640 × 640, Farben 0–1 ohne Normierung | Apache 2.0 |
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
+| `text.onnx` | PP-OCRv5 mobile det (PaddlePaddle), huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx; Farben in der Folge BGR, beide Seiten durch 32 teilbar | Apache 2.0 |
+| `read.onnx` | PP-OCRv5 mobile rec, lateinische Schrift (PaddlePaddle), huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx; nur die Sicherheit wird benutzt, darum keine Zeichenliste | Apache 2.0 |
 | `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 | `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
@@ -297,6 +308,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.0: Der Rand schneidet keine lesbaren Wörter mehr durch, wenn es sich vermeiden lässt. Alle 224 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.9: Der Fernblick zeigt Motive ganz, der erste Vorschlag erscheint früher. Alle 223 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: ob „Anderer Vorschlag 1/2“ einen Moment nach dem Rahmen sauber dazukommt.
 Version 2.8: „Auto“ an fertigen Fotografen-Fotos ausgerichtet (dunkler, mehr Kontrast, ruhigere Farben), bei Schnee steht Auto vorn. Schon mit Auto bearbeitete Fotos sehen beim nächsten Öffnen etwas anders aus. Alle 221 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.7: Der erste „andere Vorschlag“ ist jetzt ein Fernblick, ein enger Ausschnitt aus der Weite. Alle 220 Tests grün. Auf dem Gerät noch nicht geprüft.
