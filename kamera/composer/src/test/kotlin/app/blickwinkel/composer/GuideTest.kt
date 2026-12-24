@@ -201,6 +201,44 @@ class GuideTest {
     }
 
     @Test
+    fun `Blick durchs Ultraweit wartet, bis die Linse umgeschaltet hat`() {
+        val g = Guide()
+        var t = 0L
+        fun hold(ms: Long) = repeat((ms / 16).toInt()) { t += 16; g.update(pose(0f, 0f), t) }
+        hold(2000)
+        g.searchStarted(t)
+        g.lookWider(t, 0.6f)
+        hold(400)
+        assertFalse(g.wantsSearch(t), "noch das alte Bild")
+        val v = g.update(pose(0f, 0f), t)
+        assertEquals(Hint.WIDER, v.hint)
+        assertEquals(0.6f, v.zoom)
+        hold(600)
+        assertTrue(g.wantsSearch(t))
+        g.reset(t, 1f)
+        assertEquals(Hint.HOLD_STILL, g.update(pose(0f, 0f), t).hint)
+    }
+
+    @Test
+    fun `ein Fund aus dem normalen Blick sitzt auch im weiten Bild richtig`() {
+        val frame = Frame(0.55f, 0.3f, 0.3f, 0.3f)
+        val g = Guide()
+        val same = g.carry(frame, pose(0f, 0f), 1f, pose(0f, 0f), 0.6f)!!
+        assertEquals(0.5f + 0.2f * 0.6f, same.centerX, 0.002f)
+        assertEquals(0.5f - 0.05f * 0.6f, same.centerY, 0.002f)
+        assertEquals(0.18f, same.width, 0.002f)
+        // Inzwischen leicht gedreht: Beide Wege führen an dieselbe Stelle
+        val there = g.carry(frame, pose(0f, 0f), 1f, pose(6f, -4f), 0.6f)!!
+        fun seen(f: Frame, r: FloatArray, zoom: Float) = Guide().run { lock(f, r, zoom, 10f, 0); update(pose(3f, 0f), 16) }
+        val a = seen(frame, pose(0f, 0f), 1f)
+        val b = seen(there, pose(6f, -4f), 0.6f)
+        assertEquals(a.x, b.x, 0.01f)
+        assertEquals(a.y, b.y, 0.01f)
+        assertEquals(a.size, b.size, 0.01f)
+        assertEquals(null, g.carry(frame, pose(0f, 0f), 1f, pose(80f, 0f), 0.6f))
+    }
+
+    @Test
     fun `führt auch zu einem Motiv zurück, das schon hinter einem liegt`() {
         val g = Guide()
         g.lock(Frame(0.4f, 0.4f, 0.3f, 0.3f), pose(0f, 0f), 1f, 10f, 0)

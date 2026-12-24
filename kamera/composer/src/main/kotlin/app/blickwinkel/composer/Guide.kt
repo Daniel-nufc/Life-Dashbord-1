@@ -19,7 +19,7 @@ data class Lens(val tanX: Float, val tanY: Float) {
 
 enum class Phase { IDLE, STEADY, SEARCHING, GUIDING, ZOOMING, READY }
 
-enum class Hint { POINT, HOLD_STILL, SEARCHING, LEFT, RIGHT, UP, DOWN, ALMOST, ZOOMING, STRAIGHTEN, LOOK_AROUND, TAKEN, READY }
+enum class Hint { POINT, HOLD_STILL, SEARCHING, WIDER, LEFT, RIGHT, UP, DOWN, ALMOST, ZOOMING, STRAIGHTEN, LOOK_AROUND, TAKEN, READY }
 
 /** Was gerade gezeichnet wird. Positionen in halben Bildschirmen: 0 = Mitte, -1/1 = Rand (y nach unten). */
 data class GuideView(
@@ -76,6 +76,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var sideways: Boolean? = null
     private var outSince = -1L
     private var almost = false
+    private var wider = false
 
     /** Schon fotografiert: Richtung im Raum, halbe Bildbreite (Tangens), Motiv und Zeit. */
     private class Shot(val ray: FloatArray, val half: Float, val motif: Motif?, val at: Long)
@@ -85,8 +86,16 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         baseZoom = zoomTo
         zoom = zoomTo
         scoutFrom = null
+        wider = false
         go(Phase.IDLE, nowMs)
         steadySince = -1
+    }
+
+    /** Noch einmal suchen, jetzt mit dem Ultraweit. Die Linse braucht nach dem Umschalten einen Moment, darum erst wieder ruhig werden. */
+    fun lookWider(nowMs: Long, wide: Float) {
+        reset(nowMs, wide)
+        wider = true
+        go(Phase.STEADY, nowMs)
     }
 
     /** Knopf ✦: sofort suchen, sobald das Bild ruhig ist. */
@@ -141,6 +150,17 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
             val hidden = !s.open && s.motif != old.motif && half < old.half / 2.2f
             off < 0.7f * max(half, old.half) && !hidden
         }
+    }
+
+    /** Derselbe Ausschnitt [frame] in einem anderen Bild; null, wenn er dort nicht ganz drauf ist. */
+    fun carry(frame: Frame, r: FloatArray, atZoom: Float, toR: FloatArray, toZoom: Float): Frame? {
+        val w = toWorld(r, ray(frame.centerX * 2 - 1, frame.centerY * 2 - 1, atZoom))
+        val d = FloatArray(3) { toR[it] * w[0] + toR[3 + it] * w[1] + toR[6 + it] * w[2] }
+        if (d[2] > -0.05f) return null
+        val k = toZoom / atZoom
+        val x = (-d[0] / d[2] * toZoom / lens.tanX + 1) / 2
+        val y = (d[1] / d[2] * toZoom / lens.tanY + 1) / 2
+        return Frame(x - frame.width * k / 2, y - frame.height * k / 2, frame.width * k, frame.height * k).takeIf { it.left >= 0 && it.top >= 0 && it.right <= 1 && it.bottom <= 1 }
     }
 
     /** [frame] bezieht sich auf das Bild bei Lage [r] und Zoom [atZoom]. */
@@ -203,6 +223,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
         if (phase == Phase.IDLE || phase == Phase.STEADY || phase == Phase.SEARCHING) {
             val hint = when {
+                wider && (phase == Phase.STEADY || phase == Phase.SEARCHING) -> Hint.WIDER
                 phase == Phase.SEARCHING -> Hint.SEARCHING
                 scoutFrom != null -> if (patient) Hint.TAKEN else Hint.LOOK_AROUND
                 phase == Phase.STEADY || auto -> Hint.HOLD_STILL

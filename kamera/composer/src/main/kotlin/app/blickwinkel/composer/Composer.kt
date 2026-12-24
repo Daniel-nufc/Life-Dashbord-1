@@ -40,7 +40,15 @@ data class Suggestion(
     /** Würde man nicht posten: Weiterschwenken lohnt sich mehr. Bei Menschen, Tieren und Statuen erst, wenn es wirklich nichts ist. */
     val weak get() = taste < if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) WEAK_LIFE else WEAK
 
+    /** Kein klares Motiv oder eins, das aus dem Bild ragt: Dann lohnt sich noch ein Blick durchs Ultraweit. */
+    val wantsWide get() = cutOff || open || weak
+
+    /** Gewinnt dieser Vorschlag aus dem Ultraweit gegen [near] aus dem normalen Blick? Bei Gleichstand ja: Mehr Umgebung war im Blindvergleich fast immer schöner. */
+    fun beats(near: Suggestion) = near.cutOff || taste > near.taste - WIDE_MARGIN
+
     private companion object {
+        const val WIDE_MARGIN = 0.2f
+
         /** Knapp jeder sechste Vorschlag aus 315 Alltagsszenen liegt darunter; davon war jeder dritte schwach, darüber nur jeder dreißigste. */
         const val WEAK = -0.55f
         const val WEAK_LIFE = -1f

@@ -106,6 +106,8 @@ class ScreenshotTest {
         shot("1_start")
         ui = ui.copy(view = GuideView(Phase.SEARCHING, Hint.SEARCHING, 1f))
         shot("2_suche")
+        ui = ui.copy(view = GuideView(Phase.STEADY, Hint.WIDER, 0.6f))
+        shot("2_weiter_blick")
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
         ui = ui.copy(view = v, motif = Motif.HORIZON, place = 1 to 4, tip = Tip.TURN_TO_LIGHT)
         shot("3_fuehren")

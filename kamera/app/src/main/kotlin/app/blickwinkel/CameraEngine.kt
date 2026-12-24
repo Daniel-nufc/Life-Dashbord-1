@@ -147,6 +147,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var insisted = false
     private var widened = false
 
+    /** Was der normale Blick gefunden hat, während das Ultraweit noch sucht. */
+    private var near: Found? = null
+
     /** Ein ferner Vorschlag, bei dem sich am Ziel ein zweiter Blick lohnt. */
     private var distant = false
     @Volatile
@@ -493,13 +496,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             log("Suche", e)
             emptyList()
         }
-        journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + if (it.weak) ", schwach" else "" }.orEmpty())
+        journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + (if (it.weak) ", schwach" else "") + if (zoom < 0.95f) ", Ultraweit" else "" }.orEmpty())
         scope.launch(Dispatchers.Main) {
-            // Kurz „suchen“ zeigen, damit das Auge mitkommt
-            delay((MIN_SEARCH_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
+            // Kurz „suchen“ zeigen, damit das Auge mitkommt; beim zweiten Blick steht es schon da
+            if (!widened) delay((MIN_SEARCH_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
             if (id != searchId || guide.phase != Phase.SEARCHING) return@launch
             if (found.isEmpty()) {
-                guide.reset(SystemClock.uptimeMillis())
+                val at = SystemClock.uptimeMillis()
+                if (!keepNear()) if (widened) backToNormal(at) else guide.reset(at)
                 return@launch
             }
             present(Found(found, r, zoom))
@@ -802,7 +806,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
-    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float) {
+    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis()) {
         val best get() = list.first()
     }
 
@@ -811,6 +815,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val now = SystemClock.uptimeMillis()
         // Was gerade erst fotografiert wurde, kommt nicht gleich noch mal, auch nicht näher oder weiter weg
         var fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
+        // Im Dunkeln rauscht das Ultraweit stark: dann nur, was die normale Linse aufnehmen kann
+        if (widened && !front && autoTime > DIM_TIME && autoIso > DIM_ISO) fresh = fresh.filter { it.frame.zoom * all.zoom > 0.97f }
+        if (fresh.isEmpty() && keepNear()) return
         if (fresh.isEmpty() && insisted && all.list.isNotEmpty()) {
             // Ausdrücklich danach gefragt, aber alles schon gezeigt: von vorn, und das auch sagen
             guide.forget()
@@ -818,7 +825,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             message = "Hier finde ich nichts Neues mehr. Schwenk ein Stück weiter."
         }
         if (fresh.isEmpty()) {
-            if (widened) guide.reset(now, 1f)
+            backToNormal(now)
             guide.lookAround(now, taken = true)
             return
         }
@@ -830,29 +837,52 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             if (t.done) finishTour() else guide.lookAround(now)
             return
         }
-        if (f.best.cutOff && !widened && f.zoom > wide * 1.1f) {
-            // Das Motiv passt nicht ganz ins Bild: mit dem Weitwinkel noch mal schauen
+        // Das Motiv passt nicht ganz ins Bild oder es gibt nur Umgebung: mit dem Ultraweit noch mal schauen. Wer selbst herangezoomt hat, meint genau das hier
+        if (!widened && f.zoom > wide * 1.1f && (f.best.cutOff || (f.best.wantsWide && !front && f.zoom < 1.05f))) {
             widened = true
-            guide.reset(now, wide)
-            guide.requestSearch(now)
+            near = f
+            guide.lookWider(now, wide)
             return
         }
+        val first = near?.takeIf { widened && now - it.at < NEAR_MS }
+        if (first != null && !f.best.beats(first.best) && keepNear()) return
+        near = null
         val best = scouted?.takeIf { it.best.score > f.best.score } ?: f
         if (auto && !insisted && best.best.weak && scoutCount < MAX_SCOUTS) {
             scouted = best
             scoutCount++
-            if (widened) guide.reset(now, 1f)
+            backToNormal(now)
             guide.lookAround(now)
             return
         }
         scouted = null
         scoutCount = 0
-        offer(best)
+        offer(best, first)
     }
 
-    private fun offer(f: Found) {
+    private fun backToNormal(now: Long) {
+        near = null
+        if (!widened) return
+        widened = false
+        guide.reset(now, 1f)
+    }
+
+    /** Das Ultraweit hat nichts Besseres gezeigt: zurück zum Fund aus dem normalen Blick, falls es einen gibt. */
+    private fun keepNear(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val f = near?.takeIf { widened && now - it.at < NEAR_MS } ?: return false
+        near = null
+        guide.reset(now, f.zoom)
+        // „widened“ bleibt an, damit derselbe Fund nicht gleich wieder nach dem Ultraweit fragt
+        present(f)
+        return true
+    }
+
+    /** [other]: was der normale Blick vorher gefunden hatte, kommt als weiterer Vorschlag dazu. */
+    private fun offer(f: Found, other: Found? = null) {
         insisted = false
-        suggestions = f.list
+        val more = other?.takeIf { it !== f }?.best?.let { s -> guide.carry(s.frame, other.pose, other.zoom, f.pose, f.zoom)?.let { s.copy(frame = it) } }
+        suggestions = f.list + listOfNotNull(more?.takeIf { m -> f.list.none { it.frame.overlap(m.frame) > 0.4f } })
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0
@@ -991,6 +1021,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scouted = null
         scoutCount = 0
         widened = false
+        near = null
         distant = false
         lines = emptyList()
         heart = null
@@ -1415,6 +1446,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private companion object {
         const val TAG = "Blickwinkel"
         const val MIN_SEARCH_MS = 1100L
+
+        /** So lange gilt der Fund aus dem normalen Blick, während das Ultraweit sucht. */
+        const val NEAR_MS = 12_000L
+
+        /** Belichtung und ISO zusammen darüber: zu dunkel fürs Ultraweit. */
+        const val DIM_TIME = 25_000_000L
+        const val DIM_ISO = 1000
         const val MAX_SCOUTS = 3
 
         /** Ab dieser Vergrößerung zeigt ein zweiter Blick mehr als der erste. */

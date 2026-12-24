@@ -201,6 +201,7 @@ fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
     Hint.POINT -> "Tippe auf „Suchen“ oder zieh einen Rahmen"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
+    Hint.WIDER -> "Kurz still, ich schaue weiter …"
     Hint.LEFT -> "Handy nach links"
     Hint.RIGHT -> "Handy nach rechts"
     Hint.UP -> "Handy nach oben"
@@ -345,7 +346,7 @@ private fun LastPhoto(image: ImageBitmap?, onClick: () -> Unit) = Column(
 /** Der Knopf für die Suche: ein Bild, um das sich der Stift zieht. Beim Suchen läuft der Strich immer wieder herum. */
 @Composable
 private fun SearchButton(ui: CameraUi, onClick: () -> Unit) {
-    val searching = ui.view.phase == Phase.SEARCHING
+    val searching = ui.view.phase == Phase.SEARCHING || ui.view.hint == Hint.WIDER
     val turn by rememberInfiniteTransition(label = "suche").animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "suche")
     Column(
         Modifier.width(88.dp).clip(Corner).clickable(enabled = !ui.capturing, onClickLabel = "Ausschnitt suchen", onClick = onClick).semantics { contentDescription = "Ausschnitt suchen" },

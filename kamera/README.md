@@ -125,6 +125,10 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
   - **Motiv lieber größer im Rahmen** (Wunschgröße 60 → 72 %, angeschnitten strenger): auf 135 benoteten Szenen im Rechner 9-mal besser, 4-mal schlechter, auf den Schutzbildern aber „fast gut“ a 39 → 32 und winzig b 44 → 41, e 43 → 41.
   - **Quer gehaltenes Handy: Bild vor der Suche aufrecht drehen.** 25 Szenen: 7-mal besser, 3-mal schlechter. 40 frische: 6 zu 9. Zusammen 13 zu 12, also kein Gewinn. Die Netze erkennen Tiere und Dinge auch auf der Seite liegend.
   - **Feinschliff (`polish`) weglassen:** 250 Paare blind verglichen, ohne besser 74, mit besser 54, gleich 122. Das sah nach Abschaffen aus, aber „fast gut“ fällt dann von 78 auf 56 von 127. Nur bei kleinen Rahmen weglassen hielt den Schutzsätzen stand (309 statt 310) und verlor dann an frischen Szenen 6 zu 14. Auch eine Mischung mit dem Geschmack ist schlechter (303) und langsamer.
+- **2.5, behalten – zweiter Blick durchs Ultraweit (größter Gewinn bisher):** Im Bild selbst ist kaum noch etwas zu holen: Nur in 11 von 460 benoteten Szenen wählt die Suche etwas Mäßiges, obwohl etwas sehr Gutes da war. Darum schaut sie jetzt über den Bildrand hinaus. Gemessen an denselben Blickrichtungen aus Rundum-Aufnahmen, einmal als normale Kamera, einmal als 0,6x gerechnet, blind verglichen:
+  - 36 Orte zum Finden der Regel: 27-mal besser, 4-mal schlechter, 27-mal gleich. **30 frische Orte mit fertiger Regel: 23-mal besser, 2-mal schlechter, 40-mal gleich** (65 von 90 Szenen bekommen ein anderes Bild).
+  - Nur noch weit suchen wäre schneller, verliert aber kleine Motive: 113 statt 164 von 212 gefunden. Mit der Regel sind es 160, weil ein klares Motiv im normalen Blick sofort gilt.
+  - Preis: In Szenen ohne klares Motiv sucht die App zweimal. Wie lange das auf dem S25 dauert, ist noch nicht gemessen (steht im Protokoll der App).
 - **Grenze:** Schwenkt man um 2 bis 4 %, kommt nur in 48 % der Fälle praktisch derselbe Vorschlag. Meist liegen mehrere Ausschnitte gleichauf. Im Sucher fällt das nicht auf, weil einmal gesucht und der Rahmen dann festgehalten wird.
 
 ## So wird gesucht
@@ -132,7 +136,7 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
 3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Der Geschmack wählt daraus die Endrunde, dann entscheiden Gestaltungs-KI, Geschmack und Regeln zusammen, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand, und auch anders aussehen (`TWIN`).
 4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
-5. **Motiv ragt aus dem Bild?** (`cutOff`) → automatisch mit dem Weitwinkel noch mal suchen.
+5. **Kein klares Motiv, schwach oder das Motiv ragt aus dem Bild?** (`Suggestion.wantsWide`) → automatisch mit dem Ultraweit noch mal suchen („Kurz still, ich schaue weiter …“). Das weite Ergebnis gewinnt, wenn es dem Geschmack nach mithalten kann (`beats`), das andere bleibt als „Anderer Vorschlag“. Nicht mit der Selfiekamera, nicht, wenn man selbst herangezoomt hat, und im Dunkeln nie unter 1x (dort rauscht das Ultraweit).
 
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
@@ -256,6 +260,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 2.5: zweiter Blick durchs Ultraweit, wenn der normale kein klares Motiv zeigt. Alle @@ Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange beide Suchen zusammen dauern und wie sich das Umschalten der Linse anfühlt.
 Version 2.4: gelernter Geschmack in der Suche, schneller, mehr Erkennung bei wenig Licht, niemand wird geköpft, ruhiger Sucher ohne Pfeil, „Anderer Vorschlag 1/4“, „Auto“ richtet sich nach dem Erkannten. Alle 215 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange die Suche auf dem S25 dauert, ob echte Abendfotos wie in der Nachbildung erkannt werden und wie sich der ruhigere Rahmen in der Hand anfühlt.
 Version 2.3: Nebel, Schnee, Sonnenstrahlen und „Nur Motiv farbig“. Suche unverändert (vier Versuche gemessen und verworfen). Alle 204 Tests grün. Auf dem Gerät noch nicht geprüft, auch nicht: ob Instagram die Karussell-Seiten (2.2) als einen Beitrag annimmt und ob beim Tippen von „Schrift dahinter“ genug Foto zu sehen bleibt.
 Version 2.1: Schätze aus der Galerie, Galeriefotos werden gerade gerückt. Alle 186 Tests grün. Auf dem Gerät noch nicht geprüft.

@@ -2,6 +2,7 @@ package app.blickwinkel.composer
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ComposerTest {
@@ -196,5 +197,18 @@ class ComposerTest {
     fun `nested erkennt dieselbe Stelle aus anderem Abstand`() {
         assertEquals(1f, Frame.centered(0.5f, 0.5f, 0.8f).nested(Frame.centered(0.5f, 0.5f, 0.2f)), 0.001f)
         assertEquals(0f, Frame(0f, 0f, 0.3f, 0.3f).nested(Frame(0.5f, 0.5f, 0.3f, 0.3f)), 0.001f)
+    }
+
+    @Test
+    fun `nur ohne klares Motiv lohnt sich der Blick durchs Ultraweit`() {
+        fun s(m: Motif, taste: Float = 0f, cut: Boolean = false) = Suggestion(Frame.FULL, 0f, m, cutOff = cut, taste = taste)
+        assertTrue(s(Motif.HORIZON).wantsWide)
+        assertTrue(s(Motif.FLOWER, taste = -1f).wantsWide)
+        assertTrue(s(Motif.PERSON, cut = true).wantsWide)
+        assertFalse(s(Motif.PERSON).wantsWide)
+        assertFalse(s(Motif.FLOWER).wantsWide)
+        assertTrue(s(Motif.HORIZON, 0.1f).beats(s(Motif.HORIZON, 0.2f)), "fast gleich: das weite")
+        assertFalse(s(Motif.HORIZON, -0.3f).beats(s(Motif.HORIZON, 0.2f)))
+        assertTrue(s(Motif.HORIZON, -0.3f).beats(s(Motif.PERSON, 0.2f, cut = true)), "ganz drauf ist wichtiger")
     }
 }
