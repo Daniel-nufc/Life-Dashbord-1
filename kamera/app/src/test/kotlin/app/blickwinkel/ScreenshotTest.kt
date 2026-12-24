@@ -594,7 +594,7 @@ class ScreenshotTest {
         Library.saveEdit(c, uri, Edit(format = Format.SQUARE, cropX = 0.3f))
         assertTrue(Library.isNew(c, uri))
         val e = Library.edit(c, uri).lookOf(Proposal(Look.WALD, 0.8f, Format.POST, 1f, 1f, 2f, Mood.GREEN))
-        assertEquals("Der eigene Ausschnitt bleibt", Edit(Look.WALD, 0.8f, format = Format.SQUARE, cropX = 0.3f), e)
+        assertEquals("Der eigene Ausschnitt bleibt, das Erkannte kommt dazu", Edit(Look.WALD, 0.8f, format = Format.SQUARE, cropX = 0.3f, mood = Mood.GREEN), e)
         Library.saveEdit(c, uri, e)
         Library.chosen(c, uri)
         assertFalse(Library.isNew(c, uri))
