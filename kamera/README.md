@@ -260,7 +260,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
-Version 2.5: zweiter Blick durchs Ultraweit, wenn der normale kein klares Motiv zeigt. Alle @@ Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange beide Suchen zusammen dauern und wie sich das Umschalten der Linse anfühlt.
+Version 2.5: zweiter Blick durchs Ultraweit, wenn der normale kein klares Motiv zeigt. Alle 218 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange beide Suchen zusammen dauern und wie sich das Umschalten der Linse anfühlt.
 Version 2.4: gelernter Geschmack in der Suche, schneller, mehr Erkennung bei wenig Licht, niemand wird geköpft, ruhiger Sucher ohne Pfeil, „Anderer Vorschlag 1/4“, „Auto“ richtet sich nach dem Erkannten. Alle 215 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange die Suche auf dem S25 dauert, ob echte Abendfotos wie in der Nachbildung erkannt werden und wie sich der ruhigere Rahmen in der Hand anfühlt.
 Version 2.3: Nebel, Schnee, Sonnenstrahlen und „Nur Motiv farbig“. Suche unverändert (vier Versuche gemessen und verworfen). Alle 204 Tests grün. Auf dem Gerät noch nicht geprüft, auch nicht: ob Instagram die Karussell-Seiten (2.2) als einen Beitrag annimmt und ob beim Tippen von „Schrift dahinter“ genug Foto zu sehen bleibt.
 Version 2.1: Schätze aus der Galerie, Galeriefotos werden gerade gerückt. Alle 186 Tests grün. Auf dem Gerät noch nicht geprüft.
