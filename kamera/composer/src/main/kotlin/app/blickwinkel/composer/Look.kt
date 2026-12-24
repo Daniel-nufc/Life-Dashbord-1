@@ -228,10 +228,11 @@ enum class Look(val title: String, internal val grade: Grade?) {
                     // Gelbes Laternenlicht wird ruhiger, violettes Bildrauschen verschwindet
                     hues = listOf(HueShift(98f, 34f, -14f, 0.72f), HueShift(305f, 28f, -20f, 0.45f)),
                 )
-                // Sonnenauf- und -untergang: glühend warm, Schatten violett
+                // Sonnenauf- und -untergang: glühend warmer Himmel, Schatten violett
                 Mood.GOLDEN -> base.copy(
-                    warmth = 0.018f, saturation = 1.12f, shadowTint = Tint(290f, 0.030f), lightTint = Tint(58f, 0.040f), glow = 0.30f, neutral = 0f,
-                    hues = listOf(HueShift(135f, 32f, -16f, 0.85f), HueShift(100f, 28f, -14f, 1.08f)),
+                    warmth = 0.012f, saturation = 1.12f, shadowTint = Tint(285f, 0.024f), lightTint = Tint(56f, 0.028f), glow = 0.30f, neutral = 0f,
+                    // Gelbes Licht wird golden statt grünlich, Wiesen bleiben grün
+                    hues = listOf(HueShift(98f, 20f, -20f, 1.10f), HueShift(138f, 24f, -3f, 0.95f)),
                 )
                 // Blauer Himmel: klar und tief, Wolken bleiben weiß, Grün bleibt grün
                 Mood.SKY -> base.copy(
