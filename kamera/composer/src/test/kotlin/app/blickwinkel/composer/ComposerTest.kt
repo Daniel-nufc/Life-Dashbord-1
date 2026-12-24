@@ -56,6 +56,18 @@ class ComposerTest {
         assertTrue(cutAt(0.62f) > cutAt(0.50f) + 1f, "Oberschenkel besser als Hüfte")
     }
 
+    @Test
+    fun `niemand wird geköpft, Nahaufnahmen bleiben erlaubt`() = loadModels().use { m ->
+        val c = Composer(m)
+        val far = meadowWithPerson(Frame(0.42f, 0.25f, 0.16f, 0.6f))
+        assertTrue(c.beheads(Frame(0.2f, 0.4f, 0.6f, 0.6f), far), "Kopf ab")
+        assertTrue(!c.beheads(Frame(0.2f, 0.2f, 0.6f, 0.6f), far), "Kopf drauf, Füße ab ist etwas anderes")
+        assertTrue(!c.beheads(Frame(0f, 0.7f, 0.3f, 0.3f), far), "Person gar nicht im Ausschnitt")
+        val near = meadowWithPerson(Frame(0.1f, 0.05f, 0.8f, 0.9f))
+        assertTrue(!c.beheads(Frame(0.2f, 0.2f, 0.6f, 0.6f), near), "Gesicht formatfüllend")
+        assertTrue(c.beheads(Frame(0.2f, 0.4f, 0.6f, 0.6f), near), "aber nicht nur der Bauch")
+    }
+
     private fun Frame.contains(b: Frame) = b.left >= left && b.right <= right && b.top >= top && b.bottom <= bottom
 
     /** Einfarbige Szene mit Klassenkarte: [cls] bekommt die Lage (0..1) und liefert die Klasse. */

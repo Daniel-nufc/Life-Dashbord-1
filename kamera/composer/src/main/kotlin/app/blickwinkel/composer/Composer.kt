@@ -180,6 +180,13 @@ class Composer(private val models: Models) {
 
     private fun seen(f: Frame, b: Frame) = inside(f, b) > 0.9f && max(b.width / f.width, b.height / f.height) > SEEN
 
+    /** Schneidet [f] jemandem den Kopf ab, der im Bild ganz zu sehen war? Wer den Rahmen fast ausfüllt, ist eine Nahaufnahme, da darf das sein. */
+    internal fun beheads(f: Frame, scene: Scene) = scene.subjects.any { s ->
+        val b = s.box
+        (s.motif == Motif.PERSON || s.motif == Motif.ANIMAL) && s.strength > 0.6f && b.top > 0.02f && b.height > 0.12f && min(b.right, f.right) - max(b.left, f.left) > 0.5f * b.width &&
+            (f.top - b.top) / b.height in (if (b.width < 0.9f * f.width) 0.05f else 0.25f)..0.5f
+    }
+
     private fun nothing(s: Subject?) = s == null || s.motif == Motif.TREE || s.motif == Motif.DETAIL
 
     /** Wäre [b] nach [a] dasselbe Foto noch einmal? Nur ein kleines Motiv, das in einer weiten Landschaft untergeht, ist etwas Eigenes. */
@@ -479,6 +486,7 @@ class Composer(private val models: Models) {
             if (inside > 0.03f && inside < 0.9f && !d.cutOff) score -= 1.2f * d.strength
         }
         score -= 0.2f * max(0f, f.zoom - 4.5f)
+        if (beheads(f, s)) score -= BEHEADED
         return score
     }
 
@@ -570,6 +578,7 @@ class Composer(private val models: Models) {
         /** Ab hier lohnt sich ein Fund in einem fertigen Foto: 80 von 100 sind dann brauchbar. */
         const val FIND_SCORE = 4f
         const val TREASURE = 0.78f
+        const val BEHEADED = 3f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f
         const val LIFE_BEAUTY = 0.45f
