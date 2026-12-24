@@ -103,8 +103,21 @@ class ComposerTest {
             // Ohne die Nähe-Regel gewinnt hier der weite Rahmen
             assertTrue(at(0.2f) > at(0.6f) + 0.4f, "${at(0.2f)} / ${at(0.6f)}")
             val best = c.suggest(cliff(), s, 6f, 3).first { it.motif == Motif.ANIMAL }
-            assertTrue(best.frame.width < 0.35f && best.frame.contains(deer.box), "$best")
+            // Im gemalten Bild ist gar kein Tier zu sehen, der Geschmack kann hier also nicht helfen. Echte kleine Tiere: README, „Messwerte der Suche“
+            assertTrue(best.frame.width < 0.45f && best.frame.contains(deer.box), "$best")
         }
+    }
+
+    @Test
+    fun `der Geschmack benotet jeden Ausschnitt für sich und hält eine leere Wand für schwach`() = loadModels().use { m ->
+        val frames = List(11) { Frame(0.05f * it, 0.04f * it, 0.4f, 0.4f) }
+        val all = m.taste(cliff(), frames)
+        assertEquals(frames.size, all.size)
+        // Das verkleinerte Netz rundet je Stapel etwas anders, auf echten Fotos um etwa 0,05
+        for (i in listOf(0, 7, 8, 10)) assertEquals(m.taste(cliff(), listOf(frames[i]))[0], all[i], 0.3f, "Ausschnitt $i")
+        val wall = RgbImage(600, 800, IntArray(600 * 800) { 0xFFD8D4CC.toInt() - (it * 7919 % 5) * 0x010101 })
+        val best = Composer(m).suggest(wall).first()
+        assertTrue(best.weak, "$best")
     }
 
     @Test

@@ -29,12 +29,20 @@ data class Suggestion(
     val heart: Pair<Float, Float>? = null,
     /** Etwas Nahes am Rand rahmt das Motiv ein. */
     val framed: Boolean = false,
+    /** Wie gern man es posten würde, siehe [Models.taste]: 0 = üblich, darunter eher nicht. */
+    val taste: Float = 0f,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in setOf(Motif.SUNSET, Motif.HORIZON, Motif.DETAIL, Motif.TREE, Motif.BRIDGE, Motif.BUILDING, Motif.LIGHT)
 
-    /** Zu schwach zum Posten: Weiterschwenken lohnt sich mehr. */
-    val weak get() = score < 6.6f || beauty < (if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) 0.5f else 0.61f)
+    /** Würde man nicht posten: Weiterschwenken lohnt sich mehr. Bei Menschen, Tieren und Statuen erst, wenn es wirklich nichts ist. */
+    val weak get() = taste < if (motif == Motif.PERSON || motif == Motif.ANIMAL || motif == Motif.STATUE) WEAK_LIFE else WEAK
+
+    private companion object {
+        /** Knapp jeder sechste Vorschlag aus 315 Alltagsszenen liegt darunter; davon war jeder dritte schwach, darüber nur jeder dreißigste. */
+        const val WEAK = -0.55f
+        const val WEAK_LIFE = -1f
+    }
 }
 
 /**
@@ -42,7 +50,7 @@ data class Suggestion(
  *
  * 1. Verstehen: Was ist im Bild (Statue, Auto, Haus, Baum, Himmel …), was fällt auf?
  * 2. Für jedes Motiv und für die ganze Szene Ausschnitte bilden und nach Fotoregeln vorsortieren
- * 3. Die Gestaltungs-KI vergibt Noten; sie entscheidet hauptsächlich
+ * 3. Zwei KIs vergeben Noten: Ist es gut gestaltet, und würde man es posten? Sie entscheiden hauptsächlich
  */
 class Composer(private val models: Models) {
 
@@ -73,30 +81,31 @@ class Composer(private val models: Models) {
         // Nur für etwas Besonderes noch mal losschicken, nicht für eine Laterne oder etwas mehr Himmel
         val found = scene.subjects.take(MAX_SUBJECTS).filter { it.motif == best.motif && it.name == best.name && inside(best.frame, it.box) > 0.6f }.maxByOrNull { it.strength } ?: return null
         if (found.strength < 0.3f || found.motif !in CLOSER) return null
-        val now = BEAUTY_WEIGHT * models.beauty(img, format.crop(Frame.FULL)) + RULE_WEIGHT * rate(format.crop(Frame.FULL), scene, found)
+        val now = TASTE_WEIGHT * models.taste(img, listOf(format.crop(Frame.FULL)))[0] + BEAUTY_WEIGHT * models.beauty(img, format.crop(Frame.FULL)) + RULE_WEIGHT * rate(format.crop(Frame.FULL), scene, found)
         return best.takeIf { it.score > now + CLOSER_GAIN }
     }
 
     internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC): List<Suggestion> {
         val finalists = mutableListOf<Candidate>()
-        fun pick(all: List<Candidate>, n: Int, maxOverlap: Float) {
-            var taken = 0
-            if (n > 0) for (c in all.sortedByDescending { it.rule }) {
-                if (finalists.any { it.frame.overlap(c.frame) > maxOverlap }) continue
-                finalists += c
-                if (++taken == n) break
+        // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, der Geschmack wählt davon aus. Er ist viel schneller als die Gestaltungs-KI.
+        fun pick(groups: List<Pair<List<Candidate>, Int>>, maxOverlap: Float) {
+            val heats = groups.map { (all, n) -> distinct(all.sortedByDescending { it.rule }, n * HEAT, HEAT_OVERLAP) }
+            val each = heats.flatten()
+            models.taste(img, each.map { format.crop(it.frame) }).forEachIndexed { i, t -> each[i].taste = t }
+            heats.forEachIndexed { g, heat ->
+                val n = groups[g].second
+                finalists += distinct(heat.sortedByDescending { it.rule + TASTE_WEIGHT * it.taste }, n, maxOverlap, finalists)
             }
         }
         val grid = grid(maxZoom).toList()
-        scene.subjects.take(MAX_SUBJECTS).forEachIndexed { i, s ->
-            pick((around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) }, if (i == 0) 6 else 4, 0.72f)
-        }
+        pick(scene.subjects.take(MAX_SUBJECTS).mapIndexed { i, s ->
+            (around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) } to if (i == 0) 6 else 4
+        }, 0.72f)
         // Feste Plätze für weit, mittel und nah: Die Regeln mögen Dichtes, sonst kämen in Szenen ohne klares Motiv nur starke Zooms in die Endrunde
         val open = grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }
         val left = FINALISTS - finalists.size
-        pick(open.filter { it.frame.width >= WIDE }, left / SEATS, 0.62f)
-        pick(open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE }, left / SEATS, 0.62f)
-        pick(open, FINALISTS - finalists.size, 0.62f)
+        val seats = left / SEATS
+        pick(listOf(open.filter { it.frame.width >= WIDE } to seats, open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE } to seats, open to left - 2 * seats), 0.62f)
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
@@ -105,9 +114,9 @@ class Composer(private val models: Models) {
         val best = finalists.mapIndexed { i, c ->
             val beauty = marks[i]
             Suggestion(
-                c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + RULE_WEIGHT * c.rule - missed(c.subject),
+                c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name,
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste,
             ) to c.subject
         }.sortedByDescending { it.first.score }.let(::preferLife).let(::stayWide)
 
@@ -352,7 +361,17 @@ class Composer(private val models: Models) {
             b.right <= f.right - (if (f.right < 0.999f) air else 0f) && b.bottom <= f.bottom - (if (f.bottom < 0.999f) air else 0f)
     }
 
-    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float)
+    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var taste: Float = 0f)
+
+    /** Die ersten [n] aus [all], die sich untereinander und mit [taken] nicht zu sehr überdecken. */
+    private fun distinct(all: List<Candidate>, n: Int, maxOverlap: Float, taken: List<Candidate> = emptyList()): List<Candidate> {
+        val out = mutableListOf<Candidate>()
+        for (c in all) {
+            if (out.size >= n) break
+            if (taken.none { it.frame.overlap(c.frame) > maxOverlap } && out.none { it.frame.overlap(c.frame) > maxOverlap }) out += c
+        }
+        return out
+    }
 
     private fun grid(maxZoom: Float): Sequence<Frame> = sequence {
         var size = 1f / MIN_ZOOM
@@ -558,8 +577,13 @@ class Composer(private val models: Models) {
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
         const val FINALISTS = 24
+        /** So viele Ausschnitte je Platz der Endrunde sieht sich der Geschmack vorher an. */
+        const val HEAT = 3
+        const val HEAT_OVERLAP = 0.8f
         const val BEAUTY_WEIGHT = 9f
         const val RULE_WEIGHT = 1f
+        /** Wie stark der gelernte Geschmack zählt, siehe [Models.taste]. */
+        const val TASTE_WEIGHT = 4f
 
         /** Gewicht des Ausschnitt-Netzes gegen die Regeln; gemessen an Fotos mit Noten von Menschen. */
         const val CROP_WEIGHT = 2.5f

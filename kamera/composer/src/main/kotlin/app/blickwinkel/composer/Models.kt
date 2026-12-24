@@ -30,12 +30,13 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /**
- * Die sieben KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
+ * Die KI-Modelle. Alles läuft auf dem Gerät, nichts geht ins Internet.
  * - U²-Net-p: Wo schaut man zuerst hin?
  * - YOLOX-nano: Menschen, Tiere, Autos, Gegenstände
  * - PP-MobileSeg: Was ist was? (Baum, Haus, Himmel, Statue … 150 Klassen)
  * - OWL-ViT: findet frei beschriebene Dinge, die in keiner festen Liste stehen (Adventskranz, Torte, Gitarre …)
  * - Charm (DINOv2-small, AADB): Wie gut gestaltet ist ein Foto? Gut, um verschiedene Stellen zu vergleichen
+ * - Geschmack (TinyCLIP mit eigenem Kopf): Welchen Ausschnitt einer Alltagsszene würde man posten? Gelernt aus gut 1800 eigenen Noten
  * - GAIC (MobileNetV2): Welcher Ausschnitt derselben Stelle ist der beste? Gelernt aus Noten von Menschen
  * - Depth Anything V2 (small): Was ist nah, was ist fern?
  */
@@ -54,9 +55,12 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val detector = env.createSession(files.read("yolox.onnx"), options)
     private val segmenter = env.createSession(files.read("segment.onnx"), options)
     private val beauty = env.createSession(files.read("beauty.onnx"), options)
+    private val taster = env.createSession(files.read("taste.onnx"), options)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
     private val depth = env.createSession(files.read("depth.onnx"), options)
     private val positions = floats(files.read("beauty_pos.bin"))
+    /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
+    private val likes = floats(files.read("taste.bin"))
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
     private class Word(val name: String, val motif: Motif, val value: Float)
@@ -299,6 +303,23 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         }
     }
 
+    /** Wie gern man diese Ausschnitte posten würde, ein Punkt = eine Schulnote (0..4); 0 = so gut wie ein üblicher Vorschlag. */
+    fun taste(img: RgbImage, frames: List<Frame>): FloatArray = frames.chunked(8).flatMap { some ->
+        val size = TASTE_W * TASTE_H
+        val data = FloatArray(some.size * 3 * size)
+        some.forEachIndexed { f, frame ->
+            val small = img.resample(frame, TASTE_W, TASTE_H)
+            for (i in 0 until size) for (c in 0..2) data[(f * 3 + c) * size + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
+        }
+        val out = run(taster, data, longArrayOf(some.size.toLong(), 3, TASTE_H.toLong(), TASTE_W.toLong()))
+        val n = out.size / some.size
+        some.indices.map { f ->
+            var sum = likes[n]
+            for (i in 0 until n) sum += likes[i] * out[f * n + i]
+            sum
+        }
+    }.toFloatArray()
+
     /**
      * Noten für viele Ausschnitte derselben Stelle auf einmal, etwa 1 bis 5. Vergleichbar nur innerhalb eines Aufrufs.
      * Das Netz sieht [window] und kennt nur Ausschnitte, die davon ein gutes Stück füllen.
@@ -343,6 +364,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         if (body.isInitialized()) body.value.close()
         depth.close()
         cropper.close()
+        taster.close()
         spotter.close()
         saliency.close()
         detector.close()
@@ -361,6 +383,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         const val DEPTH_SIZE = 252
         private const val SPOT_SIZE = 768
         private const val CROP_SIZE = 256f
+        private const val TASTE_W = 192
+        private const val TASTE_H = 256
         private const val PATCH = 14
         private const val GRID_W = 18
         private const val GRID_H = 24

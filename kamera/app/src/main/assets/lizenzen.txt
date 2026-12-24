@@ -12,6 +12,9 @@ YuNet, Copyright (c) 2020 Shiqi Yu
 Zuschnitt (MIT-Lizenz)
 GAIC, Grid Anchor based Image Cropping
 
+Geschmack (MIT-Lizenz)
+TinyCLIP, Copyright (c) Microsoft Corporation
+
 Putzen (MIT-Lizenz)
 MI-GAN, Copyright (c) 2024 Picsart AI Research (PAIR)
 
