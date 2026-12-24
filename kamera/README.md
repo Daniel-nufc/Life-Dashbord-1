@@ -117,6 +117,9 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
   - Kopf mit 495 statt 315 Szenen neu gelernt: Schutzsätze 312 statt 316 Treffer. Mehr Noten helfen kaum noch (60 → 138 Orte: +0,03).
   - Größeres Netz für den Geschmack (TinyCLIP 39M statt 8M): 3,19 gegen 3,19.
   - Geschmack über acht leicht verschobene Ausschnitte mitteln: 9-mal besser, 7-mal schlechter.
+  - **Dreimal suchen und das Beste nehmen:** Verschiebt man eine Szene um 2 bis 3 %, kommt nur in 63 % der Fälle derselbe erste Vorschlag (90 Szenen, 180 Vergleiche). Blind verglichen ist das Beste aus drei Suchen aber kaum besser als eine einzige: 7-mal besser, 5-mal schlechter, 14-mal gleich. Es schwankt also zwischen gleich guten Fotos.
+  - Kopf-Schutz auch für Statuen: ändert 0 von 414 Szenen.
+  - Regel gegen seitlich angeschnittene Leute und Tiere: 18 Fälle in rund 700 Szenen, fast alles Randfiguren in einer Menge, nur 2 stören wirklich.
   - Gelernte Mischung aus allen Einzelwerten statt fester Gewichte, gelernter Abzug für angeschnittene Köpfe (die App zieht dafür schon genug ab).
   - Überlappende Vorschläge zulassen, wenn sie verschieden aussehen: 4 neue, nur 1 guter.
   - **Motiv lieber größer im Rahmen** (Wunschgröße 60 → 72 %, angeschnitten strenger): auf 135 benoteten Szenen im Rechner 9-mal besser, 4-mal schlechter, auf den Schutzbildern aber „fast gut“ a 39 → 32 und winzig b 44 → 41, e 43 → 41.
