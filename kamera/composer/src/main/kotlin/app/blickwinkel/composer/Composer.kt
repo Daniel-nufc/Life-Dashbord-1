@@ -78,7 +78,7 @@ class Composer(private val models: Models) {
     fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, scenery: () -> Unit = {}): Search {
         var further: () -> Suggestion? = { null }
         val list = inLight(img) { clear, segments ->
-            val scene = understand(clear, segments)
+            val scene = understand(clear, segments, signs = true)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
             val usual = suggest(clear, scene, maxZoom, count, format)
             further = { inLight(img, clear, segments, listOfNotNull(faraway(clear, scene, maxZoom, format, usual))).firstOrNull() }
@@ -145,7 +145,8 @@ class Composer(private val models: Models) {
         return found.map { it.copy(exposure = real.exposureFor(it.frame)) }
     }
 
-    private fun understand(img: RgbImage, segments: IntArray = models.segment(img)): Scene {
+    /** [signs]: Schilder als Motiv. Nur für die Kamera: In der Galerie wären sonst Bildschirmfotos und Zettel lauter Schilder. */
+    private fun understand(img: RgbImage, segments: IntArray = models.segment(img), signs: Boolean = false): Scene {
         // Die Erkennung läuft neben dem Rest her: Moderne Handys haben acht Kerne, ein Netz allein nutzt nur vier
         val detected = FutureTask { models.detect(img) }
         thread(name = "Erkennung") { detected.run() }
@@ -153,9 +154,11 @@ class Composer(private val models: Models) {
         // Immer zu Ende warten, sonst könnten die Modelle geschlossen werden, während noch gerechnet wird
         val found = runCatching { detected.get() }.getOrElse { throw it.cause ?: it }
         val (words, saliency, depth) = rest.getOrThrow()
-        return Scene.analyse(img, saliency, segments, models.believe(img, found, words), words).also { s ->
+        val writing = lazy { models.writing(img) }
+        val boards = if (signs) signs(writing.value, words, img.width.toFloat() / img.height) else emptyList()
+        return Scene.analyse(img, saliency, segments, models.believe(img, found, words), words + boards).also { s ->
             s.look(depth)
-            s.read = { models.writing(img) }
+            s.text = writing
             s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
         }
     }
@@ -306,6 +309,42 @@ class Composer(private val models: Models) {
         // Hohe, schmale Kästen sind meist Säulen oder Fenster, keine Schrift
         if (size < 0.02f || b.width < b.height || x < 0.08f || y < 0.15f || (x > 0.95f && y > 0.85f)) 0f else min(1f, 0.3f + size / 0.06f)
     } ?: 0f
+
+    /**
+     * Schilder als Motiv: Schriftzeilen, die dicht beieinanderstehen, sind eins, und Tafeln übereinander hängen meist am
+     * selben Pfosten. Was langweilt (Verkehrsschild, Preis), zählt nicht. [aspect]: Breite durch Höhe des Bildes.
+     */
+    internal fun signs(writing: List<Frame>, words: List<Detection>, aspect: Float): List<Detection> {
+        class Board(val box: Frame, val line: Float, val long: Boolean)
+        fun Board.with(o: Board) = Board(Scene.union(box, o.box), max(line, o.line), long || o.long)
+        val boards = writing.map { Board(it, it.height, it.width * aspect > 2.2f * it.height) }.toMutableList()
+        fun merge(close: (Board, Board) -> Boolean) {
+            var i = 0
+            while (i < boards.size) {
+                val k = boards.indices.firstOrNull { it != i && close(boards[i], boards[it]) }
+                if (k == null) i++ else {
+                    val both = boards[i].with(boards[k])
+                    boards.removeAt(max(i, k))
+                    boards[min(i, k)] = both
+                    i = 0
+                }
+            }
+        }
+        fun across(a: Frame, b: Frame) = min(a.right, b.right) - max(a.left, b.left)
+        fun down(a: Frame, b: Frame) = max(a.top, b.top) - min(a.bottom, b.bottom)
+        merge { a, b -> max(a.line, b.line).let { l -> down(a.box, b.box) < 1.5f * l && -across(a.box, b.box) < 1.5f * l / aspect } }
+        merge { a, b -> across(a.box, b.box) > 0.5f * min(a.box.width, b.box.width) && down(a.box, b.box) < POST * max(a.box.height, b.box.height) }
+        return boards.mapNotNull { b ->
+            // Rand des Schildes um die Schrift
+            val x = 0.6f * b.line / aspect
+            val y = 0.6f * b.line
+            val l = max(0f, b.box.left - x)
+            val t = max(0f, b.box.top - y)
+            val sign = Frame(l, t, min(1f, b.box.right + x) - l, min(1f, b.box.bottom + y) - t)
+            val dull = words.any { it.value == 0f && it.score > 0.12f && Scene.covered(sign, it.box) > 0.6f && it.box.area < 3 * sign.area }
+            if (dull || !b.long || sign.area < SIGN_AREA) null else Detection(Motif.DECOR, 0.35f, sign, "Schild", SIGN)
+        }
+    }
 
     /** Feinschliff: Rahmen leicht verschieben, enger oder weiter machen. Das Netz entscheidet, die Fotoregeln passen auf. */
     private fun polish(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
@@ -682,6 +721,15 @@ class Composer(private val models: Models) {
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         const val SLICED = 1f
 
+        /** So viel zählt ein Schild als Motiv. */
+        const val SIGN = 0.7f
+
+        /** Kleinere Schilder gehören meist zum Haus dahinter. */
+        const val SIGN_AREA = 0.035f
+
+        /** So weit dürfen zwei Tafeln am selben Pfosten auseinanderhängen, gemessen an der höheren. */
+        const val POST = 1f
+
         /** Abzug beim Feinschliff, wenn der Rand ein Wort durchschneidet. */
         const val TORN = 2.5f
 
@@ -865,10 +913,9 @@ class Scene(
         }
     }
 
-    internal var read: () -> List<Frame> = { emptyList() }
-
-    /** Schriftzeilen, erst gesucht, wenn jemand sie braucht. */
-    internal val writing: List<Frame> by lazy { read() }
+    /** Lesbare Schriftzeilen, erst gesucht, wenn jemand sie braucht. */
+    internal var text: Lazy<List<Frame>> = lazyOf(emptyList())
+    internal val writing get() = text.value
 
     val interestTotal = max(interest.total(), 1e-3f)
 
@@ -1101,13 +1148,13 @@ class Scene(
             return found.filter { it.motif in LIVING || it.box.width < 0.9f || it.box.height < 0.9f }.sortedByDescending { it.strength }
         }
 
-        private fun covered(a: Frame, by: Frame): Float {
+        internal fun covered(a: Frame, by: Frame): Float {
             val w = min(a.right, by.right) - max(a.left, by.left)
             val h = min(a.bottom, by.bottom) - max(a.top, by.top)
             return if (w <= 0 || h <= 0) 0f else w * h / a.area
         }
 
-        private fun union(a: Frame, b: Frame): Frame {
+        internal fun union(a: Frame, b: Frame): Frame {
             val left = min(a.left, b.left)
             val top = min(a.top, b.top)
             return Frame(left, top, max(a.right, b.right) - left, max(a.bottom, b.bottom) - top)

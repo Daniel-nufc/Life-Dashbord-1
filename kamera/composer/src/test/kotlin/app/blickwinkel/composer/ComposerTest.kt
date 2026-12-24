@@ -271,6 +271,22 @@ class ComposerTest {
     }
 
     @Test
+    fun `Schilder werden Motive, Tafeln an einem Pfosten gehören zusammen, Tempo und Preis zählen nicht`() = loadModels().use { m ->
+        val c = Composer(m)
+        fun line(x: Float, y: Float, w: Float = 0.3f, h: Float = 0.03f) = Frame(x, y, w, h)
+        val post = c.signs(listOf(line(0.3f, 0.2f), line(0.32f, 0.24f), line(0.3f, 0.33f), line(0.35f, 0.37f)), emptyList(), 0.75f).single()
+        assertEquals("Schild", post.name)
+        assertTrue(listOf(0.2f, 0.4f).all { it in post.box.top..post.box.bottom } && post.box.left < 0.3f && post.box.right > 0.65f, "${post.box}")
+
+        assertEquals(2, c.signs(listOf(line(0.02f, 0.1f, 0.4f, 0.07f), line(0.55f, 0.7f, 0.4f, 0.07f)), emptyList(), 0.75f).size, "zwei Schilder weit auseinander")
+        assertEquals(emptyList(), c.signs(listOf(line(0.4f, 0.4f, 0.25f, 0.15f)), emptyList(), 0.75f), "„30“ ist zu kurz")
+        assertEquals(emptyList(), c.signs(listOf(line(0.4f, 0.8f, 0.15f, 0.02f)), emptyList(), 0.75f), "zu klein")
+        val dull = Detection(Motif.OBJECT, 0.3f, Frame(0.28f, 0.17f, 0.36f, 0.12f), null, 0f)
+        assertEquals(emptyList(), c.signs(listOf(line(0.3f, 0.2f, 0.3f, 0.05f)), listOf(dull), 0.75f), "Verkehrsschild")
+        assertEquals(emptyList(), c.signs(emptyList(), emptyList(), 0.75f))
+    }
+
+    @Test
     fun `ein halber Schmetterling wird zurechtgerückt, ein langes Schiff darf angeschnitten sein`() {
         val s = scene(Detection(Motif.ANIMAL, 0.8f, Frame(0.5f, 0.5f, 0.15f, 0.12f))) { _, _ -> 9 }
         loadModels().use { m ->

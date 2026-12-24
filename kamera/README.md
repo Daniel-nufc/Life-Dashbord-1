@@ -175,7 +175,21 @@ Durchsicht von 126 ersten Vorschlägen an gewöhnlichen Fotos: meist gut, aber e
 - **Verworfen – nur finden, nicht lesen:** Zäune, Fensterreihen und Balkongitter gelten dann auch als Schrift, an 170 frischen Straßenblicken 1 besser, 3 schlechter, 3 gleich. Die Sicherheit des ersten Netzes trennt das nicht, das Lesen schon (echte Wörter meist über 0,77, der Rest fast immer unter 0,7).
 - **Verworfen – Abzug auch beim Fernblick:** Dann rückt ein ganz anderer, schwächerer Ausschnitt nach (2 besser, 4 schlechter).
 - Kostet auf dem Messrechner 0,2 bis 0,3 s, dazu 13 MB in der APK.
-- **Offen:** Einen auffälligen Wegweiser übersieht die Suche als Motiv noch.
+
+### 3.1: Schilder als Motiv
+Bisher galten Schilder nur als Störung. Die Suche zeigte dann den kahlen Baum neben dem Wegweiser, das Auto hinter der Gedenktafel oder nur die Mastspitze.
+- **Behalten – Schilder aus der gelesenen Schrift (`Composer.signs`):** Zeilen dicht beieinander sind ein Schild, Tafeln übereinander gehören zum selben Pfosten. Nicht gezählt werden Verkehrsschilder, sehr kurze Texte (Tempo, Preis) und kleine Schilder unter 3,5 % der Bildfläche. Kein neues Netz, die Schrift wird seit 3.0 sowieso gelesen. Nur in der Kamera: In der Galerie wären sonst Bildschirmfotos und Zettel lauter Schilder.
+- Fotos: PD12M, nach Bildbeschreibung in „Schild ist die Hauptsache“ und „Schild steht nebenbei“ getrennt, je zur Hälfte zum Bauen und für den Schlusstest. Blind, erster Vorschlag, besser/schlechter/gleich:
+
+| | Schild Hauptsache | Schild nebenbei |
+|---|---|---|
+| beim Bauen (130 / 85 Fotos) | 18 / 4 / 17 | 0 / 1 / 2 |
+| **ungesehen (130 / 85 Fotos)** | **10 / 3 / 21** | **1 / 0 / 3** |
+
+- Kontrolle: 214 gewöhnliche Fotos von 2.9 und 3.0: 6 geändert, davon 4 besser, 1 schlechter, 1 gleich. Der übersehene Wegweiser ist jetzt der erste Vorschlag. Kleine Motive: alle vier Gruppen (212 Fotos) genau wie vorher.
+- **Verworfen – neue Suchwörter für `spot` („hiking signpost“, „vintage shop sign“ …):** Die Kästen sitzen oft daneben, und Baustellenschilder oder Laternen werden zu Wegweisern.
+- **Verworfen – auch kleine Schilder zählen lassen (ab 0,6 %):** auf Schilder-Fotos etwas mehr Treffer (23/10), auf normalen Straßen aber 2/5, weil sich Ladenschilder vor schöne Häuser drängeln.
+- **Offen:** Gleich gute Schilder nebeneinander, Schrift, die das Netz nicht lesen kann (verschnörkelt, nicht lateinisch), und Schilder, die schon im Sucher angeschnitten sind.
 
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
@@ -308,6 +322,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.1: Schilder sind jetzt Motive (Wegweiser, Straßenschild, Ladenschild). Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.0: Der Rand schneidet keine lesbaren Wörter mehr durch, wenn es sich vermeiden lässt. Alle 224 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.9: Der Fernblick zeigt Motive ganz, der erste Vorschlag erscheint früher. Alle 223 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: ob „Anderer Vorschlag 1/2“ einen Moment nach dem Rahmen sauber dazukommt.
 Version 2.8: „Auto“ an fertigen Fotografen-Fotos ausgerichtet (dunkler, mehr Kontrast, ruhigere Farben), bei Schnee steht Auto vorn. Schon mit Auto bearbeitete Fotos sehen beim nächsten Öffnen etwas anders aus. Alle 221 Tests grün. Auf dem Gerät noch nicht geprüft.
