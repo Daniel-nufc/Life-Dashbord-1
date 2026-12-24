@@ -36,7 +36,7 @@ fun looksFor(mood: Mood): List<Pair<Look, Float>> = when (mood) {
     Mood.WATER -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.9f, Look.TROPEN to 0.6f, Look.KINO to 0.85f)
     Mood.GREEN -> listOf(Look.AUTO to 0.9f, Look.LEUCHTEND to 0.75f, Look.WALD to 0.8f, Look.FRISCH to 0.85f)
     Mood.AUTUMN -> listOf(Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.HERBST to 0.7f, Look.FILM to 0.85f)
-    Mood.SNOW -> listOf(Look.KLAR to 0.9f, Look.EIS to 0.55f, Look.AUTO to 0.9f, Look.SW to 0.9f)
+    Mood.SNOW -> listOf(Look.AUTO to 0.9f, Look.KLAR to 0.9f, Look.EIS to 0.55f, Look.SW to 0.9f)
     Mood.GREY -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.KINO to 0.85f, Look.MOODY to 0.8f)
     Mood.PEOPLE -> listOf(Look.KLAR to 0.8f, Look.AUTO to 0.9f, Look.PORTRAET to 0.9f, Look.FILM to 0.8f)
     Mood.INDOOR -> listOf(Look.KLAR to 0.9f, Look.AUTO to 0.9f, Look.LECKER to 0.7f, Look.FILM to 0.85f)

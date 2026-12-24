@@ -139,6 +139,27 @@ Bis 2.3 entschied ein Netz, das an Fotografen-Fotos gelernt hat. Auf gewöhnlich
   - An fünf Szenen aus den Framed-Videos trifft ein Vorschlag jetzt einen der fünf Rahmen (vorher keinen). In diesen Videos zieht allerdings meist der Mensch den Rahmen selbst.
 - **Grenze:** Schwenkt man um 2 bis 4 %, kommt nur in 48 % der Fälle praktisch derselbe Vorschlag. Meist liegen mehrere Ausschnitte gleichauf. Im Sucher fällt das nicht auf, weil einmal gesucht und der Rahmen dann festgehalten wird.
 
+### 2.8: Vorbilder (fertige Fotos)
+Daniels Wunsch: sich an fertigen Fotos von Fotografen orientieren, denn so sollen die Ergebnisse aussehen. Instagram darf man nicht automatisch auslesen. Vorbild ist darum **PD12M** (12 Millionen gemeinfreie Bilder, zum Lernen gedacht): 975 der schönsten Szenenfotos gegen 664 gewöhnliche Knipsbilder aus derselben Quelle. Die Bilder selbst sind nicht im Repo.
+- **Messwert „Vorbild“:** Ein linearer Kopf auf den Merkmalen von `taste.onnx` trennt beide Gruppen zu 95 % (AUC). Er steckt nicht in der App, er dient nur zum Messen.
+- **Beim Ausschnitt kein Zusatzgewinn:** Allein sagt er die Noten der 495 bewerteten Szenen besser voraus als die Punkte der Suche ohne Geschmack (Zusammenhang 0,35 statt 0,23), zusammen mit dem heutigen Geschmack aber nicht (3,32 bis 3,35 statt 3,35). Auch „ganzes Foto gegen Ausschnitt daraus“ und „ähnlichstes Vorbild“ bringen nichts. Nicht noch einmal versuchen.
+- **Bei Licht und Farbe großer Gewinn – „Auto“ neu abgestimmt:** Das alte Auto machte Fotos zu hell, zu flach und zu bunt. Mittelwerte an 234 gewöhnlichen Fotos (OkLab):
+
+| | mittlere Helligkeit | Kontrast | Farbe |
+|---|---|---|---|
+| fertige Vorbilder | 0,562 | 0,188 | 0,045 |
+| unbearbeitet | 0,577 | 0,197 | 0,040 |
+| altes Auto | 0,606 | 0,178 | 0,054 |
+| **neues Auto** | 0,557 | 0,192 | 0,047 |
+
+  - Jetzt: Schatten nur halb so stark aufhellen, etwas dunkler, mehr Kontrast, weniger Buntheit, warme Lichter. Bei dunklen Szenen wird das abgeschwächt (`dim`). Am Wasser wird der Himmel nicht mehr türkis.
+  - **Blind, 32 ungesehene Ausschnitte der App: 20 besser, 2 schlechter, 10 gleich.** Danach kam `dim` dazu. 44 gemischte Fotos (Menschen, Nacht, Blumen, drinnen, Daniels eigene): 11 besser, 3 schlechter, 30 gleich, zwei der drei am Wasser, das danach geändert wurde.
+  - **Reihenfolge:** Bei Schnee steht jetzt Auto vor Klar (6 besser, 0 schlechter, 8 gleich). Himmel (4 / 2 / 8) und trüber Tag (4 / 4 / 2) bleiben.
+  - **Mitteldunkle Fotos:** Die Tests zeigten, dass Auto dort fast nichts mehr tat. Seitdem hebt es sie leicht an (+0,05 Belichtung, blind 6 besser, 1 schlechter, 17 gleich). Mehr Kontrast bei Menschen und drinnen wurde verworfen (0 besser, 2 schlechter, 16 gleich).
+  - Die Testgrenze „Auto ist deutlich anders als das Original“ sank dabei von 0,05 auf 0,04. An echten Fotos verändert das neue Auto im Mittel so viel wie das alte (0,044 zu 0,045).
+  - Vorbild-Wert aller 234 Fotos: altes Auto +0,26, neues +0,36. Blind bewertet hat nur Claude, nicht Daniel.
+  - **Vorsicht mit dem Messwert:** Er liebt „Kino“ (+0,81), das macht Weiß aber sichtbar gelb. Darum immer auch mit Augen prüfen.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -268,6 +289,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 2.8: „Auto“ an fertigen Fotografen-Fotos ausgerichtet (dunkler, mehr Kontrast, ruhigere Farben), bei Schnee steht Auto vorn. Schon mit Auto bearbeitete Fotos sehen beim nächsten Öffnen etwas anders aus. Alle 221 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.7: Der erste „andere Vorschlag“ ist jetzt ein Fernblick, ein enger Ausschnitt aus der Weite. Alle 220 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.6: gleiche Vorschläge, ein Drittel schneller, und das Ultraweit schaltet früher um. Alle 219 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 2.5: zweiter Blick durchs Ultraweit, wenn der normale kein klares Motiv zeigt. Alle 218 Tests grün. Auf dem Gerät noch nicht geprüft, vor allem: wie lange beide Suchen zusammen dauern und wie sich das Umschalten der Linse anfühlt.

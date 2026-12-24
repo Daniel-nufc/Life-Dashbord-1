@@ -49,7 +49,9 @@ class LookTest {
     fun `Auto ist deutlich anders als das Original`() {
         for (dim in listOf(1f, 0.6f, 0.3f)) {
             val img = scene(dim)
-            assertTrue(distance(img.pixels, develop(Look.AUTO, img)) > 0.05f, "Helligkeit $dim")
+            val d = distance(img.pixels, develop(Look.AUTO, img))
+            // 0.02 sieht man gerade so. An 117 echten Fotos lagen altes und neues Auto im Mittel bei 0.045
+            assertTrue(d > 0.04f, "Helligkeit $dim: $d")
         }
     }
 
@@ -68,6 +70,22 @@ class LookTest {
         val dusk = bands(0xF09A50, 0x7A86B0, 0x1C2418)
         assertEquals(Mood.GOLDEN, Look.traits(dusk).mood)
         assertTrue(labAt(develop(Look.AUTO, dusk), 15)[2] > 0.08f)
+    }
+
+    @Test
+    fun `Auto macht ein normal helles Foto nicht heller und nicht flacher`() {
+        // Verlauf von dunklem Boden zu hellem Himmel, wie ein Handyfoto bei Tag
+        val img = RgbImage(240, 320, IntArray(240 * 320) { i -> (60 + (319 - i / 240) * 180 / 319).let { (0xFF shl 24) or (it shl 16) or (it shl 8) or it } })
+        fun light(px: IntArray) = px.map { val o = FloatArray(3); Ok.fromRgb(it, o); o[0] }.sorted()
+        val before = light(img.pixels)
+        for (m in Mood.entries) {
+            val after = light(img.pixels.copyOf().also { Developer(Look.AUTO, img, 240, 320, mood = m).apply(it, 0) })
+            fun List<Float>.at(p: Float) = this[(size * p).toInt()]
+            assertTrue(after.at(0.5f) < before.at(0.5f) + 0.02f, "$m heller: ${before.at(0.5f)} -> ${after.at(0.5f)}")
+            // Menschen und Räume bleiben mit Absicht sanfter: mehr Kontrast war dort im Blindvergleich nicht besser
+            val soft = if (m == Mood.PEOPLE || m == Mood.INDOOR) 0.05f else 0.03f
+            assertTrue(after.at(0.9f) - after.at(0.1f) > before.at(0.9f) - before.at(0.1f) - soft, "$m flacher")
+        }
     }
 
     @Test

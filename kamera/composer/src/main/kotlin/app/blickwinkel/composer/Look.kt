@@ -212,82 +212,89 @@ enum class Look(val title: String, internal val grade: Grade?) {
          * Stellt den Auto-Look passend zum Foto zusammen. Warm wird es nur, wo das Licht wirklich warm war:
          * Abendsonne bleibt golden, blauer Himmel klar, Schnee und Nebel kühl, Essen und Räume bekommen echtes Weiß.
          * [mood]: was die KI im Foto erkannt hat; ohne sie wird nur aus den Farben geraten.
+         *
+         * Abgestimmt auf 975 fertige Fotografen-Fotos: Die sind dunkler, kontrastreicher und weniger bunt als ein aufgehelltes
+         * Handyfoto, mit warmen Lichtern. Also Schatten nur wenig aufhellen, siehe README, „Vorbilder“.
          */
         fun autoGrade(img: RgbImage, mood: Mood? = null): Grade {
             val t = traits(img)
             val flat = t.flat
             val dull = t.dull
+            // Was schon im Schatten liegt, soll nicht noch dunkler werden
+            val dim = ((0.52f - t.light) / 0.17f).coerceIn(0f, 1f)
             val base = Grade(
-                exposure = 0.02f, contrast = 0.26f + 0.16f * flat, shadows = 0.55f, highlights = 0.60f,
-                clarity = 0.38f + 0.15f * flat, saturation = 1.04f, vibrance = 0.40f + 0.25f * dull, vignette = 0.12f, glow = 0.08f, neutral = 0.35f,
+                exposure = -0.03f + 0.04f * dim, contrast = 0.34f + 0.16f * flat - 0.06f * dim, shadows = 0.28f + 0.24f * dim, highlights = 0.60f,
+                clarity = 0.38f + 0.15f * flat, saturation = 1.04f, vibrance = 0.24f + 0.20f * dull, lightTint = Tint(62f, 0.022f), vignette = 0.20f, glow = 0.08f, neutral = 0.35f,
             )
-            return when (mood ?: t.mood) {
+            val grade = when (mood ?: t.mood) {
                 // Nacht: Lampen bernsteinfarben, Schatten tiefblau
                 Mood.NIGHT -> base.copy(
-                    shadows = 0.65f, contrast = 0.30f, warmth = -0.004f, shadowTint = Tint(258f, 0.040f), lightTint = Tint(62f, 0.020f), glow = 0.35f, neutral = 0.45f,
+                    shadows = 0.42f, contrast = 0.38f, warmth = -0.004f, shadowTint = Tint(258f, 0.044f), lightTint = Tint(62f, 0.040f), glow = 0.35f, neutral = 0.45f,
                     // Gelbes Laternenlicht wird ruhiger, violettes Bildrauschen verschwindet
                     hues = listOf(HueShift(98f, 34f, -14f, 0.72f), HueShift(305f, 28f, -20f, 0.45f)),
                 )
                 // Sonnenauf- und -untergang: glühend warmer Himmel, Schatten violett
                 Mood.GOLDEN -> base.copy(
-                    warmth = 0.012f, saturation = 1.12f, shadowTint = Tint(285f, 0.024f), lightTint = Tint(56f, 0.028f), glow = 0.30f, neutral = 0f,
+                    warmth = 0.012f, saturation = 1.12f, shadowTint = Tint(285f, 0.028f), lightTint = Tint(56f, 0.038f), glow = 0.30f, neutral = 0f,
                     // Gelbes Licht wird golden statt grünlich, Wiesen bleiben grün
                     hues = listOf(HueShift(98f, 20f, -20f, 1.10f), HueShift(138f, 24f, -3f, 0.95f)),
                 )
                 // Blauer Himmel: klar und tief, Wolken bleiben weiß, Grün bleibt grün
                 Mood.SKY -> base.copy(
-                    saturation = 1.08f, shadowTint = Tint(245f, 0.010f), neutral = 0f, vignette = 0.06f,
+                    saturation = 1.06f, shadowTint = Tint(245f, 0.012f), lightTint = Tint(62f, 0.014f), neutral = 0f, vignette = 0.14f,
                     // Tiefes Handy-Blau kippt sonst ins Violette
                     hues = listOf(HueShift(250f, 40f, 0f, 1.10f, -0.05f), HueShift(285f, 24f, -16f, 0.95f), HueShift(125f, 32f, 6f, 0.95f)),
                 )
                 // Meer und See: Türkis
                 Mood.WATER -> base.copy(
-                    exposure = 0.05f, shadowTint = Tint(205f, 0.018f), neutral = 0.1f, vignette = 0f, glow = 0.12f,
-                    hues = listOf(HueShift(245f, 45f, -20f, 1.12f, 0.01f)),
+                    exposure = 0f, shadowTint = Tint(205f, 0.022f), lightTint = Tint(62f, 0.014f), neutral = 0.1f, vignette = 0.10f, glow = 0.12f,
+                    hues = listOf(HueShift(245f, 45f, -10f, 1.06f)),
                 )
                 // Viel Grün: sattes, frisches Grün statt Gelbstich
                 Mood.GREEN -> base.copy(
-                    warmth = -0.002f, shadowTint = Tint(180f, 0.016f), lightTint = Tint(110f, 0.006f), neutral = 0.2f,
+                    warmth = -0.002f, shadowTint = Tint(180f, 0.018f), lightTint = Tint(80f, 0.022f), neutral = 0.2f,
                     hues = listOf(HueShift(116f, 32f, 7f, 1.0f, -0.02f)),
                 )
                 // Herbst: Laub glüht, der Rest bleibt kühl
                 Mood.AUTUMN -> base.copy(
-                    warmth = -0.002f, shadowTint = Tint(235f, 0.022f), lightTint = Tint(70f, 0.010f), neutral = 0.2f,
+                    warmth = -0.002f, shadowTint = Tint(235f, 0.026f), lightTint = Tint(70f, 0.030f), neutral = 0.2f,
                     hues = listOf(HueShift(80f, 32f, -16f, 1.20f), HueShift(130f, 28f, 0f, 0.72f, -0.02f)),
                 )
                 // Schnee: helles Weiß mit kühlen Schatten
                 Mood.SNOW -> base.copy(
-                    exposure = 0.07f, warmth = -0.010f, shadowTint = Tint(248f, 0.030f), neutral = 0.5f, vignette = 0f, glow = 0.15f,
+                    exposure = 0.03f, warmth = -0.008f, shadowTint = Tint(248f, 0.034f), lightTint = Tint(62f, 0.010f), neutral = 0.5f, vignette = 0.08f, glow = 0.15f,
                 )
                 // Trüber Tag: Stimmung statt falscher Sonne
                 Mood.GREY -> base.copy(
-                    exposure = -0.02f, warmth = -0.010f, saturation = 0.88f, vibrance = 0.20f, shadowTint = Tint(225f, 0.028f), neutral = 0.3f, vignette = 0.24f,
+                    exposure = -0.05f, warmth = -0.008f, saturation = 0.88f, vibrance = 0.15f, shadowTint = Tint(225f, 0.034f), lightTint = Tint(62f, 0.030f), neutral = 0.3f, vignette = 0.28f,
                     hues = listOf(HueShift(130f, 36f, 6f, 0.70f, -0.02f), HueShift(50f, 26f, 0f, 1.20f)),
                 )
                 // Menschen: sanft, natürliche Haut
                 Mood.PEOPLE -> base.copy(
-                    contrast = 0.20f, clarity = 0.20f, warmth = 0.004f, vibrance = 0.25f, shadowTint = Tint(230f, 0.012f), lightTint = Tint(60f, 0.008f), glow = 0.18f, neutral = 0.5f,
+                    exposure = -0.01f, contrast = 0.26f, shadows = 0.36f, clarity = 0.20f, warmth = 0.002f, vibrance = 0.18f, shadowTint = Tint(230f, 0.015f), lightTint = Tint(60f, 0.020f), glow = 0.18f, neutral = 0.5f,
                 )
                 // Drinnen: Lampenlicht herausrechnen, Weiß wird weiß, Holz bleibt warm
                 Mood.INDOOR -> base.copy(
-                    exposure = 0.06f, contrast = 0.22f + 0.10f * flat, clarity = 0.30f, shadows = 0.65f, neutral = 0.70f, vibrance = 0.30f, shadowTint = Tint(240f, 0.010f),
+                    exposure = 0.02f, contrast = 0.30f + 0.10f * flat, clarity = 0.30f, shadows = 0.42f, neutral = 0.70f, vibrance = 0.20f, shadowTint = Tint(240f, 0.013f), lightTint = Tint(62f, 0.014f),
                 )
                 // Essen: weiße Teller, frisches Grün, satte Rottöne
                 Mood.FOOD -> base.copy(
-                    exposure = 0.08f, clarity = 0.42f, neutral = 0.75f, warmth = 0.004f, vignette = 0.10f,
+                    exposure = 0.04f, shadows = 0.36f, clarity = 0.42f, neutral = 0.75f, warmth = 0.003f, lightTint = Tint(62f, 0.008f), vignette = 0.16f,
                     hues = listOf(HueShift(45f, 28f, 0f, 1.12f), HueShift(125f, 30f, 6f, 1.05f)),
                 )
                 // Blüten leuchten, das Drumherum tritt zurück
                 Mood.FLOWER -> base.copy(
-                    exposure = 0.08f, contrast = 0.20f, neutral = 0.4f, glow = 0.25f, vignette = 0.10f, shadowTint = Tint(200f, 0.014f),
+                    exposure = 0.03f, contrast = 0.28f, neutral = 0.4f, glow = 0.25f, vignette = 0.16f, shadowTint = Tint(200f, 0.017f), lightTint = Tint(62f, 0.014f),
                     hues = listOf(HueShift(128f, 34f, 10f, 0.70f), HueShift(350f, 45f, 0f, 1.12f)),
                 )
                 // Stadt: klar mit kühlen Schatten
                 Mood.CITY -> base.copy(
-                    warmth = -0.003f, shadowTint = Tint(235f, 0.026f), lightTint = Tint(65f, 0.010f), neutral = 0.45f, vignette = 0.18f,
+                    warmth = -0.003f, shadowTint = Tint(235f, 0.030f), lightTint = Tint(65f, 0.032f), neutral = 0.45f, vignette = 0.24f,
                     hues = listOf(HueShift(130f, 35f, 4f, 0.82f)),
                 )
             }
+            // Mitteldunkle Fotos hebt jede Stimmung etwas an, sonst bleiben sie düster
+            return grade.copy(exposure = grade.exposure + 0.05f * ((0.58f - t.light) / 0.08f).coerceIn(0f, 1f))
         }
     }
 }
