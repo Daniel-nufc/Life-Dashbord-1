@@ -295,10 +295,17 @@ class ScreenshotTest {
         var left = 0
         val uri = android.net.Uri.parse("content://double/1")
         fun room() = Darkroom(photo, null, PhotoStore.Info("", java.util.Date(0)))
+        val gallery = FakeGallery()
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(android.provider.MediaStore.AUTHORITY, gallery.apply { attachInfo(rule.activity, android.content.pm.ProviderInfo().apply { authority = android.provider.MediaStore.AUTHORITY }) })
+        fun keep(c: android.content.Context, b: Bitmap): android.net.Uri {
+            saved += b
+            gallery.items += FakeGallery.Item(saved.size.toLong(), File(c.cacheDir, "d${saved.size}.jpg"), "Pictures/Blickwinkel/", 0)
+            return android.net.Uri.parse("content://media/external/images/media/${saved.size}")
+        }
         var none by mutableStateOf(false)
         rule.show {
-            if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t }, first = uri) { left++ }
-            else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t }) { left++ }
+            if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, ::keep, { _, t -> said = t }, first = uri) { left++ }
+            else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, ::keep, { _, t -> said = t }) { left++ }
         }
         rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("73_doppelbelichtung")

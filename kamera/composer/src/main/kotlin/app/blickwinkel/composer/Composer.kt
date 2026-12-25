@@ -509,20 +509,9 @@ class Composer(private val models: Models) {
             val whole = format.cut(img.width, img.height, 0f, 0f, zoom)
             fun place(center: Float, size: Float) = if (size > 0.999f) 0f else ((center - size / 2) / (1 - size) * 2 - 1).coerceIn(-1f, 1f)
             val y = place(f.centerY, whole.height)
-            var x = place(f.centerX, whole.width)
-            var cut = format.cut(img.width, img.height, x, y, zoom)
+            val x = place(f.centerX, whole.width)
+            val cut = format.cut(img.width, img.height, x, y, zoom)
             if (out.any { it.second.nested(cut) > SAME_PLACE }) continue
-            // Das Quadrat ist breiter als der hochkante Fund. Er bleibt ganz drin, die KIs entscheiden, auf welcher Seite die Luft dazukommt
-            val air = whole.width - f.width
-            if (air > 0.02f) {
-                val at = (0..SIDES).map { i -> place(f.centerX + air * (i / SIDES.toFloat() - 0.5f), whole.width) }.distinct()
-                val cuts = at.map { format.cut(img.width, img.height, it, y, zoom) }
-                val taste = models.taste(img, cuts)
-                val beauty = models.beauty(img, cuts)
-                val best = at.indices.maxBy { TASTE_WEIGHT * taste[it] + BEAUTY_WEIGHT * beauty[it] }
-                x = at[best]
-                cut = cuts[best]
-            }
             val t = traitsOf(img.resample(cut, 300, 400))
             val mood = when (s.motif) {
                 Motif.FOOD -> Mood.FOOD
@@ -834,8 +823,6 @@ class Composer(private val models: Models) {
         /** So viele Lagen, eine weniger als probiert werden, siehe [fit]. */
         const val FIT_STEPS = 10
 
-        /** Ebenso für die Seitenluft in [finds]. */
-        const val SIDES = 4
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */
         const val HALF = 1.5f
