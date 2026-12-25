@@ -384,6 +384,27 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 - Darum: Gold statt Drittel in `rate`, Abzug für unruhigen Rand mehr als verdoppelt (`EDGE`), Linien nur als kleiner Bonus. Die Gestaltungs-KI (`beauty`) vergleicht verschiedene Stellen, für den genauen Rahmen taugt sie kaum (0,17).
 - Hilfslinien (Werkzeuge, merkt sich die Wahl): Goldener Schnitt, Spirale (dreht sich zum Motiv), Diagonalen, Drittel, aus. Ist der Ausschnitt bereit, zeichnen sich gefundene Linien kurz als dünne Striche ein und verschwinden wieder. Seit 2.4 gibt es im Bild **keine Pfeile** mehr: Daniel fand den Pfeil neben dem Rahmen komisch. Beim Führen gibt es nur Rahmen, Ring, Punkt und einen Satz Text; jede Zutat mehr muss sich rechtfertigen.
 
+### 3.8: Runde mit sechs Prüfern
+
+Sechs Prüfer sind die ganze App durchgegangen (Galerie, Editor, Kamera, mehrere Fotos, Algorithmus, Oberfläche), ein siebter danach die Korrekturen. Rund 60 Funde, alle behoben. Der schwerste steckte in einer Korrektur selbst: Bei gewähltem Format ließ sich der Ausschnitt nicht mehr verschieben.
+
+Gemessen wurde blind an gewöhnlichen Fotos, von einem Bewerter („besser“ = neue Fassung):
+
+| Idee | besser | schlechter | gleich | Entscheidung |
+|---|---|---|---|---|
+| Fernblick nachrücken: der enge Ausschnitt wird am Ende noch fein verschoben (Note des Netzes: 40 besser, 5 schlechter) | 17 | 4 | – | **behalten**, dazu 4 neue gute |
+| Fernblick auf gleichmäßigem Raster, mit verschiedenen Stellen in der engeren Wahl (nur Note des Netzes) | 92 | 93 | – | verworfen |
+| Nur die verschiedenen Stellen in der engeren Wahl (nur Note) | 23 | 33 | – | verworfen |
+| Sechs statt vier Kandidaten in der engeren Wahl (nur Note) | 1 | 4 | – | verworfen |
+| Im Foto suchen: Quadrat innerhalb des Fundes | 8 | 12 | – | verworfen |
+| Im Foto suchen: die KI wählt, auf welcher Seite Luft dazukommt | 4 | 3 | 6 | verworfen, kein klarer Gewinn, kostet Zeit |
+| Dunkle Fotos vor der Suche aufhellen (85 sehr dunkle, 15 anders) | 1 | 3 | 11 | verworfen |
+| Große Motive genau mittig zur Wahl stellen | 4 | 4 | 8 | verworfen |
+| Gegenstände und Essen halten den Blick in die 16 Kacheln nicht mehr auf | 0 | 0 | 1 | verworfen, ändert 1 von 225 Fotos |
+
+- **Schlussprobe:** 3.7 gegen 3.8 an 225 nie benutzten Fotos, blind: 46 Ausschnitte sind anders, 15 besser, 5 schlechter, 26 gleich, dazu 3 neue brauchbare. Die Durchschnittsnote (0 bis 4) der geänderten steigt von 3,20 auf 3,47.
+- **Behoben in der Erkennung:** Verdächtige Funde (`Models.believe`) werden je Art geprüft. Vorher konnte falsches Essen im Bild einen echten Vogel daneben mit aussortieren.
+
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
 - **Leute antippen (seit 1.9):** `Bystanders` markiert Leute im Hintergrund, ein Tipp oder „Alle … weg“ putzt sie weg. Wer groß im Bild ist, ihn berührt, auf einem Tier oder Fahrrad sitzt oder in einer Menge steht, wird nie markiert. Gesucht wird erst, wenn man „Putzen“ öffnet, dafür mit dem größeren Netz und 14 Blicken (`PeopleFinder`).
@@ -423,6 +444,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.8: Karussell und Video aus mehreren Fotos, Regler für Motiv, Hintergrund und Himmel, Neigen, Rückgängig, Gleicher Look, Timer, Fotos aus anderen Apps bearbeiten. Rund 60 Fehler behoben, der Fernblick rückt fein nach. Alle 283 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.5: „Feed planen“ (bis zu neun Fotos wie im Profil, ein Look für alle) und weniger halbe Leute am Bildrand. Alle 232 Tests grün. Auf dem Gerät noch nicht geprüft.
