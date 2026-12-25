@@ -117,6 +117,7 @@ import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.Tour
+import app.blickwinkel.composer.Wish
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -154,6 +155,7 @@ data class CameraUi(
     /** Selbstauslöser in Sekunden, 0 = aus, und wie viele davon noch fehlen; 0 = läuft nicht. */
     val timer: Int = 0,
     val count: Int = 0,
+    val wish: Wish = Wish.ALL,
 )
 
 enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTLINE("Umriss") }
@@ -196,6 +198,8 @@ class CameraActions(
     val search: () -> Unit = {},
     /** Von selbst suchen, sobald das Handy ruhig ist. */
     val auto: (Boolean) -> Unit = {},
+    /** Wonach gesucht wird. */
+    val wish: (Wish) -> Unit = {},
     val settings: () -> Unit = {},
     /** Wann es golden wird: kurz als Text, und die ganze Seite dazu. */
     val gold: () -> String = { "" },
@@ -213,12 +217,21 @@ class CameraActions(
     val last: () -> Unit = {},
 )
 
-private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID, TIMER }
+private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID, TIMER, SEARCH }
 
 /** Selbstauslöser, 0 = aus. */
 val TIMERS = listOf(0, 3, 10)
 
-fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
+val Wish.title get() = when (this) { Wish.ALL -> "Alles"; Wish.LIFE -> "Mensch und Tier"; Wish.DETAIL -> "Details"; Wish.WIDE -> "Weite" }
+
+private val Wish.hint get() = when (this) {
+    Wish.ALL -> "Was am stärksten aussieht, ob klein oder groß."
+    Wish.LIFE -> "Nur Menschen und Tiere. Von selbst sucht die App so lange, bis jemand da ist."
+    Wish.DETAIL -> "Kleine und ferne Dinge, mindestens doppelt herangeholt."
+    Wish.WIDE -> "Viel Umgebung und Himmel, gern mit dem Ultraweit."
+}
+
+fun hintText(hint: Hint, tour: Boolean = false, wish: Wish = Wish.ALL) = when (hint) {
     Hint.POINT -> "Tippe „Suchen“ oder zieh einen Rahmen"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
@@ -230,7 +243,7 @@ fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
     Hint.ALMOST -> "Fast. Punkt in den Kreis"
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
     Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
-    Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"
+    Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else if (wish == Wish.LIFE) "Noch niemand da. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"
     Hint.TAKEN -> "Das hast du schon. Dreh dich weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
@@ -312,6 +325,11 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                         Sheet.GRID -> SheetBox("Hilfslinien", { sheet = Sheet.NONE }, bottom) {
                             OptionRow { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == ui.grid) { actions.grid(g) } } }
                         }
+                        Sheet.SEARCH -> SheetBox("Wonach suchen?", { sheet = Sheet.NONE }, bottom) {
+                            OptionRow { Wish.entries.forEach { w -> Option(w.title, w == ui.wish) { actions.wish(w) } } }
+                            Text(ui.wish.hint, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp), style = Small)
+                            OptionRow { Switch("Von selbst suchen", ui.auto) { actions.auto(!ui.auto) } }
+                        }
                         Sheet.TIMER -> SheetBox("Timer", { sheet = Sheet.NONE }, bottom) {
                             OptionRow { TIMERS.forEach { t -> Option(timerText(t), t == ui.timer) { actions.timer(t) } } }
                             Text("Auch die Lautstärketaste und eine Bluetooth-Fernbedienung lösen aus.", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), style = Small)
@@ -331,7 +349,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         ) { hint ->
             val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
             Text(
-                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                hint?.let { hintText(it, ui.tour != null, ui.wish) } ?: "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                 style = Heading, color = color, textAlign = TextAlign.Center,
             )
         }
@@ -380,7 +398,7 @@ private fun SearchButton(ui: CameraUi, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Canvas(Modifier.size(60.dp)) { searchMark(if (searching) turn else 1f) }
-        Text(if (searching) "Sucht …" else if (ui.view.phase == Phase.IDLE || ui.view.phase == Phase.STEADY) "Suchen" else "Neu suchen", Modifier.padding(top = 4.dp), style = Small, color = Paper, maxLines = 1)
+        Text(if (searching) "Sucht …" else if (ui.view.phase == Phase.IDLE || ui.view.phase == Phase.STEADY) ui.wish.short else "Neu suchen", Modifier.padding(top = 4.dp), style = Small, color = Paper, maxLines = 1)
     }
 }
 
@@ -392,6 +410,9 @@ fun DrawScope.searchMark(part: Float) {
     drawCircle(Soft, 4 * u, Offset(42 * u, 17 * u))
     handStroke(handFrame(Rect(17 * u, 9 * u, 51 * u, 51 * u), 3 * u), part, Yellow, 3.dp)
 }
+
+/** Steht unter dem Knopf, damit man sieht, dass nicht nach allem gesucht wird. */
+private val Wish.short get() = when (this) { Wish.ALL -> "Suchen"; Wish.LIFE -> "Leben suchen"; Wish.DETAIL -> "Details suchen"; Wish.WIDE -> "Weite suchen" }
 
 fun timerText(seconds: Int) = if (seconds == 0) "Aus" else "$seconds Sekunden"
 
@@ -420,7 +441,7 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
         BigTool(Icons.Rounded.Timer, "Timer", if (ui.timer == 0) "Aus" else "${ui.timer} s", ui.timer > 0, w) { open(Sheet.TIMER) }
         BigTool(Icons.Rounded.Grid3x3, "Linien", ui.grid.short, false, w) { open(Sheet.GRID) }
         BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, RAW" else "Eingestellt", ui.pro != Pro(), w) { open(Sheet.PRO) }
-        BigTool(Icons.Rounded.CenterFocusStrong, "Suche", if (ui.auto) "Von selbst" else "Auf Tippen", ui.auto, w) { actions.auto(!ui.auto) }
+        BigTool(Icons.Rounded.CenterFocusStrong, "Suche", if (ui.wish != Wish.ALL) ui.wish.title else if (ui.auto) "Von selbst" else "Auf Tippen", ui.wish != Wish.ALL, w) { open(Sheet.SEARCH) }
     }
     Row(
         Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp).fillMaxWidth().clip(Corner).background(Panel).clickable { leave(actions.light) }.padding(horizontal = 14.dp, vertical = 12.dp),

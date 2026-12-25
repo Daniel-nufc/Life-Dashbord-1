@@ -198,6 +198,12 @@ class GuideTest {
         assertEquals(Hint.LOOK_AROUND, g.update(pose(0f, 0f), t).hint)
         hold(30f, 2000)
         assertTrue(g.wantsSearch(t), "neue Richtung")
+        // Schon oft vergeblich gesucht: an derselben Stelle länger warten, in neuer Richtung nicht
+        g.lookAround(t, pause = 16_000)
+        hold(30f, 10_000)
+        assertFalse(g.wantsSearch(t))
+        hold(0f, 2000)
+        assertTrue(g.wantsSearch(t))
     }
 
     @Test

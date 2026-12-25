@@ -68,8 +68,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Aus einer anderen App geteilte Bilder: zum Bearbeiten, oder eins als Vorbild für eine Pose. */
-class Shared(val images: List<Uri>, val edit: Boolean)
+/** Aus einer anderen App geteilt: Bilder zum Bearbeiten, eins als Vorbild für eine Pose oder ein Video für „Beste Momente“. */
+class Shared(val images: List<Uri>, val edit: Boolean, val film: Boolean = false) {
+    companion object {
+        fun of(intent: Intent): Shared? {
+            val images = when (intent.action) {
+                Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                Intent.ACTION_EDIT -> listOfNotNull(intent.data)
+                else -> return null
+            }
+            val by = intent.component?.className.orEmpty()
+            return if (images.isEmpty()) null else Shared(images, intent.action != Intent.ACTION_SEND || by.endsWith(".Bearbeiten"), by.endsWith(".Momente"))
+        }
+    }
+}
 
 /** Tasten, mit denen man auch ohne den Bildschirm auslöst. [shutter] gibt es nur, solange der Sucher offen ist; false = die Taste behält ihre übliche Wirkung. */
 class Keys {
@@ -109,13 +122,7 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent?) {
         // Aus der Übersicht wieder geöffnet, liefert Android die alte Anfrage noch einmal
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val images = when (intent.action) {
-            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-            Intent.ACTION_EDIT -> listOfNotNull(intent.data)
-            else -> return
-        }
-        if (images.isNotEmpty()) shared += Shared(images, edit = intent.action != Intent.ACTION_SEND || intent.component?.className?.endsWith(".Bearbeiten") == true)
+        Shared.of(intent)?.let { shared += it }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -179,6 +186,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var open by remember { mutableStateOf<Uri?>(null) }
     // Hier gemerkt, damit man nach dem Ansehen eines Fundes wieder bei den Schätzen landet
     var digging by remember { mutableStateOf(false) }
+    // Genauso bei den besten Momenten aus einem Video
+    var filming by remember { mutableStateOf(false) }
+    val hunt = remember { MomentHunt(context.applicationContext, scope, engine::moments) }
     // Beim Filmen für „Langzeit“ ist eine andere Kamera-App vorn. Räumt Android derweil auf, geht es danach trotzdem hier weiter
     var long by rememberSaveable { mutableStateOf(false) }
 
@@ -313,10 +323,19 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (cutting) return@LaunchedEffect
         open = null
         engine.stopSolo()
-        if (s.edit) {
+        if (s.film) {
             page = null
             long = false
             digging = false
+            place = Place.PHOTOS
+            filming = true
+            hunt.start(s.images[0])
+        } else if (s.edit) {
+            page = null
+            long = false
+            digging = false
+            filming = false
+            hunt.stop()
             place = Place.PHOTOS
             val all = s.images.mapNotNull { uri ->
                 try {
@@ -332,7 +351,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             if (all.size < s.images.size) Toast.makeText(context, if (s.images.size == 1) "Das Bild ließ sich nicht öffnen." else "Nicht alle Bilder ließen sich öffnen.", Toast.LENGTH_LONG).show()
             arrivals++
             if (all.size == 1) open = all[0]
-        } else addTemplate(s.images[0])
+        } else {
+            filming = false
+            hunt.stop()
+            addTemplate(s.images[0])
+        }
         onShared()
     }
     // Der Rundumblick legt das Vorbild weg
@@ -424,7 +447,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     if (place == Place.PHOTOS) {
         if (digging) TreasuresRoute(engine::treasure, { open = it }) { digging = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, ::go) }
+        else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, ::go) }
         return
     }
 
@@ -463,7 +487,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.place, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.place, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
@@ -480,6 +504,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 grid = ::changeGrid,
                 search = engine::searchNow,
                 auto = ::changeAuto,
+                wish = engine::changeWish,
                 settings = { page = Page.SETTINGS },
                 gold = { goldText(Instant.now(), city) },
                 light = { page = Page.LIGHT },

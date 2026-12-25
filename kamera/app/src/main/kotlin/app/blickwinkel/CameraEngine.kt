@@ -51,6 +51,7 @@ import app.blickwinkel.composer.Composer
 import app.blickwinkel.composer.Director
 import app.blickwinkel.composer.Eraser
 import app.blickwinkel.composer.FaceReader
+import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
@@ -64,6 +65,8 @@ import app.blickwinkel.composer.LightLevel
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.ModelFiles
+import app.blickwinkel.composer.Moment
+import app.blickwinkel.composer.Moments
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Motion
 import app.blickwinkel.composer.Palette
@@ -78,6 +81,7 @@ import app.blickwinkel.composer.Suggestion
 import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.Tour
+import app.blickwinkel.composer.Wish
 import app.blickwinkel.composer.align
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.coach
@@ -144,6 +148,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var suggestionZoom = 1f
     private var suggestionIndex = 0
     private var scouted: Found? = null
+    /** Wie oft hintereinander nichts vom Gewünschten zu sehen war. */
+    private var misses = 0
     private var scoutCount = 0
     /** Bis hierhin wurden die Vorschläge der letzten Suche schon angesehen. */
     private var seenUpTo = 0
@@ -510,8 +516,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         view = guide.update(r, now)
         if (distant && !holding && !wantFrame.get() && guide.settled(now)) {
             distant = false
-            closer = true
-            wantFrame.set(true)
+            if (wish != Wish.WIDE) {
+                closer = true
+                wantFrame.set(true)
+            }
         }
         // Nach der Zoomfahrt schaut eine andere Linse: auf das Motiv (nicht auf ein Blatt davor) neu scharfstellen
         if (view.phase == Phase.READY && before != Phase.READY) heart.let { h -> focus(h?.first ?: 0.5f, h?.second ?: 0.5f) }
@@ -578,7 +586,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         val result = try {
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
-            composer?.search(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }
+            composer?.search(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format, wish = wish, zoom = zoom) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }
         } catch (e: Exception) {
             log("Suche", e)
             null
@@ -586,7 +594,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val found = result?.list.orEmpty()
         searchedAt = SystemClock.uptimeMillis()
         journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + (if (it.weak) ", schwach" else "") + if (zoom < 0.95f) ", Ultraweit" else "" }.orEmpty())
-        val all = Found(found, r, zoom, search = result?.takeIf { !mirrored && zoom > 0.95f })
+        val all = Found(found, r, zoom, search = result?.takeIf { !mirrored && zoom > 0.95f }, granted = result?.granted != false)
         scope.launch(Dispatchers.Main) {
             if (id == early) {
                 early = -1
@@ -912,8 +920,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** [search]: Daraus lässt sich noch der Fernblick rechnen, sobald etwas angezeigt wird. */
-    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis(), val search: Composer.Search? = null) {
-        fun only(fresh: List<Suggestion>) = Found(fresh, pose, zoom, at, search)
+    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis(), val search: Composer.Search? = null, val granted: Boolean = true) {
+        fun only(fresh: List<Suggestion>) = Found(fresh, pose, zoom, at, search, granted)
         val best get() = list.first()
     }
 
@@ -939,21 +947,31 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val f = all.only(fresh)
         val wide = zoomRange.start
         tour?.let { t ->
-            t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
+            if (f.granted) t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
             tourView = TourView(t.seen, t.names)
             if (t.done) finishTour() else guide.lookAround(now)
             return
         }
         // Das Motiv passt nicht ganz ins Bild oder es gibt nur Umgebung: mit dem Ultraweit noch mal schauen. Wer selbst herangezoomt hat, meint genau das hier
-        if (!widened && f.zoom > wide * 1.1f && (f.best.cutOff || (f.best.wantsWide && canWiden(f.zoom)))) {
+        if (!widened && f.zoom > wide * 1.1f && (f.granted && f.best.cutOff && wish != Wish.DETAIL || (wish == Wish.WIDE || wish == Wish.ALL && f.best.wantsWide) && canWiden(f.zoom))) {
             widened = true
             near = f
             guide.lookWider(now, wide)
             return
         }
         val first = near?.takeIf { widened && now - it.at < NEAR_MS }
-        if (first != null && !f.best.beats(first.best) && keepNear()) return
+        if (first != null && wish != Wish.WIDE && (!f.granted || !f.best.beats(first.best)) && keepNear()) return
         near = null
+        if (!f.granted) {
+            // Niemand zu sehen: von selbst weiter Ausschau halten, auf Knopfdruck das Übliche zeigen
+            if (auto && !insisted) {
+                backToNormal(now)
+                // Bleibt das Handy liegen, sucht es immer seltener: Das spart Akku
+                guide.lookAround(now, pause = (4_000L shl misses++).coerceAtMost(20_000L).also { misses = misses.coerceAtMost(3) })
+                return
+            }
+            message = if (wish == Wish.LIFE) "Hier sehe ich keinen Menschen und kein Tier." else "Hier finde ich kein Detail."
+        }
         val best = scouted?.takeIf { it.best.score > f.best.score } ?: f
         if (auto && !insisted && best.best.weak && scoutCount < MAX_SCOUTS) {
             scouted = best
@@ -964,6 +982,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         scouted = null
         scoutCount = 0
+        misses = 0
         offer(best, first)
     }
 
@@ -971,7 +990,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Kein Motiv im normalen Blick: Der zweite Blick kommt sicher. Also schon jetzt umschalten, während die Vorschläge aus dem ersten noch entstehen. */
     private fun goEarly(id: Int, zoom: Float) {
-        if (id != searchId || guide.phase != Phase.SEARCHING || widened || tour != null || !canWiden(zoom)) return
+        if (id != searchId || guide.phase != Phase.SEARCHING || widened || tour != null || wish == Wish.DETAIL || wish == Wish.LIFE || !canWiden(zoom)) return
         early = id
         widened = true
         guide.lookWider(SystemClock.uptimeMillis(), zoomRange.start)
@@ -983,7 +1002,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val fresh = all.list.filterNot { guide.taken(it, all.pose, all.zoom, now) }
         if (!widened || fresh.isEmpty()) return
         near = all.only(fresh)
-        if (fresh.first().wantsWide) return
+        if (fresh.first().wantsWide || wish == Wish.WIDE) return
         // Doch ein klares Motiv: Das gilt sofort
         searchId++
         wantFrame.set(false)
@@ -1147,6 +1166,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** Von selbst suchen, sobald das Handy ruhig ist? */
+    /** Wonach die Suche schaut. Gilt, bis die App zugeht: Wer morgen wiederkommt, soll nicht rätseln, warum sie nur noch Tiere findet. */
+    var wish by mutableStateOf(Wish.ALL)
+        private set
+
+    fun changeWish(w: Wish) {
+        if (wish == w) return
+        wish = w
+        guide.forget()
+        // Ein selbst gezogener Rahmen bleibt
+        if (tour != null || template != null || capturing || suggestions.isEmpty() && (guide.phase == Phase.GUIDING || guide.phase == Phase.READY)) return
+        restart()
+    }
+
     fun changeAuto(on: Boolean) {
         auto = on
         if (tour != null || template != null) return
@@ -1177,6 +1209,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         stopTour()
         scouted = null
         scoutCount = 0
+        misses = 0
         widened = false
         near = null
         early = -1
@@ -1216,6 +1249,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
     suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {
         checkNotNull(ai()) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+    }
+
+    /** Die besten Einzelbilder eines Videos. */
+    suspend fun moments(film: Footage, step: (Float) -> Unit): List<Moment> = withContext(Dispatchers.Default) {
+        val composer = checkNotNull(ai()) { "Die KI fehlt" }
+        // Die Sperre nur je Bild: Fotografieren geht auch, während ein Video durchsucht wird
+        Moments(composer) { img -> runBlocking { looking.withLock { faces()?.read(img).orEmpty() } } }.find(film, step = step)
     }
 
     /** Welcher Teil eines Fotos in dieses Seitenverhältnis passt; ohne KI die Mitte. */

@@ -61,6 +61,18 @@
                 <data android:scheme="content" android:mimeType="image/*" />
             </intent-filter>
         </activity-alias>
+        <!-- Video aus der Galerie teilen: Die App sucht darin die stärksten Einzelbilder -->
+        <activity-alias
+            android:name=".Momente"
+            android:exported="true"
+            android:label="Beste Momente"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity-alias>
         <!-- Reicht ein fertiges Foto an Instagram und Co. weiter, ohne dass eine Kopie in der Galerie landet -->
         <provider
             android:name="androidx.core.content.FileProvider"

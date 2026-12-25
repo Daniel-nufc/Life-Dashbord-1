@@ -5,8 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.LongShot
 import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.Upright
 import java.io.Closeable
 import kotlin.math.max
 import kotlin.math.min
@@ -68,7 +71,7 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             for (k in i..until) {
                 // Manche Videos haben am Ende weniger Bilder, als sie angeben: Dann zählt das letzte noch einmal, damit die Nummern stimmen
                 val raw = if (some != null) some.getOrNull(picked[k] - from) else video.getFrameAtTime(picked[k] * 1_000_000L / GUESSED_FPS, MediaMetadataRetriever.OPTION_CLOSEST)
-                val b = raw?.let(::upright) ?: checkNotNull(last) { "keine Bilder" }
+                val b = raw?.upright(turn, rawWide) ?: checkNotNull(last) { "keine Bilder" }
                 last = b
                 val f = min(1f, side / max(b.width, b.height).toFloat())
                 val (w, h) = size ?: ((b.width * f).roundToInt() to (b.height * f).roundToInt()).also { size = it }
@@ -78,10 +81,6 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             i = until + 1
         }
     }
-
-    /** Hochkant gefilmt, kommt aber quer heraus: dann von Hand drehen. */
-    private fun upright(b: Bitmap): Bitmap =
-        if (turn % 180 != 0 && b.width != b.height && b.width > b.height == rawWide) Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true) else b
 
     /** In Schritten halbieren, sonst flimmern feine Linien und das Ausrichten wird ungenau. */
     private fun half(b: Bitmap, width: Int): Bitmap {
@@ -102,5 +101,77 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             val step = (use + LongShot.MOST - 1) / LongShot.MOST
             return (0 until use step step).map { start + it }
         }
+    }
+}
+
+/** Hochkant gefilmt, kommt aber quer heraus: dann von Hand drehen. [turn] und [rawWide] stehen im Video. */
+private fun Bitmap.upright(turn: Int, rawWide: Boolean): Bitmap =
+    if (turn % 180 != 0 && width != height && width > height == rawWide) Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(turn.toFloat()) }, true) else this
+
+/** Ein Video zum Nachschlagen an jeder Stelle, für „Beste Momente“. Android liest daraus immer nur ein Bild auf einmal. */
+interface Scan : Footage, Closeable {
+    /** Das Bild in der Größe, die das Video hergibt. */
+    fun full(second: Float): Bitmap?
+
+    /** Dasselbe klein, für die Vorschau: ein 8K-Bild allein braucht über 100 MB. */
+    fun small(second: Float, side: Int): Bitmap?
+
+    /** Wie schief es ist; null = gerade oder nicht sicher. */
+    fun tilt(second: Float): Tilt?
+}
+
+class VideoScan(context: Context, uri: Uri) : Scan {
+    private val video = MediaMetadataRetriever()
+    private val turn: Int
+    private val wide: Int
+    private val high: Int
+    private val tilts = HashMap<Float, Tilt?>()
+    private var closed = false
+    override val seconds: Float
+    override val side get() = max(wide, high)
+
+    init {
+        try {
+            video.setDataSource(context, uri)
+            fun number(key: Int) = video.extractMetadata(key)?.toLongOrNull() ?: 0L
+            seconds = number(MediaMetadataRetriever.METADATA_KEY_DURATION) / 1000f
+            turn = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt()
+            wide = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt()
+            high = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
+            check(seconds > 0 && wide > 0 && high > 0) { "kein Video" }
+        } catch (e: Exception) {
+            video.release()
+            throw e
+        }
+    }
+
+    @Synchronized
+    private fun read(second: Float, side: Int): Bitmap? {
+        check(!closed) { "schon zu" }
+        val at = (second * 1_000_000).toLong()
+        val f = min(1f, side / max(wide, high).toFloat())
+        val b = if (f == 1f) video.getFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST)
+        // Ob Android die Maße vor oder nach dem Drehen meint, ist egal: Es passt das Bild in dieses Quadrat ein
+        else video.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST, side, side)
+        return b?.upright(turn, wide > high)?.let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }
+    }
+
+    override fun full(second: Float) = read(second, Int.MAX_VALUE)
+
+    override fun small(second: Float, side: Int) = read(second, side)
+
+    override fun at(second: Float, side: Int) = read(second, side)?.let(PhotoStore::rgb)
+
+    override fun tilt(second: Float): Tilt? = synchronized(tilts) {
+        if (second !in tilts) tilts[second] = at(second, 800)?.let(Upright::tilt)
+        tilts[second]
+    }
+
+    override fun straight(second: Float, side: Int): RgbImage? = read(second, side)?.let { PhotoStore.rgb(PhotoStore.leveled(it, tilt(second), Edit())) }
+
+    @Synchronized
+    override fun close() {
+        if (!closed) video.release()
+        closed = true
     }
 }

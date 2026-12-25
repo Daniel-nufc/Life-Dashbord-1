@@ -182,7 +182,7 @@ class TogetherTest {
         rule.show {
             when (page) {
                 0 -> ResultScreen(photo, photo, emptyMap(), proposals, Edit(), true, false, "Filter passt zu: Himmel", {}, ResultActions(lean = 8f, delete = {}, zones = Zone.entries))
-                1 -> LibraryScreen(shots, { small }, picked, { picked = it }, null, {}, {}, {}, {}, {})
+                1 -> LibraryScreen(shots, { small }, picked, { picked = it }, null, {}, {}, {}, {}, {}, {})
                 2 -> CameraScreen(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f), CameraActions(gold = { "In 2 Std 10 Min, ab 14:43" })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 3 -> SortScreen(SortUi(Gallery.Access.ALL, rest = List(5) { media }, total = 4210), { photo }, { false }, SortActions())
                 4 -> TrashScreen(List(5) { Gallery.Gone(Uri.parse("content://t/$it"), 4_100_000, 1) }, { small }, {}, {}, {})

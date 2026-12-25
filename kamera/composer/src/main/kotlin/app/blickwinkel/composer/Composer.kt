@@ -68,6 +68,25 @@ data class Suggestion(
     }
 }
 
+/** Wonach gesucht wird, wenn man es der App sagt. [ALL]: was am besten aussieht, ob klein oder groß. */
+enum class Wish {
+    ALL, LIFE, DETAIL, WIDE;
+
+    /** [zoom]: wie nah die Kamera schon dran ist. Bei 3x ist jeder Ausschnitt ein Detail. */
+    internal fun fits(f: Frame, zoom: Float) = when (this) {
+        DETAIL -> f.width <= NARROW * zoom
+        WIDE -> f.width >= BROAD
+        else -> true
+    }
+
+    internal fun fits(s: Subject) = this != LIFE || s.motif == Motif.PERSON || s.motif == Motif.ANIMAL
+
+    private companion object {
+        const val NARROW = 0.5f
+        const val BROAD = 0.6f
+    }
+}
+
 /**
  * Sucht den stärksten Ausschnitt in einer ganz normalen Alltagsszene.
  *
@@ -78,29 +97,31 @@ data class Suggestion(
 class Composer(private val models: Models) {
 
     /** Ergebnis einer Suche. [far] rechnet den Fernblick erst auf Wunsch: Er steht nie vorn, also muss niemand auf ihn warten. */
-    class Search(val list: List<Suggestion>, private val further: () -> Suggestion?) {
+    class Search(val list: List<Suggestion>, /** false = nichts Gewünschtes im Bild, [list] zeigt das Übliche. */ val granted: Boolean, private val further: () -> Suggestion?) {
         fun far(): Suggestion? = if (list.isEmpty()) null else further()
     }
 
     /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
-    fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, scenery: () -> Unit = {}): Search =
-        search(img, maxZoom, count, format, signs = true, scenery)
+    fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f, scenery: () -> Unit = {}): Search =
+        search(img, maxZoom, count, format, signs = true, wish, zoom, scenery)
 
-    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, scenery: () -> Unit = {}): Search {
+    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, wish: Wish = Wish.ALL, zoom: Float = 1f, scenery: () -> Unit = {}): Search {
         var further: () -> Suggestion? = { null }
+        var granted = true
         val list = inLight(img) { clear, segments ->
             val scene = understand(clear, segments, signs)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
-            val usual = suggest(clear, scene, maxZoom, count, format)
-            further = { inLight(img, clear, segments, listOfNotNull(faraway(clear, scene, maxZoom, format, usual))).firstOrNull() }
+            // Niemand da oder zu weit weg für ein Detail: dann eben das Übliche
+            val usual = suggest(clear, scene, maxZoom, count, format, wish, zoom).ifEmpty { granted = false; if (wish == Wish.ALL) emptyList() else suggest(clear, scene, maxZoom, count, format) }
+            if (wish == Wish.ALL || wish == Wish.DETAIL) further = { inLight(img, clear, segments, listOfNotNull(faraway(clear, scene, maxZoom, format, usual))).firstOrNull() }
             usual
         }
-        return Search(list, further)
+        return Search(list, granted, further)
     }
 
     /** Alles auf einmal; mit [far] steht der Fernblick an zweiter Stelle. */
     fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, far: Boolean = false, scenery: () -> Unit = {}): List<Suggestion> {
-        val s = search(img, maxZoom, count, format, scenery)
+        val s = search(img, maxZoom, count, format, scenery = scenery)
         return if (far) s.list.take(1) + listOfNotNull(s.far()) + s.list.drop(1) else s.list
     }
 
@@ -217,7 +238,8 @@ class Composer(private val models: Models) {
         return best.takeIf { it.score > now + CLOSER_GAIN }
     }
 
-    internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC): List<Suggestion> {
+    internal fun suggest(img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f): List<Suggestion> {
+        fun fits(f: Frame) = wish.fits(f, zoom)
         val chosen = mutableListOf<Candidate>()
         val sure = mutableListOf<Candidate>()
         // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, der Geschmack wählt davon aus. Er ist viel schneller als die Gestaltungs-KI.
@@ -232,20 +254,21 @@ class Composer(private val models: Models) {
                 sure += some.take(SURE)
             }
         }
-        val grid = grid(maxZoom).toList()
-        pick(scene.subjects.take(MAX_SUBJECTS).mapIndexed { i, s ->
-            (around(s.box, maxZoom) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) } to if (i == 0) 6 else 4
+        val grid = grid(maxZoom).filter(::fits).toList()
+        pick(scene.subjects.filter(wish::fits).take(MAX_SUBJECTS).mapIndexed { i, s ->
+            (around(s.box, maxZoom).filter(::fits) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) } to if (i == 0) 6 else 4
         }, 0.72f)
         // Feste Plätze für weit, mittel und nah: Die Regeln mögen Dichtes, sonst kämen in Szenen ohne klares Motiv nur starke Zooms in die Endrunde
         val open = grid.map { Candidate(it, null, rate(format.crop(it), scene, null)) }
         val left = CHOSEN - chosen.size
         val seats = left / SEATS
-        pick(listOf(open.filter { it.frame.width >= WIDE } to seats, open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE } to seats, open to left - 2 * seats), 0.62f)
+        if (wish != Wish.LIFE) pick(listOf(open.filter { it.frame.width >= WIDE } to seats, open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE } to seats, open to left - 2 * seats), 0.62f)
         // Endrunde: von jedem Motiv und jeder Entfernung die besten, dann der Reihe nach. Mehr Plätze ändern den Sieger fast nie, kosten aber viel Zeit
         val finalists = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
+        if (finalists.isEmpty()) return emptyList()
 
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
-        val star = scene.subjects.firstOrNull()?.takeIf { it.name != null }
+        val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
         fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else MISSED * max(0f, star.strength - (s?.strength ?: 0.3f))
         val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
         val best = finalists.mapIndexed { i, c ->
@@ -268,7 +291,7 @@ class Composer(private val models: Models) {
             if (seen.any { it.like(impression!!) > TWIN }) continue
             // Lieber nur ein guter Vorschlag als noch zwei mit kahlen Ästen oder leerem Himmel
             if (out.isNotEmpty() && nothing(b.second) && b.first.taste < FILLER) continue
-            val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
+            val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format).takeIf(::fits) ?: b.first.frame) to b.second
             // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
             val next = if (out.any { same(it, fine) }) b else fine
             val up = crowned(next.first.frame, scene, format)?.let { next.first.copy(frame = it) to next.second }
@@ -533,12 +556,31 @@ class Composer(private val models: Models) {
      * Dazu seine Note (0..1) zum Sortieren, null = kein Schatz.
      */
     fun treasure(img: RgbImage, maxZoom: Float): Pair<Proposal, Float>? {
-        // Beide KIs zusammen erkennen ein starkes Foto besser als jede allein
-        fun mark(beauty: Float, taste: Float) = beauty + TASTE_SHARE * taste
         val (best, mark) = finds(img, maxZoom).filter { it.find!!.score >= TREASURE_SCORE }.map { p -> p to p.find!!.let { mark(it.beauty, it.taste) } }.maxByOrNull { it.second }?.takeIf { it.second >= TREASURE } ?: return null
         val all = best.format.cut(img.width, img.height, 0f, 0f, 1f)
         val whole = mark(models.beauty(img, all), models.taste(img, listOf(all))[0])
         return (best to mark).takeIf { mark > whole + if (best.find!!.let { f -> f.name == null && f.motif == Motif.HORIZON }) 0.02f else -0.03f }
+    }
+
+    /** Das ganze Bild im Überblick: wie schön, und wie es wirkt. */
+    class Whole internal constructor(val worth: Float, private val impression: Impression) {
+        fun like(o: Whole) = impression.like(o.impression) > TWIN
+    }
+
+    /** Beide KIs zusammen erkennen ein starkes Foto besser als jede allein. */
+    private fun mark(beauty: Float, taste: Float) = beauty + TASTE_SHARE * taste
+
+    fun whole(img: RgbImage): Whole = models.impressions(img, listOf(Frame.FULL))[0].let { Whole(mark(models.beauty(img, Frame.FULL), it.taste), it) }
+
+    /** Das Beste aus einem einzelnen Videobild: möglichst ganz oder ein Fund darin, wenn der klar schöner ist. Mit Note wie bei [treasure]. */
+    fun moment(img: RgbImage, maxZoom: Float): Pair<Proposal, Float> {
+        val base = propose(img, Format.POST).filter { it.cropZoom <= maxZoom }.ifEmpty { propose(img, Format.POST).take(1) }.distinctBy { Triple(it.cropX, it.cropY, it.cropZoom) }
+        val cuts = base.map { it.format.cut(img.width, img.height, it.cropX, it.cropY, it.cropZoom) }
+        val beauty = models.beauty(img, cuts)
+        val taste = models.taste(img, cuts)
+        val whole = base.indices.map { base[it] to mark(beauty[it], taste[it]) }.maxBy { it.second }
+        val find = finds(img, maxZoom).map { p -> p to p.find!!.let { mark(it.beauty, it.taste) } }.maxByOrNull { it.second }
+        return if (find != null && find.second > whole.second + FIND_LEAD) find else whole
     }
 
     /**
@@ -865,6 +907,8 @@ class Composer(private val models: Models) {
         const val BEHEADED = 3f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f
+        /** So viel schöner muss ein enger Fund in einem Videobild sein als das ganze Bild. */
+        const val FIND_LEAD = 0.03f
         const val LIFE_BEAUTY = 0.45f
         /** Weitere Vorschläge ohne klares Motiv müssen dem Geschmack mindestens so gut gefallen. */
         const val FILLER = -0.7f

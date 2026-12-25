@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Collage
@@ -86,6 +88,15 @@ private fun DrawScope.gridMark() {
     val gap = size.width * 0.08f
     val w = (size.width - 2 * gap) / 3
     for (i in 0 until 9) drawRect(if (i == 4) Yellow else Soft, Offset((i % 3) * (w + gap), (i / 3) * (w + gap)), Size(w, w))
+}
+
+/** Ein Streifen Film, das mittlere Bild gelb. */
+private fun DrawScope.filmMark() {
+    val w = size.width
+    val h = size.height
+    drawRect(Soft, Offset(0f, h * 0.12f), Size(w, h * 0.76f))
+    for (i in 0 until 5) for (y in floatArrayOf(0.17f, 0.76f)) drawRect(Panel, Offset(w * (0.06f + 0.2f * i), h * y), Size(w * 0.09f, h * 0.07f))
+    for (i in 0 until 3) drawRect(if (i == 1) Yellow else Panel, Offset(w * (0.06f + 0.31f * i), h * 0.31f), Size(w * 0.26f, h * 0.38f))
 }
 
 /** Was sich mit ausgewählten Fotos machen lässt, und mit wie vielen. Oben entsteht etwas Neues, unten ändert sich etwas an ihnen. */
@@ -130,6 +141,7 @@ fun LibraryScreen(
     onImport: () -> Unit,
     onTogether: (Together) -> Unit,
     onTreasures: () -> Unit,
+    onMoments: () -> Unit,
     go: (Place) -> Unit,
     /** Ändert sich, wenn Vorschaubilder neu entstehen müssen. */
     version: Int = 0,
@@ -146,7 +158,16 @@ fun LibraryScreen(
         if (picked == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
             // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
             Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
-            if ((shots?.size ?: 0) > 1) Way("Mehrere zusammen", "Als Karussell, Video, Collage oder Feed", { gridMark() }) { onPicked(emptyList()) }
+            Way("Beste Momente", "Die stärksten Bilder aus einem Video", { filmMark() }, onMoments)
+        }
+        // Flach gehalten, damit darunter noch viele Fotos Platz haben
+        if (picked == null && (shots?.size ?: 0) > 1) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp).clip(Corner).background(Panel).clickable(role = Role.Button) { onPicked(emptyList()) }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+        ) {
+            Canvas(Modifier.size(22.dp)) { gridMark() }
+            Text("Mehrere zusammen", style = Label, fontSize = 16.sp, maxLines = 1)
+            Text("Karussell, Video, Collage", Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(

@@ -73,6 +73,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     private var scoutFrom: FloatArray? = null
     private var scoutSince = 0L
     private var patient = false
+    private var pause = SCOUT_MS
     private var sideways: Boolean? = null
     private var outSince = -1L
     private var almost = false
@@ -109,8 +110,9 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         go(Phase.SEARCHING, nowMs)
     }
 
-    /** Hier gibt es nichts Starkes: weiterschwenken lassen und in einer neuen Richtung wieder suchen. */
-    fun lookAround(nowMs: Long, taken: Boolean = false) {
+    /** Hier gibt es nichts Starkes: weiterschwenken lassen und in einer neuen Richtung wieder suchen, in derselben erst nach [pause]. */
+    fun lookAround(nowMs: Long, taken: Boolean = false, pause: Long = if (taken) PATIENT_MS else SCOUT_MS) {
+        this.pause = pause
         go(Phase.IDLE, nowMs)
         patient = taken
         scoutFrom = lastR?.copyOf()
@@ -204,7 +206,7 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
         val waiting = phase == Phase.STEADY || (phase == Phase.IDLE && auto)
         val from = scoutFrom
         val now = lastR
-        if (from != null && now != null && angle(from, now) < SCOUT_DEGREES && nowMs - scoutSince < (if (patient) PATIENT_MS else SCOUT_MS)) return false
+        if (from != null && now != null && angle(from, now) < SCOUT_DEGREES && nowMs - scoutSince < pause) return false
         return waiting && steadySince >= 0 && nowMs - steadySince > STEADY_MS
     }
 

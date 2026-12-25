@@ -48,6 +48,7 @@ import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tip
+import app.blickwinkel.composer.Wish
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.withAuto
 import app.blickwinkel.composer.Motif
@@ -839,7 +840,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, timer = { ui = ui.copy(timer = it) },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, wish = { ui = ui.copy(wish = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, timer = { ui = ui.copy(timer = it) },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -864,7 +865,14 @@ class ScreenshotTest {
         tools.tap()
         shot("23_werkzeuge")
         rule.onNodeWithContentDescription("Suche").tap()
+        rule.onNodeWithText("Von selbst suchen").tap()
         assertFalse(ui.auto)
+        rule.onNodeWithText("Details").tap()
+        assertEquals(Wish.DETAIL, ui.wish)
+        shot("23b_wonach")
+        rule.onNodeWithText("Fertig").tap()
+        rule.onNodeWithText("Details suchen").assertExists()
+        tools.tap()
         rule.onNodeWithContentDescription("Linien").tap()
         rule.onNodeWithText("Goldene Spirale").tap()
         assertEquals(Grid.SPIRAL, ui.grid)
@@ -983,7 +991,7 @@ class ScreenshotTest {
         var picked by mutableStateOf<List<Shot>?>(null)
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<Pair<Together, List<Shot>>>()
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}) }
         shot("22_bibliothek")
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()

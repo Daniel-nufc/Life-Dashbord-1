@@ -4,7 +4,12 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -28,5 +33,21 @@ class StartTest {
     fun `App kann nicht ins Internet`() {
         val info = rule.activity.packageManager.getPackageInfo(rule.activity.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
         assertFalse("android.permission.INTERNET" in info.requestedPermissions.orEmpty())
+    }
+
+    @Test
+    fun `geteilt wird nach dem gewählten Eintrag verstanden`() {
+        val one = Uri.parse("content://fremd/1")
+        fun sent(by: String, action: String = Intent.ACTION_SEND) = Intent(action).setClassName("app.blickwinkel", "app.blickwinkel.$by").putExtra(Intent.EXTRA_STREAM, one)
+        with(Shared.of(sent("Momente"))!!) { assertTrue(film && !edit && images == listOf(one)) }
+        with(Shared.of(sent("Bearbeiten"))!!) { assertTrue(edit && !film) }
+        with(Shared.of(sent("MainActivity"))!!) { assertTrue(!edit && !film) }
+        assertNull(Shared.of(Intent(Intent.ACTION_MAIN)))
+        assertNull(Shared.of(Intent(Intent.ACTION_SEND)))
+        // Das Handy bietet „Beste Momente“ nur bei Videos an
+        val pm = rule.activity.packageManager
+        fun offered(type: String) = pm.queryIntentActivities(Intent(Intent.ACTION_SEND).setType(type), PackageManager.ResolveInfoFlags.of(0)).map { it.activityInfo.name.substringAfterLast('.') }
+        assertEquals(listOf("Momente"), offered("video/mp4"))
+        assertFalse("Momente" in offered("image/jpeg"))
     }
 }

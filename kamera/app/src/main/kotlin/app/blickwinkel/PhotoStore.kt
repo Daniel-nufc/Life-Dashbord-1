@@ -264,15 +264,20 @@ object PhotoStore {
     fun lying(width: Int, height: Int, tilt: Tilt?, e: Edit): Tilt = (tilt ?: Tilt.unknown(width, height)).wanted(e.straight, e.upright, if (e.flip) -e.tilt else e.tilt)
 
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
-    suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {
-        val l = tilt?.let(Leveling::of) ?: return@withContext src
+    suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) { straightened(src, tilt) }
+
+    /** Wie [level], ohne den Thread zu wechseln. */
+    fun leveled(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straightened(src, lying(src.width, src.height, tilt, e))
+
+    private fun straightened(src: Bitmap, tilt: Tilt?): Bitmap {
+        val l = tilt?.let(Leveling::of) ?: return src
         val w = (src.width * l.scale).roundToInt()
         val h = (src.height * l.scale).roundToInt()
         val from = FloatArray(8) { l.corners[it] * (if (it % 2 == 0) src.width else src.height) }
         val to = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
         val m = Matrix()
-        if (!m.setPolyToPoly(from, 0, to, 0, 4)) return@withContext src
-        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG)) }
+        if (!m.setPolyToPoly(from, 0, to, 0, 4)) return src
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG)) }
     }
 
     private fun tilts(context: Context) = context.getSharedPreferences("tilt", Context.MODE_PRIVATE)
@@ -497,8 +502,8 @@ object PhotoStore {
     fun filmFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "langzeit.mp4")
 
     /** Wie eine eigene Aufnahme: steht unter „Fotos“ und lässt sich dort bearbeiten. */
-    suspend fun saveShot(context: Context, bitmap: Bitmap): Uri =
-        insert(context, "Blickwinkel_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())}_Langzeit") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+    suspend fun saveShot(context: Context, bitmap: Bitmap, kind: String = "Langzeit"): Uri =
+        insert(context, "Blickwinkel_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.GERMANY).format(Date())}_$kind") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
 
     /** Kopie eines geteilten Fotos, dem Namen nach eine eigene Aufnahme. Ein JPEG bleibt Byte für Byte gleich. */
     suspend fun adopt(context: Context, uri: Uri): Uri {

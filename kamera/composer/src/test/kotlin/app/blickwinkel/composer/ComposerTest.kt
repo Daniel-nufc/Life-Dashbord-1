@@ -32,6 +32,21 @@ class ComposerTest {
     }
 
     @Test
+    fun `sucht, was man sich wünscht, und sagt, wenn es fehlt`() = loadModels().use { m ->
+        val c = Composer(m)
+        val near = c.search(cliff(), wish = Wish.DETAIL)
+        assertTrue(near.granted && near.list.isNotEmpty() && near.list.all { it.frame.width <= 0.5f }, "Details sind nah: ${near.list.map { it.frame }}")
+        assertTrue(c.search(cliff(), 2f, wish = Wish.DETAIL, zoom = 3f).granted, "Wer schon dreifach zoomt, sieht nur Details")
+        val wide = c.search(cliff(), wish = Wish.WIDE)
+        assertTrue(wide.granted && wide.list.isNotEmpty() && wide.list.all { it.frame.width >= 0.6f }, "Weite bleibt weit: ${wide.list.map { it.frame }}")
+        assertEquals(null, wide.far())
+        // Kein Mensch, kein Tier: das Übliche zeigen, aber nicht so tun, als wäre es das
+        val life = c.search(cliff(), wish = Wish.LIFE)
+        assertTrue(!life.granted)
+        assertEquals(c.search(cliff()).list.map { it.frame }, life.list.map { it.frame })
+    }
+
+    @Test
     fun `Ausschnitte bleiben im Bild, auch bei schwarzem Bild`() = loadModels().use { m ->
         val black = RgbImage(300, 400, IntArray(300 * 400) { 0xFF000000.toInt() })
         (Composer(m).suggest(cliff()) + Composer(m).suggest(black)).forEach {
