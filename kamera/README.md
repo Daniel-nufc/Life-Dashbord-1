@@ -430,6 +430,16 @@ Alles blind an gewöhnlichen Fotos und Videos, von einem Bewerter.
 
 - **Ein Prüfer** fand acht Fehler in der neuen Schatzsuche und beim Filmen, alle behoben. Der schwerste: „Anhalten“ konnte ausgerechnet das beste wartende Foto für immer als leer abhaken.
 
+### 4.0: Symmetrisches genau in die Mitte, Ausflüge
+
+Von einem Bewerter, linke und rechte Fassung gemischt. Ganz blind ist das hier nicht: Welche Fassung mittiger steht, sieht man.
+
+- **Spiegelachse** (`Symmetry`): Beim Durchsehen der ersten Vorschläge an 225 gewöhnlichen Fotos fiel auf, dass Altäre, Laternen, Giebel und Schilder oft knapp neben der Mitte standen. Jetzt vergleicht die App die Kantenrichtungen links und rechts und rückt den Rahmen genau auf die Achse, wenn beide Hälften klar zusammenpassen (`ALIKE` 0,8 und `CLEAR` 0,1). Köpfe, Schrift und das Motiv selbst dürfen dabei nicht angeschnitten werden.
+- Zum Einstellen, 450 Fotos: 48 Rahmen anders, davon 29 besser, 2 schlechter, 17 gleich.
+- Schlussprobe mit der fertigen Fassung an 301 Fotos, die dafür unbenutzt waren: 15 Rahmen anders, davon 7 besser, 1 schlechter, 7 gleich. Es betrifft also nur etwa jedes zwanzigste Foto.
+- Beim Bearbeiten fertiger Fotos (`propose`, `fit`) wird nur verschoben, nie enger gemacht. An 225 Fotos ändert das bei `propose` 7 Rahmen: 2 besser, 1 schlechter, 4 gleich. Schadet nicht, bringt dort aber wenig; `fit` ist nicht eigens gemessen.
+- **Ausflüge:** `VARIETY` 0,8 mischt in sechs zusammengestellten Alben (64 bis 105 Fotos, mit künstlichen Serien) besser als 0, ohne schwächere Bilder zu nehmen; 1,6 ändert kaum noch etwas. Nur mit dem Auge beurteilt, echte Alben fehlten. Dauer auf dem Testrechner rund 0,08 s je Foto, ohne das Laden aus der Galerie.
+
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
 - **Leute antippen (seit 1.9):** `Bystanders` markiert Leute im Hintergrund, ein Tipp oder „Alle … weg“ putzt sie weg. Wer groß im Bild ist, ihn berührt, auf einem Tier oder Fahrrad sitzt oder in einer Menge steht, wird nie markiert. Gesucht wird erst, wenn man „Putzen“ öffnet, dafür mit dem größeren Netz und 14 Blicken (`PeopleFinder`).
@@ -471,7 +481,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
-Version 3.9: „Beste Momente“ aus einem Video, „Wonach suchen?“ in der Kamera, „Schätze suchen“ deutlich schneller. Alle 296 Tests grün. Auf dem Gerät noch nicht geprüft.
+Version 4.0: „Ausflüge“ (aus einem Tag mit vielen Fotos direkt ein Beitrag), Symmetrisches steht genau in der Mitte. Tests laufen gerade. Auf dem Gerät noch nicht geprüft.
 Version 3.8: Karussell und Video aus mehreren Fotos, Regler für Motiv, Hintergrund und Himmel, Neigen, Rückgängig, Gleicher Look, Timer, Fotos aus anderen Apps bearbeiten. Rund 60 Fehler behoben, der Fernblick rückt fein nach. Alle 283 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
