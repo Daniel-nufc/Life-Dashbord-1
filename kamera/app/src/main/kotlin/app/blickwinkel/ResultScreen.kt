@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.FilterFrames
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.WbSunny
@@ -94,6 +95,7 @@ import app.blickwinkel.composer.Bystanders
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Knob
+import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mix
 import app.blickwinkel.composer.MixColor
@@ -136,12 +138,15 @@ class ResultActions(
     val focus: ((Float, Float) -> Unit)? = null,
     /** Gibt es ein Motiv, das allein farbig bleiben kann? */
     val splash: Boolean = false,
+    /** So viel Grad Aufrichten passt zu diesem Foto; null = nichts zu tun oder unbekannt. */
+    val lean: Float? = null,
     val own: OwnFilters = OwnFilters(),
     val wiping: Wiping = Wiping(),
     val hunt: Hunt = Hunt(),
     val video: () -> Unit = {},
     val caption: () -> Unit = {},
     val carousel: () -> Unit = {},
+    val double: () -> Unit = {},
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -184,7 +189,7 @@ fun ResultScreen(
                 Tab.LIGHT -> Knobs(listOf(Knob.Group.LIGHT), listOf("Kurve"), edit, onEdit)
                 Tab.COLOR -> Knobs(listOf(Knob.Group.COLOR), listOf("Mischer", "Einfärben"), edit, onEdit)
                 Tab.EFFECT -> Effects(actions.focus != null, actions.splash, lens, { lens = it }, edit, onEdit)
-                Tab.CROP -> Crop(edit, canStraighten, onEdit)
+                Tab.CROP -> Crop(edit, canStraighten, actions.lean, onEdit)
                 Tab.CLEAN -> Clean(actions.wiping, brush) { brush = it }
                 Tab.BORDER -> Borders(edit, onEdit)
             }
@@ -227,6 +232,7 @@ private fun MoreDialog(actions: ResultActions, onClose: () -> Unit) = AlertDialo
                 }
             }
             line(Icons.Rounded.Title, "Schrift dahinter", "Ein Wort, das hinter deinem Motiv steht", actions.caption)
+            line(Icons.Rounded.Layers, "Doppelbelichtung", "Ein zweites Foto in der Silhouette", actions.double)
             line(Icons.Rounded.ViewCarousel, "Karussell", "Ein Foto auf mehreren Seiten zum Wischen", actions.carousel)
             line(Icons.Rounded.Movie, "Video", "Ausschnitt finden oder 3D-Bewegung", actions.video)
         }
@@ -619,18 +625,20 @@ private fun Split(t: Tune, set: (Tune) -> Unit) {
 }
 
 @Composable
-private fun Crop(edit: Edit, canStraighten: Boolean, onEdit: (Edit) -> Unit) {
+private fun Crop(edit: Edit, canStraighten: Boolean, lean: Float?, onEdit: (Edit) -> Unit) {
     Chips {
         Option("Ganz", edit.format == null) { onEdit(edit.copy(format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)) }
         Format.entries.forEach { f -> Option(f.title, f == edit.format) { onEdit(edit.copy(format = f)) } }
     }
     Chips {
         if (canStraighten) Option("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }
+        if (lean != null) Option("Linien senkrecht", edit.lifted(lean) == lean) { onEdit(edit.copy(upright = if (edit.lifted(lean) == lean) 0f else lean)) }
         // Nach dem Spiegeln läuft die Drehung andersherum
         Option("Drehen", edit.turns != 0) { onEdit(edit.copy(turns = Math.floorMod(edit.turns + (if (edit.flip) -1 else 1), 4))) }
         Option("Spiegeln", edit.flip) { onEdit(edit.copy(flip = !edit.flip)) }
         Option("Alles auf Anfang", false) { onEdit(Edit(mood = edit.mood)) }
     }
+    KnobSlider("Aufrichten", edit.lifted(lean) / Leveling.MAX_PITCH, true) { onEdit(edit.copy(upright = it * Leveling.MAX_PITCH)) }
 }
 
 @Composable

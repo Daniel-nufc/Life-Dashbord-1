@@ -58,4 +58,14 @@ class UprightTest {
         })
         assert(abs(Upright.guess(flat)!!.roll) < 0.5f) { "${Upright.guess(flat)}" }
     }
+
+    @Test
+    fun `liest auch, wie weit nach oben geschaut wurde`() {
+        for (pitch in listOf(6f, 12f, -9f)) {
+            val t = assertNotNull(Upright.tilt(house(0f, pitch)), "${Upright.guess(house(0f, pitch))}")
+            assertEquals(0f, t.roll)
+            assertEquals(pitch, assertNotNull(t.lean), 1.5f)
+        }
+        assertNull(Upright.tilt(house(0f, 0f)))
+    }
 }

@@ -53,7 +53,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     }
 
     suspend fun base(e: Edit): Bitmap {
-        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.straight, e.upright, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
         if (key != baseKey) {
             // Vor dem Filter verkleinern: Körnung bleibt sichtbar und wird nicht mitgeschärft
             base = place(lens(e), e).let { if (insta) PhotoStore.forInstagram(it) else it }
@@ -65,7 +65,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     /** Nah und fern, genauso gedreht und zugeschnitten wie das Foto. */
     private suspend fun map(e: Edit): Layers? {
         val l = layers ?: return null
-        val key = listOf(e.straight, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        val key = listOf(e.straight, e.upright, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
         if (key != mapKey) {
             map = PhotoStore.place(l) { place(it, e) }
             mapKey = key
@@ -86,11 +86,11 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     /** Für das Video: das ganze Foto ohne Filter und wo darin der Ausschnitt liegt. */
     suspend fun whole(e: Edit): Pair<Bitmap, Frame> {
-        val b = place(clean(e), Edit(straight = e.straight, turns = e.turns, flip = e.flip))
+        val b = place(clean(e), Edit(straight = e.straight, upright = e.upright, turns = e.turns, flip = e.flip))
         return b to (PhotoStore.frameOf(b.width, b.height, e) ?: Frame.FULL)
     }
 
-    private suspend fun place(b: Bitmap, e: Edit) = PhotoStore.cut(if (e.straight) PhotoStore.straighten(b, tilt) else b, e)
+    private suspend fun place(b: Bitmap, e: Edit) = PhotoStore.cut(PhotoStore.level(b, tilt, e), e)
 
     suspend fun render(e: Edit, border: Boolean = true): Bitmap {
         val b = base(e)

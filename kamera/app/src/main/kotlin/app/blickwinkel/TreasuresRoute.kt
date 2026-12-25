@@ -71,7 +71,7 @@ fun TreasuresRoute(dig: suspend (Bitmap, Int) -> Pair<Proposal, Float>?, onOpen:
                         // Genau so gerade, wie das Foto nachher im Editor steht, sonst verrutscht der Ausschnitt
                         val tilt = photo?.let { PhotoStore.guessTilt(it) }
                         val best = try {
-                            photo?.let { dig(PhotoStore.straighten(it, tilt), side) }
+                            photo?.let { dig(PhotoStore.level(it, tilt, Edit()), side) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

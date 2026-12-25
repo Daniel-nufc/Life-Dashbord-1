@@ -30,6 +30,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Editor, Einstellungen eines Fotos, Berechnung mit Zwischenständen | `app/…/ResultScreen.kt`, `Edit.kt`, `Darkroom.kt` |
 | Schätze: alte Fotos durchsuchen, Ergebnis merken | `app/…/Treasures.kt`, `TreasuresRoute.kt`, `TreasuresScreen.kt` |
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
+| Doppelbelichtung | `composer/…/DoubleExposure.kt`, `app/…/DoubleScreen.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
 
 `composer` ist reines Kotlin und wird auf echten Fotos geprüft:
@@ -250,6 +251,22 @@ Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gew
   Ein kleiner Gewinn, kein großer: Ein Bewerter, meist ändert sich nur ein schmaler Streifen am Rand, und die Zahlen reichen knapp nicht für einen sicheren Beweis. Die Stärke wurde an der ersten Sammlung gewählt, die beiden anderen bestätigen sie.
 - **Verworfen – doppelt so starker Abzug (3 statt 1,5):** 6 besser, 7 schlechter, 17 gleich.
 
+### 3.6: Stürzende Linien
+- **Geändert – aufgerichtet wird nur noch auf Wunsch:** Bis 3.5 hat die App bei eigenen Aufnahmen Hauswände automatisch senkrecht gestellt. Geplant war, das auch für Galeriefotos zu tun. Blind verglichen, nur gedreht gegen gedreht und aufgerichtet, gewöhnliche Fotos mit vielen senkrechten Kanten:
+
+| Fassung | Fotos | besser | schlechter | gleich |
+|---|---|---|---|---|
+| Fenster nach oben gerückt, auch bei wenigen Kanten | 28 | 5 | 4 | 19 |
+| Fenster nach oben gerückt, nur bei vielen Kanten | 28 | 5 | 2 | 21 |
+| Fenster nach oben gerückt, frische Fotos | 42 | 4 | 9 | 29 |
+| Fenster in der Mitte (wie bis 3.5), frische Fotos | 28 | 1 | 5 | 22 |
+| Fenster in der Mitte, dieselben 42 (41 auswertbar) | 41 | 3 | 11 | 27 |
+
+  Aufrichten kostet Rand, und dort sind Turmspitzen, Füße und Schilder. Darum gleicht die App von selbst nur noch die Schieflage aus. Verglichen wurden fertige Fotos, nicht welche aus der eigenen Kamera; der Eingriff ist derselbe. Ein Bewerter.
+- **Neu im Editor:** „Linien senkrecht“ (nur wenn es etwas aufzurichten gibt) und der Regler „Aufrichten“ (±14°). `Edit.upright`; fehlt der Wert, stammt die Bearbeitung von vor 3.6 und bleibt, wie sie war.
+- **Neigung aus dem Bild lesen (`Upright.tilt`):** an 225 Ansichten mit bekannter Lage 66-mal sicher genug (`lean` ab 0,3), davon 8-mal über 1,5° und einmal über 3° daneben. Ist die Neigung 2° oder mehr, bleiben im Mittel 0,72° statt 4,84° übrig.
+- **Verworfen – Reihenfolge der Vorschläge ändern:** Erster gegen zweiten Vorschlag, blind an 183 gewöhnlichen Fotos: Der erste ist 110-mal besser, der zweite 40-mal, 33-mal gleich. Keine der Bewertungen verrät vorher, wann der zweite besser ist.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -259,7 +276,7 @@ Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gew
 
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
-- Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest (auch stürzende Linien) rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“.
+- Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“. Stürzende Linien seit 3.6 nur auf Wunsch („Linien senkrecht“, Regler „Aufrichten“), siehe Messwerte.
 - **Nie überbelichten:** automatisch wird nur die Schärfe aufs Motiv gelegt, die Helligkeit kommt vom ganzen Bild (0.2 maß auf dem Motiv und ließ bei dunklen Motiven alles ausbrennen).
   `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
 - **Niemals automatisch auslösen.** Einzige Ausnahmen sind „Allein“ und „Shooting“ (siehe Posen), und beide starten nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.
@@ -363,6 +380,7 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 - **Schrift dahinter (seit 2.2, „Mehr daraus“):** Ein Wort steht hinter dem Motiv, wie auf einem Zeitschriften-Titel. `Caption` nimmt die Tiefenkarte, sucht die Lücke zwischen vorn und hinten und dann den besten Platz: groß, ruhiger Grund, das Motiv ragt hinein, Anfang und Ende bleiben lesbar. Drei Schriften, drei Farben, mit dem Finger verschiebbar. Vorgabe ist der Monat des Fotos.
 - **Stimmung (seit 2.3, unter „Effekte“):** Nebel, Schnee und Sonnenstrahlen (`Weather.kt`) rechnen mit der Tiefenkarte: Nebel liegt hinten dichter, Flocken fallen auch hinter dem Motiv, Strahlen fressen helle Stellen nicht aus. Kommt **nach** dem Filter, sonst macht Auto aus dem Nebel einen hellen Fleck.
 - **Nur Motiv farbig (seit 2.3, unter „Effekte“):** Der Rest wird schwarz-weiß (`Splash`). Erscheint nur, wenn ein Motiv zwischen 1 % und 70 % der Fläche gefunden wurde. Die Motivkarte steht mit in der Tiefendatei, alte Dateien werden beim Öffnen neu berechnet.
+- **Doppelbelichtung (seit 3.6, „Mehr daraus“):** Ein zweites Foto scheint in der Silhouette des Motivs durch (`DoubleExposure`, `DoubleScreen.kt`). Licht addiert sich wie auf Film: dunkle Haare und Jacken zeigen das zweite Foto, helle Haut bleibt hell. Weißer oder schwarzer Grund oder das Foto selbst, Stärke, schieben und zoomen. Ohne klares Motiv sagt die App das und geht zurück. Ganz helle Kleidung nimmt wenig vom zweiten Foto an.
 - **Karussell (seit 2.2, „Mehr daraus“):** `Carousel` schneidet das ganze Foto in 2 bis 4 Seiten im Format 4:5. „Nahtlos“ legt keine Naht durch ein Motiv, „Näher ran“ fährt in drei Seiten auf den besten Fund zu. Gespeichert als einzelne Bilder, geteilt alle zusammen in der richtigen Reihenfolge.
 - **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
 - **Feed planen (seit 3.5, Fotos → „Feed planen“):** Zwei bis neun Fotos wie im Profil, drei pro Reihe, 3:4 aus der Mitte. `Feed.looks` stimmt ab, welche Filter zu den meisten passen (Auto steht vorn), „Gleich hell“ zieht die Helligkeit halb zur Mitte (nach oben höchstens 0,15, damit nichts ausbrennt), „Mischen“ (`Feed.mix`) legt Ähnliches auseinander. Zwei antippen = tauschen. Gespeichert wird das letzte zuerst, denn in dieser Reihenfolge muss man posten. Die Bearbeitungen in der Bibliothek bleiben unberührt.
@@ -382,6 +400,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.5: „Feed planen“ (bis zu neun Fotos wie im Profil, ein Look für alle) und weniger halbe Leute am Bildrand. Alle 232 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.4: vier Filter neu abgestimmt, abgeschnittene Köpfe kommen zurück ins Bild. Alle 226 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.3: bessere Filter-Vorschläge bei trübem Licht, drinnen, Menschen, Himmel und Wasser. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.

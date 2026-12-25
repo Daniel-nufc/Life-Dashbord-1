@@ -4,6 +4,7 @@ import app.blickwinkel.composer.Air
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Leveling
 import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
@@ -43,9 +44,14 @@ data class Edit(
     val splash: Float = 0f,
     /** Was die KI im Foto erkannt hat, danach richtet sich „Auto“. null = nur aus den Farben raten, wie vor 2.4. */
     val mood: Mood? = null,
+    /** Stürzende Linien aufrichten, in Grad (+ = nach oben fotografiert). null = automatisch, so sind Bearbeitungen von vor 3.6 gespeichert. */
+    val upright: Float? = 0f,
 ) {
     /** Ein anderes Wetter löst das alte ab. */
     fun weather(a: Air, amount: Float) = if (amount <= 0f) copy(air = null, airAmount = 0f) else copy(air = a, airAmount = amount)
+
+    /** Um wie viel Grad gerade aufgerichtet wird; [lean]: was zum Foto passen würde. */
+    fun lifted(lean: Float?): Float = upright ?: if (straight) lean ?: 0f else 0f
 
     /** Fertigen Filter wählen. */
     fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
@@ -81,7 +87,7 @@ data class Edit(
         .put("format", format?.name ?: "").put("cropX", cropX.toDouble()).put("cropY", cropY.toDouble()).put("cropZoom", cropZoom.toDouble())
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
         .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
-        .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble()).put("mood", mood?.name)
+        .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble()).put("mood", mood?.name).put("upright", upright?.toDouble())
         .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
 
     companion object {
@@ -100,6 +106,7 @@ data class Edit(
                 num("blur", 0f).coerceIn(0f, 1f), place("focusX", o), place("focusY", o), Palette.decode(o.optString("palette")),
                 o.optString("spots").split(';').mapNotNull(Spot::decode),
                 Air.entries.find { it.name == o.optString("air") }, num("airAmount", 0f).coerceIn(0f, 1f), num("splash", 0f).coerceIn(0f, 1f), Mood.entries.find { it.name == o.optString("mood") },
+                o.optDouble("upright").takeIf { !it.isNaN() }?.toFloat()?.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH),
             )
         }
 

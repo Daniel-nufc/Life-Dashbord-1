@@ -15,10 +15,28 @@ import kotlin.math.sin
 data class Tilt(val roll: Float, val pitch: Float, val tanX: Float, val tanY: Float) {
     fun encode() = "$roll;$pitch;$tanX;$tanY"
 
+    /**
+     * Was davon ausgeglichen werden soll. [straight]: der Horizont. [upright]: stürzende Linien, in Grad; das kostet so viel
+     * Rand, dass es nur auf Wunsch passiert. null: Neigung wie gehalten, so war es bei Fotos aus der Zeit vor 3.6.
+     */
+    fun wanted(straight: Boolean, upright: Float?): Tilt = when {
+        upright == null -> if (straight) this else copy(roll = 0f, pitch = 0f)
+        else -> copy(roll = if (straight && abs(roll) <= Leveling.MAX_ROLL) roll else 0f, pitch = upright)
+    }
+
+    /** Um wie viel Grad man aufrichten müsste, damit Hauswände senkrecht stehen; null, wenn es sich nicht lohnt oder der Blick zu steil ist. */
+    val lean: Float? get() = if (abs(pitch) !in 2f..35f) null else pitch.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH)
+
     companion object {
         fun decode(s: String?): Tilt? {
             val v = s?.split(';')?.mapNotNull { it.toFloatOrNull() } ?: return null
             return if (v.size == 4) Tilt(v[0], v[1], v[2], v[3]) else null
+        }
+
+        /** Ein Foto, von dem man nichts weiß: gerade gehalten, mit einer normalen Handykamera. */
+        fun unknown(width: Int, height: Int): Tilt {
+            val short = Upright.PHONE * minOf(width, height) / maxOf(width, height)
+            return Tilt(0f, 0f, if (width > height) Upright.PHONE else short, if (width > height) short else Upright.PHONE)
         }
 
         /** Vierteldrehungen gegen den Uhrzeigersinn, in denen das Handy gehalten wird: 0, 1, 2 oder 3; 0 wenn es flach liegt. */
@@ -54,8 +72,8 @@ data class Tilt(val roll: Float, val pitch: Float, val tanX: Float, val tanY: Fl
  */
 class Leveling(val corners: FloatArray, val scale: Float) {
     companion object {
-        private const val MAX_ROLL = 25f
-        private const val MAX_PITCH = 14f
+        const val MAX_ROLL = 25f
+        const val MAX_PITCH = 14f
         private const val MIN_SCALE = 0.74f
 
         /** null, wenn nichts zu tun ist oder das Foto absichtlich stark gekippt wurde. */

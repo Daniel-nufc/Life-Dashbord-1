@@ -276,6 +276,39 @@ class ScreenshotTest {
     }
 
     @Test
+    fun doppelbelichtung() {
+        val w = 90
+        val h = 120
+        // Eine Figur in der Mitte: Kopf und Schultern
+        val body = FloatArray(w * h) { i -> val x = i % w - 45f; val y = i / w - 45f; if (x * x + y * y < 260 || (y > 12 && kotlin.math.abs(x) < 26)) 1f else 0f }
+        val layers = Layers(w, h, FloatArray(w * h) { 0.5f }, 0f..1f, true, body)
+        val saved = mutableListOf<Bitmap>()
+        var said = ""
+        var left = 0
+        val uri = android.net.Uri.parse("content://double/1")
+        fun room() = Darkroom(photo, null, PhotoStore.Info("", java.util.Date(0)))
+        var none by mutableStateOf(false)
+        rule.show {
+            if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b }, { _, t -> said = t }, first = uri) { left++ }
+            else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b }, { _, t -> said = t }) { left++ }
+        }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        shot("73_doppelbelichtung")
+        rule.onNodeWithText("Schwarz").performClick()
+        rule.onNodeWithContentDescription("Stärke").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        rule.onNodeWithText("Speichern").performClick()
+        rule.waitUntil(30_000) { said.isNotEmpty() }
+        assertEquals("In der Galerie gespeichert", said)
+        assertEquals("volle Größe", photo.width to photo.height, saved.single().width to saved.single().height)
+        assertTrue("schwarzer Grund", Color.red(saved.single().getPixel(3, 3)) < 25)
+        // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen
+        said = ""
+        none = true
+        rule.waitUntil(30_000) { left == 1 }
+        assertTrue(said, "kein Motiv" in said)
+    }
+
+    @Test
     fun leuteAntippen() {
         // Zwei kleine hinten; einer wird angetippt, dann alle zusammen
         val back = listOf(Frame(0.70f, 0.55f, 0.06f, 0.12f), Frame(0.20f, 0.52f, 0.05f, 0.10f))
@@ -556,7 +589,7 @@ class ScreenshotTest {
         val extras = mutableListOf<String>()
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
         var plain by mutableStateOf(runBlocking { room.before(edit) })
-        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(delete = { deleted++ }, caption = { extras += "Schrift" }, carousel = { extras += "Karussell" }, video = { extras += "Video" })) }
+        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(lean = 8f, delete = { deleted++ }, caption = { extras += "Schrift" }, carousel = { extras += "Karussell" }, double = { extras += "Doppelbelichtung" }, video = { extras += "Video" })) }
         rule.onNodeWithText("Mehr daraus").performClick()
         rule.waitForIdle()
         org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.let { v ->
@@ -564,11 +597,11 @@ class ScreenshotTest {
             rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
             File(System.getProperty("screenshots.dir")!!).resolve("61_mehr_daraus.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
-        listOf("Schrift dahinter", "Karussell", "Video").forEachIndexed { i, name ->
+        listOf("Schrift dahinter", "Doppelbelichtung", "Karussell", "Video").forEachIndexed { i, name ->
             if (i > 0) rule.onNodeWithText("Mehr daraus").performClick()
             rule.onNodeWithText(name).performClick()
         }
-        assertEquals(listOf("Schrift", "Karussell", "Video"), extras)
+        assertEquals(listOf("Schrift", "Doppelbelichtung", "Karussell", "Video"), extras)
         rule.onNodeWithContentDescription("Löschen").performClick()
         rule.onNodeWithText("Behalten").performClick()
         assertEquals("Löschen fragt erst nach", 0, deleted)
@@ -628,6 +661,11 @@ class ScreenshotTest {
         next("9_effekte")
 
         rule.onNodeWithText("Schnitt").performClick()
+        rule.onNodeWithText("Linien senkrecht").performClick()
+        assertEquals(8f, edit.upright)
+        next("10_aufrichten")
+        rule.onNodeWithContentDescription("Aufrichten").performSemanticsAction(SemanticsActions.SetProgress) { it(-0.5f) }
+        assertEquals(-7f, edit.upright!!, 0.3f)
         rule.onNodeWithText("Gerade").performClick()
         assertEquals(false, edit.straight)
         rule.onNodeWithText("1:1").performClick()
@@ -643,6 +681,20 @@ class ScreenshotTest {
         next("12_story")
         assertEquals(1080 to 1920, shown.width to shown.height)
         assertEquals(edit, Edit.decode(edit.encode()))
+    }
+
+    @Test
+    fun aufrichtenNurAufWunsch() {
+        val room = Darkroom(photo, Tilt(0f, 10f, 0.541f, 0.721f), info)
+        val plain = Edit(look = Look.ORIGINAL)
+        fun size(e: Edit) = runBlocking { room.render(e) }.width
+        assertEquals("Neue Fotos verlieren keinen Rand mehr", photo.width, size(plain))
+        assertTrue(size(plain.copy(upright = 10f)) < photo.width)
+        // Vor 3.6 bearbeitet: Da steht nichts vom Aufrichten, und es bleibt, wie es war
+        val old = Edit.decode(org.json.JSONObject(plain.encode()).apply { remove("upright") }.toString())!!
+        assertEquals(null, old.upright)
+        assertEquals(size(plain.copy(upright = 10f)), size(old))
+        assertEquals(old, Edit.decode(old.encode()))
     }
 
     private val info = PhotoStore.Info("67mm   f/2.4   1/500s   ISO50", Date(1_790_000_000_000))
@@ -867,7 +919,7 @@ class ScreenshotTest {
         assertEquals(listOf(uri), runBlocking { Library.all(context) }.map { it.uri })
         runBlocking { Library.remove(context, Library.all(context).single()) }
         assertEquals(Edit(), Library.edit(context, uri))
-        assertEquals(Edit(), Edit.decode("{}"))
+        assertEquals("ohne Angabe zum Aufrichten: vor 3.6 bearbeitet", Edit(upright = null), Edit.decode("{}"))
         assertNull(Edit.decode("kaputt"))
 
         val looks = runBlocking { listOf(Look.AUTO, Look.GOLD, Look.KINO, Look.NOIR, Look.DIA, Look.NACHTFILM, Look.PORTRAET).map { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 240, 320, true), it) } }

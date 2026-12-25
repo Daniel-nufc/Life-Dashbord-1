@@ -91,4 +91,18 @@ class LevelTest {
         assertNull(Tilt.decode("kaputt"))
         assertNull(Tilt.decode(null))
     }
+
+    @Test
+    fun `aufgerichtet wird nur auf Wunsch`() {
+        val t = Tilt(4f, 9f, 0.5f, 0.7f)
+        assertEquals(t.copy(pitch = 0f), t.wanted(straight = true, upright = 0f))
+        assertEquals(t.copy(roll = 0f, pitch = 5f), t.wanted(straight = false, upright = 5f))
+        assertEquals(t, t.wanted(straight = true, upright = null), "Bearbeitungen von früher bleiben, wie sie sind")
+        assertNull(Leveling.of(t.wanted(straight = false, upright = null)))
+        assertNotNull(Leveling.of(t.copy(roll = 40f).wanted(straight = true, upright = 5f)), "stark gekippt: aufrichten geht trotzdem")
+        assertEquals(9f, t.lean)
+        assertEquals(-Leveling.MAX_PITCH, t.copy(pitch = -20f).lean)
+        assertNull(t.copy(pitch = 1f).lean)
+        assertNull(t.copy(pitch = 60f).lean, "steil in den Himmel")
+    }
 }

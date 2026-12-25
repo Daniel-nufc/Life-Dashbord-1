@@ -20,13 +20,22 @@ object Upright {
     /** Eine gerade Kante; Mitte in Bildpunkten ab Bildmitte, y nach oben. */
     class Edge(val x: Float, val y: Float, val dx: Float, val dy: Float, val length: Float)
 
-    /** [sure]: wie viel mehr Kanten zu dieser Lage passen als zu jeder anderen, 0..1. [support]: wie viele es sind, [voices]: wie viele davon wirklich zählen. */
-    data class Guess(val roll: Float, val pitch: Float, val sure: Float, val support: Float, val voices: Float)
+    /** [sure]: wie viel mehr Kanten zu dieser Lage passen als zu jeder anderen, 0..1. [support]: wie viele es sind, [voices]: wie viele davon wirklich zählen. [lean]: wie sicher die Neigung nach oben oder unten ist, 0..1. */
+    data class Guess(val roll: Float, val pitch: Float, val sure: Float, val support: Float, val voices: Float, val lean: Float = 0f)
 
     private const val SIDE = 640
 
     /** Schieflage in Grad (gleiche Richtung wie [Tilt.roll]) oder null, wenn man es dem Bild nicht sicher ansieht. */
     fun roll(img: RgbImage, tanLong: Float = PHONE): Float? = guess(img, tanLong)?.takeIf { it.sure >= SURE && it.support >= SUPPORT && it.voices >= VOICES && abs(it.roll) >= LEAST }?.roll
+
+    /** Schieflage und Neigung; was man dem Bild nicht sicher ansieht, bleibt 0. */
+    fun tilt(img: RgbImage): Tilt? {
+        val g = guess(img)?.takeIf { it.sure >= SURE && it.support >= SUPPORT && it.voices >= VOICES } ?: return null
+        val roll = if (abs(g.roll) >= LEAST) g.roll else 0f
+        val pitch = if (g.lean >= SURE) g.pitch else 0f
+        val t = Tilt.unknown(img.width, img.height).copy(roll = roll, pitch = pitch)
+        return if (roll == 0f && t.lean == null) null else t
+    }
 
     fun guess(img: RgbImage, tanLong: Float = PHONE): Guess? {
         val s = SIDE.toFloat() / max(img.width, img.height)
@@ -62,7 +71,8 @@ object Upright {
             return sum / side * exp(-(roll * roll) / (2 * 6f * 6f) - (pitch * pitch) / (2 * 18f * 18f))
         }
         val rolls = FloatArray(49) { (it - 24) * 0.5f }
-        val best = rolls.map { r -> (-12..12).map { p -> (p * 2.5f).let { it to score(r, it) } }.maxBy { it.second } }
+        val all = rolls.map { r -> (-12..12).map { p -> (p * 2.5f).let { it to score(r, it) } } }
+        val best = all.map { row -> row.maxBy { it.second } }
         val top = best.indices.maxBy { best[it].second }
         if (best[top].second <= 0f) return null
         var roll = rolls[top]
@@ -84,7 +94,8 @@ object Upright {
         // Wie viele Kanten tragen das Ergebnis wirklich? Eine lange und viele winzige zählen wie eine
         val shares = steep.map { fits(off(it, roll, pitch, f)) * it.length }
         val voices = shares.sum().let { it * it / max(1e-6f, shares.fold(0f) { a, x -> a + x * x }) }
-        return Guess(roll, pitch, 1 - other / value, value, voices)
+        val flat = all.flatten().filter { abs(it.first - pitch) > 4f }.maxOf { it.second }
+        return Guess(roll, pitch, 1 - other / value, value, voices, 1 - flat / value)
     }
 
     /** Wie weit zeigt die Kante am Fluchtpunkt der Senkrechten vorbei? Sinus des Winkels. */

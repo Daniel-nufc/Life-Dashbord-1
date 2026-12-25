@@ -71,6 +71,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.currentCoroutineContext
@@ -594,7 +595,7 @@ private fun ReelRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?, 
     )
 }
 
-private enum class Extra { VIDEO, CAPTION, CAROUSEL }
+private enum class Extra { VIDEO, CAPTION, CAROUSEL, DOUBLE }
 
 @Composable
 private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, onBack: () -> Unit) {
@@ -604,7 +605,14 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     var edit by remember(uri) { mutableStateOf(Library.edit(context, uri)) }
     var busy by remember { mutableStateOf(false) }
     var isNew by remember(uri) { mutableStateOf(Library.isNew(context, uri)) }
-    val canStraighten = remember(uri) { PhotoStore.tiltOf(context, uri)?.let(Leveling::of) != null }
+    val canStraighten = remember(uri) { PhotoStore.tiltOf(context, uri)?.let { Leveling.of(it.wanted(straight = true, upright = 0f)) } != null }
+    val lean = remember(uri) { PhotoStore.tiltOf(context, uri)?.lean }
+    // Am Regler ziehen soll nicht bei jedem Schritt alle Vorschläge neu rechnen
+    var upright by remember(uri) { mutableStateOf(edit.upright) }
+    LaunchedEffect(uri, edit.upright) {
+        if (upright != edit.upright) delay(500)
+        upright = edit.upright
+    }
     val raw by produceState<Bitmap?>(null, uri) {
         value = try {
             PhotoStore.load(context, uri, 1600)
@@ -627,17 +635,17 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         // Karten von vor 2.3 wissen noch nicht, was das Motiv ist
         value = known?.takeIf { it.subject != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
     }
-    val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, edit.format, edit.turns, edit.flip, edit.mood) {
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, edit.straight, upright, edit.format, edit.turns, edit.flip, edit.mood) {
         val r = pic ?: return@produceState
-        val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
+        val b = PhotoStore.cut(PhotoStore.level(r, PhotoStore.tiltOf(context, uri), edit.copy(upright = upright)), edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood))
     }
     var own by remember { mutableStateOf(Library.filters(context)) }
-    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, edit.straight, edit.format, edit.turns, edit.flip) {
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, edit.straight, upright, edit.format, edit.turns, edit.flip) {
         val r = pic ?: return@produceState
         if (own.isEmpty()) return@produceState
-        val b = PhotoStore.cut(if (edit.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, edit)
+        val b = PhotoStore.cut(PhotoStore.level(r, PhotoStore.tiltOf(context, uri), edit.copy(upright = upright)), edit)
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette))
     }
@@ -660,11 +668,11 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
     }
     // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
     val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
-    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, edit.straight, edit.turns, edit.flip) {
+    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, edit.straight, upright, edit.turns, edit.flip) {
         value = null
         val r = pic ?: return@produceState
-        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
-        val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
+        val turned = Edit(straight = edit.straight, upright = upright, turns = edit.turns, flip = edit.flip)
+        val b = PhotoStore.cut(PhotoStore.level(r, PhotoStore.tiltOf(context, uri), turned), turned)
         val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
         // Mit Vorbild fotografiert: Zuschnitt und Farben von dort stehen ganz vorn
         val model = Library.template(context, uri)?.let { (id, flip) -> withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { like(b, it, flip) } }
@@ -684,20 +692,20 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) edit = edit.copy(mood = seen)
     }
     // Auf Knopfdruck: Was steckt noch in diesem Foto?
-    var finds by remember(pic, edit.straight, edit.turns, edit.flip) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
+    var finds by remember(pic, edit.straight, upright, edit.turns, edit.flip) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
     var hunting by remember { mutableIntStateOf(0) }
     var huntId by remember { mutableIntStateOf(0) }
     // Gedreht, gespiegelt oder geputzt: Eine laufende Suche passt nicht mehr zum Bild
-    LaunchedEffect(pic, edit.straight, edit.turns, edit.flip) { hunting = 0 }
+    LaunchedEffect(pic, edit.straight, upright, edit.turns, edit.flip) { hunting = 0 }
 
     fun startHunt() {
         val r = pic ?: return
         if (hunting != 0) return
         val id = ++huntId
         hunting = id
-        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
+        val turned = Edit(straight = edit.straight, upright = upright, turns = edit.turns, flip = edit.flip)
         scope.launch {
-            val b = PhotoStore.cut(if (turned.straight) PhotoStore.straighten(r, PhotoStore.tiltOf(context, uri)) else r, turned)
+            val b = PhotoStore.cut(PhotoStore.level(r, PhotoStore.tiltOf(context, uri), turned), turned)
             val found = hunt(b, PhotoStore.longSide(context, uri))
             val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount, mood = p.mood) }
             if (hunting != id) return@launch
@@ -715,7 +723,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         val r = pic ?: return@produceState
         val p = ready?.firstOrNull { !it.first.model }?.first?.copy(blur = 0.6f) ?: return@produceState
         val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
-        val turned = Edit(straight = edit.straight, turns = edit.turns, flip = edit.flip)
+        val turned = Edit(straight = edit.straight, upright = upright, turns = edit.turns, flip = edit.flip)
         value = p to Darkroom(small, PhotoStore.tiltOf(context, uri), PhotoStore.Info("", Date()), layers = l).render(turned.with(p))
     }
     var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
@@ -829,6 +837,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
                 { x, y -> edit.original(x, y, r.width, r.height).let { (u, v) -> edit = edit.copy(focusX = u, focusY = v, blur = if (edit.blur > 0f) edit.blur else 0.6f) } }
             },
             splash = layers?.let(Splash::useful) == true,
+            lean = lean,
             own = OwnFilters(
                 own.map { it to ownPreviews[it] }, learning,
                 add = { learn.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -850,7 +859,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
             ),
             instagram = { run(insta = true, share = true) { send(it, "com.instagram.android") } },
             // Erst, wenn alles feststeht, sonst zeigen sie noch den alten Stand
-            video = { extra(Extra.VIDEO) }, caption = { extra(Extra.CAPTION) }, carousel = { extra(Extra.CAROUSEL) },
+            video = { extra(Extra.VIDEO) }, caption = { extra(Extra.CAPTION) }, carousel = { extra(Extra.CAROUSEL) }, double = { extra(Extra.DOUBLE) },
         ),
     )
     // Liegt darüber, damit man danach im selben Werkzeug weitermacht
@@ -858,6 +867,7 @@ private fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap
         Extra.VIDEO -> ReelRoute(uri, edit, depth) { making = null }
         Extra.CAPTION -> CaptionRoute(uri, edit, depth) { making = null }
         Extra.CAROUSEL -> CarouselRoute(uri, edit, hunt) { making = null }
+        Extra.DOUBLE -> DoubleRoute(uri, edit, depth) { making = null }
         null -> Unit
     }
 }

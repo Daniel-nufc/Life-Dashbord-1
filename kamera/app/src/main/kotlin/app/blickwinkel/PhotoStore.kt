@@ -18,6 +18,7 @@ import android.os.Build
 import android.provider.MediaStore
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.DoubleExposure
 import app.blickwinkel.composer.Leveling
 import androidx.core.content.FileProvider
 import app.blickwinkel.composer.Layers
@@ -146,6 +147,9 @@ object PhotoStore {
         return striped(src) { px, y -> s.apply(px, y) }
     }
 
+    /** Doppelbelichtung mit einem zweiten Foto. */
+    suspend fun double(src: Bitmap, d: DoubleExposure, second: RgbImage, s: DoubleExposure.Style): Bitmap = striped(src) { px, y -> d.apply(px, y, src.width, src.height, second, s) }
+
     /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv. */
     suspend fun place(l: Layers, move: suspend (Bitmap) -> Bitmap): Layers {
         val px = IntArray(l.w * l.h) { i -> Color.rgb((l.near[i] * 255).roundToInt().coerceIn(0, 255), ((l.subject?.get(i) ?: 0f) * 255).roundToInt().coerceIn(0, 255), 0) }
@@ -226,6 +230,9 @@ object PhotoStore {
     suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null, mood: Mood? = null): Bitmap =
         if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood), amount)
 
+    /** Stellt das Foto so gerade, wie es in der Bearbeitung steht. */
+    suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, (tilt ?: Tilt.unknown(src.width, src.height)).wanted(e.straight, e.upright))
+
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
     suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {
         val l = tilt?.let(Leveling::of) ?: return@withContext src
@@ -246,12 +253,8 @@ object PhotoStore {
 
     fun tiltOf(context: Context, uri: Uri): Tilt? = Tilt.decode(tilts(context).getString(uri.toString(), null))
 
-    /** Bei Fotos aus der Galerie fehlt die Handylage; hier wird die Schieflage aus dem Bild gelesen. null = gerade oder nicht sicher. */
-    suspend fun guessTilt(b: Bitmap): Tilt? = withContext(Dispatchers.Default) {
-        val wide = b.width > b.height
-        val short = Upright.PHONE * minOf(b.width, b.height) / max(b.width, b.height)
-        Upright.roll(rgb(b))?.let { Tilt(it, 0f, if (wide) Upright.PHONE else short, if (wide) short else Upright.PHONE) }
-    }
+    /** Bei Fotos aus der Galerie fehlt die Handylage; hier werden Schieflage und Neigung aus dem Bild gelesen. null = gerade oder nicht sicher. */
+    suspend fun guessTilt(b: Bitmap): Tilt? = withContext(Dispatchers.Default) { Upright.tilt(rgb(b)) }
 
     /** Beim Hereinholen: Schiefe Fotos stehen dann gleich gerade, „Gerade“ schaltet es ab. Eigene Aufnahmen kennen ihre Lage genauer. */
     suspend fun learnTilt(context: Context, uri: Uri) {
