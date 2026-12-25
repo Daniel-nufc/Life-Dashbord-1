@@ -1265,10 +1265,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         Moments(composer) { img -> runBlocking { looking.withLock { faces()?.read(img).orEmpty() } } }.find(film, step = step)
     }
 
+    /** Fehlt das Vorschaubild, dann aus dem Foto selbst. Null, wenn sich gar nichts öffnen lässt. */
+    private suspend fun small(uri: Uri): Bitmap? = try {
+        Print.thumbnail(context, uri)
+    } catch (e: Exception) {
+        try { PhotoStore.load(context, uri, 512) } catch (e: Exception) { null }
+    }
+
     /** Die besten Fotos eines Ausflugs, die zusammen etwas hermachen, und wie viele davon gleich vorgeschlagen werden. Aus einer Serie das Bild mit offenen Augen. */
     suspend fun highlights(photos: List<Media>, step: (Float) -> Unit): Pair<List<Pair<Media, Highlight>>, Int> = withContext(Dispatchers.Default) {
         val composer = checkNotNull(ai()) { "Die KI fehlt" }
-        val found = Highlights.find(composer, photos.map { it.time }, { i -> runCatching { PhotoStore.rgb(with(Gallery) { Print.thumbnail(context, photos[i].uri).soft() }) }.getOrNull() }) { p ->
+        val found = Highlights.find(composer, photos.map { it.time }, { i -> small(photos[i].uri)?.let { b -> PhotoStore.rgb(with(Gallery) { b.soft() }) } }) { p ->
             ensureActive()
             step(0.85f * p)
         }

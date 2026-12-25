@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,10 +43,17 @@ class Outing(val photos: List<Media>) {
 }
 
 /** Was die Auswahl ergab, dazu was davon angetippt ist. Bleibt, solange die App läuft: Nach dem Beitrag landet man wieder hier. */
-class OutingPicks(val all: List<Pair<Media, Highlight>>, suggested: Int) {
+class OutingPicks(found: List<Pair<Media, Highlight>>, suggested: Int) {
+    val all = mutableStateListOf<Pair<Media, Highlight>>().apply { addAll(found) }
     val on = mutableStateListOf<Media>().apply { addAll(all.take(suggested).map { it.first }) }
 
     fun toggle(m: Media) { if (!on.remove(m) && on.size < Highlights.MOST) on += m }
+
+    /** Inzwischen in der Galerie gelöscht. */
+    fun drop(gone: Collection<Media>) {
+        on.removeAll(gone)
+        all.removeAll { it.first in gone }
+    }
 
     /** In der Reihenfolge des Beitrags: das stärkste vorn, dann wie der Tag verlief. */
     val order: List<Media> get() {
@@ -104,11 +112,12 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
             OutingUse.FILM -> ShowRoute(all, fit) { making = null }
         }
     }
+    val list = rememberLazyListState()
     val trip = open
     if (trip == null) {
         BackHandler(onBack = onBack)
         OutingsScreen(
-            access, trips, { m -> thumbnail(context, m) }, { open = it }, { allow.launch(Gallery.permissions) },
+            access, trips, list, { m -> thumbnail(context, m) }, { open = it }, { allow.launch(Gallery.permissions) },
             { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }, onBack,
         )
         return
@@ -121,7 +130,10 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
         try {
             val (all, n) = choose(trip.photos) { progress = it }
             ensureActive()
-            Outings.picks[trip.key] = OutingPicks(all, n)
+            if (all.isEmpty()) {
+                Errands.toast(context, "Diese Fotos lassen sich nicht öffnen. Vielleicht sind sie schon gelöscht.")
+                open = null
+            } else Outings.picks[trip.key] = OutingPicks(all, n)
         } catch (e: CancellationException) {
             throw e
         } catch (e: OutOfMemoryError) {
@@ -136,17 +148,19 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
     OutingScreen(
         outingText(trip.photos.first().time, trip.photos.last().time), trip.photos.size, progress, picks, busy, { m -> thumbnail(context, m) }, { picks?.toggle(it) },
         onUse = { what ->
-            val some = picks?.order.orEmpty()
+            if (busy != null || picks == null) return@OutingScreen
             busy = "Holt die Fotos"
             // Läuft zu Ende, auch wenn man weitergeht: Sonst kämen die letzten schief herein
             Errands.run(context, { busy = null }) {
+                val now = withContext(Dispatchers.IO) { Gallery.where(context, picks.order.map { it.uri }) }
+                val gone = picks.order.filter { now[it.uri] == Gallery.Where.NOWHERE || now[it.uri] == Gallery.Where.TRASH }
+                picks.drop(gone)
+                if (gone.isNotEmpty()) Errands.toast(context, if (gone.size == 1) "Ein Foto gibt es nicht mehr." else "${gone.size} Fotos gibt es nicht mehr.")
+                val some = picks.order
+                if (some.size < 2) return@run null
                 val shots = some.mapIndexed { i, m ->
                     busy = "Holt ${i + 1} von ${some.size}"
-                    if (!m.own && !Library.isImported(context, m.uri)) {
-                        Library.import(context, m.uri)
-                        Library.welcome(context, m.uri)
-                    }
-                    Shot(m.uri, m.time, !m.own)
+                    Shot(if (m.own) m.uri else Library.fetch(context, m.uri), m.time, !m.own)
                 }
                 making = what to shots
                 null

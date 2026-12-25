@@ -1,5 +1,8 @@
 package app.blickwinkel.composer
 
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -42,6 +45,23 @@ class OutingTest {
         assertEquals(10, Highlights.enough(List(14) { 0.8f }))
         assertEquals(2, Highlights.enough(listOf(0.5f, 0.1f)))
         assertEquals(0, Highlights.enough(emptyList()))
+    }
+
+    /** Zwölfmal dasselbe geknipst: Es muss trotzdem genug für einen Beitrag zur Wahl stehen, aber nur eins ist angekreuzt. */
+    @Test
+    fun `lauter fast gleiche Fotos sind keine Sackgasse`() = loadModels().use { m ->
+        val img = RgbImage(384, 512, IntArray(384 * 512) { i -> val v = 60 + (i % 384 / 24 + i / 384 / 24) % 2 * 120; 0xFF shl 24 or (v shl 16) or (v / 2 shl 8) or 40 })
+        val h = await { Highlights.find(Composer(m), walk(10, 12), { img }) }
+        assertEquals(1, h.suggested)
+        assertEquals(Highlights.MOST, h.all.size)
+        assertEquals(h.all.size, h.all.map { it.index }.toSet().size)
+        assertTrue(h.all.all { it.twins == listOf(it.index) })
+    }
+
+    private fun <T> await(work: suspend () -> T): T {
+        var out: Result<T>? = null
+        work.startCoroutine(Continuation(EmptyCoroutineContext) { out = it })
+        return out!!.getOrThrow()
     }
 
     @Test

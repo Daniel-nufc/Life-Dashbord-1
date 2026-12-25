@@ -307,16 +307,18 @@ class Composer(private val models: Models) {
             if (out.size == count) break
         }
         val symmetry = Symmetry(img)
-        for ((i, o) in out.withIndex()) {
+        for ((i, o) in out.toList().withIndex()) {
             val f = o.first.frame
             val g = symmetry.centered(f, format)?.takeIf { g ->
                 val old = format.crop(f)
                 val new = format.crop(g)
-                fits(g) && g.width >= 1f / maxZoom && crowned(g, scene, format) == null && sliced(new, scene).let { it == null || it === sliced(old, scene) } &&
+                // Am Rand wird der Rahmen etwas enger: Dabei darf dem Motiv nicht die Spitze fehlen
+                val whole = scene.subjects.all { s -> inside(new, s.box) > inside(old, s.box) - (if (s === o.second) 0.01f else if (inside(old, s.box) > 0.97f && s.strength > 0.35f) 0.03f else 1f) }
+                fits(g) && whole && g.width >= 1f / maxZoom && crowned(g, scene, format) == null && sliced(new, scene).let { it == null || it === sliced(old, scene) } &&
                     torn(new, scene.writing) <= max(torn(old, scene.writing), 0.02f) && halved(new, scene.people) <= max(halved(old, scene.people), 0.02f)
             } ?: continue
             val moved = o.copy(first = o.first.copy(frame = g))
-            if (out.withIndex().none { (j, other) -> j != i && same(other, moved) }) out[i] = moved
+            if (out.withIndex().none { (j, other) -> if (j < i) same(other, moved) else j > i && same(moved, other) }) out[i] = moved
         }
         return out.map { (s, subject) -> finished(img, s, subject, format) }
     }
@@ -496,8 +498,11 @@ class Composer(private val models: Models) {
         val close = all.filter { it.zoom > 1.3f && it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull(scores::getValue)?.takeIf { scores.getValue(it) > scores.getValue(wide) - 1.8f } ?: wide
         val traits = traitsOf(img)
         val mood = moodOf(traits, segments, scene)
+        val symmetry = Symmetry(img)
+        fun centered(c: Cut) = symmetry.moved(c.frame)?.let { Cut(((it.left / (1 - it.width)) * 2 - 1).coerceIn(-1f, 1f), c.y, c.zoom) }?.takeIf { it.broken <= c.broken + 0.05f } ?: c
+        val both = centered(wide) to centered(close)
         return withAuto(looksFor(mood, traits)).mapIndexed { i, (look, amount) ->
-            val c = if (i % 2 == 0) wide else close
+            val c = if (i % 2 == 0) both.first else both.second
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
         }
     }
@@ -518,6 +523,7 @@ class Composer(private val models: Models) {
         val taste = models.taste(img, all)
         val beauty = models.beauty(img, all)
         return all.indices.maxBy { i -> TASTE_WEIGHT * taste[i] + BEAUTY_WEIGHT * beauty[i] + RULE_WEIGHT * rate(all[i], scene, subject) }.let(all::get)
+            .let { f -> Symmetry(img).moved(f)?.takeIf { torn(it, scene.writing) <= torn(f, scene.writing) + 0.02f && halved(it, scene.people) <= halved(f, scene.people) + 0.02f } ?: f }
     }
 
     /**

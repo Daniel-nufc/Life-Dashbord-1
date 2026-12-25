@@ -51,7 +51,7 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
         private const val LEAST = 3
 
         /** [load] liefert ein Vorschaubild, null = nicht lesbar; [step] meldet den Fortschritt 0..1 und darf mit einer Ausnahme abbrechen. */
-        fun find(composer: Composer, times: List<Long>, load: (Int) -> RgbImage?, step: (Float) -> Unit = {}): Highlights {
+        suspend fun find(composer: Composer, times: List<Long>, load: suspend (Int) -> RgbImage?, step: (Float) -> Unit = {}): Highlights {
             val sharp = FloatArray(times.size)
             val sights = times.indices.map { i ->
                 step(0.3f * i / times.size)
@@ -66,6 +66,11 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
             }.map { (h, w) -> Highlight(h.index, w.worth, h.twins) to w }
             val order = choose(seen.map { it.second.worth }, { a, b -> seen[a].second.near(seen[b].second) }, MOST + SPARE)
             val n = enough(order.map { seen[it].second.worth })
+            // Alles fast gleich: Dann wenigstens die schärfsten davon zur Wahl, sonst käme kein Beitrag zustande
+            if (order.size == 1) seen[order[0]].first.let { h ->
+                val more = (seen.flatMap { it.first.twins } - h.index).sortedByDescending { sharp[it] }.take(MOST - 1)
+                return Highlights(listOf(Highlight(h.index, h.worth, listOf(h.index))) + more.map { Highlight(it, 0f, listOf(it)) }, 1)
+            }
             return Highlights(inOrder(order.take(n).map { seen[it].first }) + order.drop(n).map { seen[it].first }, n)
         }
 

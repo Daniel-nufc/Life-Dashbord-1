@@ -35,6 +35,8 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Langzeit aus einem Video | `composer/…/LongShot.kt`, `app/…/Clip.kt`, `LongScreen.kt` |
 | Speichern und Teilen, das zu Ende läuft und nichts doppelt ablegt | `app/…/Errands.kt` (`Errands`, `Delivery`), `Library.isSaved` |
 | Beste Momente: Einzelbilder aus einem Video | `composer/…/Moments.kt`, `app/…/Moments.kt`, `Clip.kt` (`VideoScan`) |
+| Ausflüge: Tage mit vielen Fotos, daraus die besten verschiedenen | `composer/…/Outing.kt`, `app/…/Outings.kt`, `OutingsScreen.kt` |
+| Spiegelachse finden, Symmetrisches genau in die Mitte | `composer/…/Symmetry.kt` |
 | Mehrere Fotos zusammen: Karussell, Video, Feed | `app/…/Series.kt`, `PostScreen.kt`, `ReelRoute.kt`, `FeedScreen.kt`, `composer/…/Show.kt` |
 | Eigene Regler für Motiv, Hintergrund, Himmel | `composer/…/Zones.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
@@ -450,6 +452,7 @@ Alles blind an gewöhnlichen Fotos und Videos, von einem Bewerter.
 - **Bereiche (seit 3.8, „Regler“ → Motiv, Hintergrund, Himmel):** dieselben Regler wie fürs ganze Foto, nur für einen Teil (`ZoneRetoucher`). Die Maske folgt den Kanten im Foto; gibt es keinen Himmel oder kein klares Motiv, fehlt der Bereich.
 - **Neigen, Rückgängig, Wiederholen (seit 3.8):** Neigen dreht im Uhrzeigersinn, höchstens 15°. Ein Zug am Regler ist ein Schritt (`Steps`). Was die App selbst ändert (erster Filter), ist kein Schritt und bleibt beim Rückgängigmachen erhalten.
 - **Beste Momente (seit 3.9, Fotos → „Beste Momente“, oder ein Video aus einer anderen App teilen):** sucht im Video bis zu sechs Einzelbilder, die auch als Foto taugen, schon zugeschnitten und mit Filter. Viermal pro Sekunde kurz hinsehen (höchstens 240-mal), das Video in Einstellungen teilen, aus jeder das schärfste Bild, davon die sechs schönsten mit verschiedenem Inhalt. Um jedes ±0,3 Sekunden das ruhigste Bild mit offenen Augen, dann genaue Suche. Weniger als 0,7 Sekunden Abstand gilt als derselbe Augenblick, und bei einem durchweg verwackelten Video kommt lieber nichts. Das Video bleibt unangetastet, gespeichert wird nur Angekreuztes, dasselbe Bild nie zweimal. Mit „Jetzt filmen“ geht es direkt los, dieses Video löscht die App danach wieder.
+- **Ausflüge (seit 4.0, Fotos → „Ausflüge“):** erkennt in der Galerie Tage und Reisen mit mindestens zehn Kamerafotos (Pause über fünf Stunden trennt, starke Tage hintereinander gehören zusammen, höchstens 16). Antippen: Die App fasst fast gleiche Fotos zusammen, nimmt aus jeder Serie das schärfste mit offenen Augen und wählt bis zu zehn aus, die gut sind und sich unterscheiden, das stärkste vorn, der Rest nach der Uhrzeit. Bis zu zehn weitere stehen als „Auch gut“ darunter. Mit einem Tipp wird daraus ein Karussell oder ein Video. Chatbilder, Downloads und Fotos ohne sichere Aufnahmezeit bleiben außen vor, die Originale unverändert.
 - **Gleicher Look (seit 3.8):** Filter und Regler vom ersten Foto auf die anderen, ihr Zuschnitt bleibt.
 - **Aus anderen Apps teilen (seit 3.8):** „Bearbeiten mit Blickwinkel“. Eigene Aufnahmen werden wiedererkannt, von fremden gibt es nur eine Kopie, auch beim zweiten Teilen (`Library.adopt`).
 - **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).

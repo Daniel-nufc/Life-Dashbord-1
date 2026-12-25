@@ -115,6 +115,16 @@ object Library {
         return at
     }
 
+    /** Ein Foto aus der Galerie hereinholen. Liegt es schon hier, auch über „Galerie“ geholt, bleibt es bei diesem Eintrag samt Bearbeitung. */
+    suspend fun fetch(context: Context, uri: Uri): Uri {
+        if (isImported(context, uri)) return uri
+        val here = all(context).find { it.imported && it.uri.authority == MediaStore.AUTHORITY && LOCAL_PICKER in it.uri.pathSegments && it.uri.lastPathSegment == uri.lastPathSegment }
+        return here?.uri ?: adopt(context, uri)
+    }
+
+    /** So nennt sich in Adressen der Fotoauswahl von Android, was auf dem Gerät selbst liegt; die Nummer dahinter ist die der Galerie. */
+    private const val LOCAL_PICKER = "com.android.providers.media.photopicker"
+
     /** Dasselbe Bild noch einmal geteilt: Es gibt schon eine Kopie. Verglichen wird der Inhalt, denn manche Apps teilen alles unter derselben Adresse. */
     private suspend fun copyOf(context: Context, uri: Uri): Uri {
         val key = withContext(Dispatchers.IO) { Print.whole(context, uri) }?.let { COPY + it }

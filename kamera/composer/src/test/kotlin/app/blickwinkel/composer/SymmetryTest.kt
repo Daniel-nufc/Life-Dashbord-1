@@ -32,6 +32,14 @@ class SymmetryTest {
     fun `steht es schon in der Mitte, bleibt der Rahmen`() = assertNull(Symmetry(house(0.5f)).centered(Frame(0.1f, 0.1f, 0.8f, 0.8f), Format.CLASSIC))
 
     @Test
+    fun `beim blossen Verschieben bleibt die Groesse und der Rahmen im Bild`() {
+        val s = Symmetry(house(0.52f))
+        val g = assertNotNull(s.moved(Frame(0.05f, 0.1f, 0.8f, 0.8f)))
+        assertTrue(abs(g.centerX - 0.52f) < 0.015f && g.width == 0.8f, "$g")
+        assertNull(s.moved(Frame(0f, 0f, 1f, 1f)), "dafür ist kein Platz")
+    }
+
+    @Test
     fun `eine glatte Wand und ein schraeger Weg haben keine Achse`() {
         assertNull(Symmetry(RgbImage(300, 400, IntArray(120_000) { 0xFF808080.toInt() })).centered(Frame.FULL, Format.CLASSIC))
         val path = RgbImage(300, 400, IntArray(120_000) { i -> if ((i % 300) + (i / 300) / 2 in 150..190) 0xFFE0E0E0.toInt() else 0xFF405030.toInt() })

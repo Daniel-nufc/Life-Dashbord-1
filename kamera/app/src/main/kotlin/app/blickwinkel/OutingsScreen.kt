@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -41,7 +42,7 @@ import app.blickwinkel.composer.Highlights
 /** Alle Ausflüge aus der Galerie, die neuesten zuerst. [trips] null = wird noch gelesen. */
 @Composable
 fun OutingsScreen(
-    access: Gallery.Access, trips: List<Outing>?, thumb: suspend (Media) -> Bitmap?,
+    access: Gallery.Access, trips: List<Outing>?, list: LazyListState, thumb: suspend (Media) -> Bitmap?,
     onOpen: (Outing) -> Unit, onAllow: () -> Unit, onSettings: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Ausflüge", onBack)
@@ -56,7 +57,7 @@ fun OutingsScreen(
         if (trips == null) "Ich lese deine Galerie …" else "Noch kein Ausflug",
         if (trips == null) "" else "Sobald du an einem Tag mindestens $FEW Fotos machst, taucht er hier auf.", Modifier.weight(1f),
     )
-    else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    else LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { Text("Tippe einen Tag an. Ich suche die besten Fotos heraus, du machst daraus einen Beitrag.", Modifier.padding(horizontal = 4.dp)) }
         items(trips, { it.key }) { t ->
             Column(Modifier.fillMaxWidth().clip(Corner).clickable(onClickLabel = "Beste Fotos suchen", role = Role.Button) { onOpen(t) }) {
@@ -89,10 +90,6 @@ fun OutingScreen(
             Text("Ich suche die besten aus $count Fotos, ${percentText(progress, false)} %", style = Heading)
             Text("Lass die App so lange offen.", style = Small)
         }
-        return@Column
-    }
-    if (picks.all.isEmpty()) {
-        Notice("Hier ist nichts lesbar", "Vielleicht wurden die Fotos inzwischen gelöscht.", Modifier.weight(1f))
         return@Column
     }
     val order = picks.order

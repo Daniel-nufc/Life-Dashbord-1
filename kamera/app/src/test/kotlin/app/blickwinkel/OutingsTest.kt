@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.blickwinkel.composer.Highlight
 import app.blickwinkel.composer.Highlights
+import app.blickwinkel.composer.Look
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -58,5 +59,31 @@ class OutingsTest {
         assertEquals(Highlights.MOST, p.order.size)
         for (m in p.order) p.toggle(m)
         assertTrue(p.order.isEmpty())
+    }
+
+    @Test
+    fun `inzwischen Geloeschtes faellt heraus`() {
+        val all = List(6) { photo(it, 1000L * it) to Highlight(it, 1f - it * 0.01f, listOf(it)) }
+        val p = OutingPicks(all, 4)
+        p.drop(listOf(all[0].first, all[5].first))
+        assertEquals(listOf(1, 2, 3).map { all[it].first }, p.order)
+        assertEquals(4, p.all.size)
+    }
+
+    @Test
+    fun `ein schon ueber die Fotoauswahl geholtes Foto bleibt, wie es ist`() = kotlinx.coroutines.runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val picked = Uri.parse("content://media/picker/0/com.android.providers.media.photopicker/media/1000012")
+        Library.import(context, picked)
+        val e = Edit(look = Look.KINO)
+        Library.saveEdit(context, picked, e)
+        assertEquals(picked, Library.fetch(context, Uri.parse("content://media/external/images/media/1000012")))
+        assertEquals(e, Library.edit(context, picked))
+        assertEquals(1, Library.all(context).size)
+        val other = Uri.parse("content://media/external/images/media/77")
+        Library.import(context, other)
+        Library.saveEdit(context, other, e)
+        assertEquals(other, Library.fetch(context, other))
+        assertEquals(e, Library.edit(context, other))
     }
 }

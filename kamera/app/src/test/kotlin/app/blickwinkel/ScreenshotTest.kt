@@ -371,7 +371,7 @@ class ScreenshotTest {
         val done = mutableListOf<String>()
         rule.show {
             val o = open
-            if (o == null) OutingsScreen(access, list, ::thumb, { open = it }, { done += "erlauben" }, {}, {})
+            if (o == null) OutingsScreen(access, list, androidx.compose.foundation.lazy.rememberLazyListState(), ::thumb, { open = it }, { done += "erlauben" }, {}, {})
             else OutingScreen("Samstag, 14. Juni", o.photos.size, progress, picks, busy, ::thumb, { picks!!.toggle(it) }, { done += it.name }, {})
         }
         rule.onNodeWithText("Galerie erlauben").performClick()

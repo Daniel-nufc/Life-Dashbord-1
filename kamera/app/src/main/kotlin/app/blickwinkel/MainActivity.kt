@@ -357,6 +357,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             if (all.size == 1) open = all[0]
         } else {
             filming = false
+            digging = false
+            trips = false
             hunt.leave()
             addTemplate(s.images[0])
         }

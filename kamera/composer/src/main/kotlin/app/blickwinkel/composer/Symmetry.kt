@@ -94,6 +94,13 @@ internal class Symmetry(img: RgbImage) {
         return Frame((x - size / 2).coerceIn(0f, 1 - size), (f.top + (f.height - size) / 2).coerceIn(0f, 1 - size), size, size)
     }
 
+    /** Wie [centered], aber genauso groß; null auch, wenn der Rahmen dafür aus dem Bild müsste. */
+    fun moved(f: Frame): Frame? {
+        val x = axis(f) ?: return null
+        val left = x - f.width / 2
+        return if (abs(x - f.centerX) < OFF * f.width || left < 0f || left + f.width > 1f) null else f.copy(left = left)
+    }
+
     private companion object {
         const val W = 48
         const val H = 64
