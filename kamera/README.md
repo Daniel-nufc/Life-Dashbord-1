@@ -219,6 +219,24 @@ Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gew
 - „Unterwegs“ bekam die sanftere „Kino“-Stärke mit, ohne eigene Schlussprobe. Essen, Blumen, Herbst, Schnee und Nacht sind unverändert: zu wenige Fotos.
 - **Verworfen – auch den ersten Vorschlag zurechtrücken (`sliced`, wie beim Fernblick):** 13 von 214 Fotos geändert, 3 besser, 3 schlechter, 7 gleich.
 
+### 3.4: Vier Filter neu, Köpfe bleiben dran
+- **Behalten – Kino, Film, Porträt und Moody neu abgestimmt.** Sie hatten in 3.3 die schlechtesten Noten: flau, grauer Schleier, gelbgrüner Stich. Jetzt mehr Kontrast, sauberes Weiß (`neutral`) und jeder mit eigenem Charakter: Kino blaugrüne Schatten und warme Lichter, Film weich mit Korn, Porträt hell und zart, Moody dunkel und kühl. Alt und neu nebeneinander, gemischt:
+
+| Filter, neu gegen alt | besser | schlechter | gleich |
+|---|---|---|---|
+| Kino | 17 | 1 | 4 |
+| Film | 18 | 2 | 2 |
+| Porträt | 15 | 1 | 6 |
+| Moody | 13 | 0 | 9 |
+| **zusammen (22 Fotos, nicht zum Abstimmen benutzt)** | **63** | **4** | **21** |
+
+  Mit Vorsicht zu lesen: ein Bewerter, und die alten Fassungen verrät oft ihr Gelbstich. Die erste neue Fassung gewann sogar 77 / 0 / 7 (21 Fotos), war den anderen Filtern aber zu ähnlich (Kino–Auto 8,1 statt 11,6, Film–Porträt 8,1). Die Endfassung liegt beim nächsten Nachbarn zwischen 8,9 und 14,7.
+- **Vorgeschlagene Stärke:** Kino wieder 0,7 statt 0,5 (neu mit 0,7 gegen alt mit 0,5: 13 / 2 / 7), Porträt auch (3 / 3 / 16, also gleichauf).
+- **Behalten – `crowned`:** Fehlt der Person, die am größten im Rahmen steht, der Kopf, rutscht der Rahmen nach oben. Geht das nicht, fällt der Vorschlag weg. **Schlusstest an 157 ungesehenen Bildern mit Menschen: 11 geändert, 7 besser, 2 schlechter, 2 gleich**, mittlere Note der geänderten Vorschläge 1,8 → 2,9 (von 5). An 214 gewöhnlichen Szenen ändert sich genau eine, dort zum Guten.
+  - Meist betrifft es den zweiten oder dritten Vorschlag. Einige der Testbilder waren Zeichnungen.
+  - Zwei Zwischenstufen verworfen: Gruppen als ein Kasten (übersah einzelne ohne Kopf) und jeden Kopf retten (für jemanden im Hintergrund wurde vorn ein Gesicht angeschnitten). Dafür gibt es jetzt `Scene.people`: jeder Mensch einzeln.
+- **Verworfen – zerschnittene Autos, Schilder und Statuen in weiteren Vorschlägen ganz verbieten:** 2 besser, 7 schlechter, 8 gleich. Was nachrückt, ist meist langweiliger als der Anschnitt.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -350,6 +368,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.4: vier Filter neu abgestimmt, abgeschnittene Köpfe kommen zurück ins Bild. Alle 226 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.3: bessere Filter-Vorschläge bei trübem Licht, drinnen, Menschen, Himmel und Wasser. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.2: Große Motive wie Autos, Tore und Türme bekommen durchs Ultraweit Platz drumherum. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.1: Schilder sind jetzt Motive (Wegweiser, Straßenschild, Ladenschild). Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.

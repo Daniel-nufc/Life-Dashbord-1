@@ -135,6 +135,10 @@ class Composer(private val models: Models) {
             }
         }
         if (c.taste < FILLER) return null
+        crowned(c.frame, scene, format)?.let { f ->
+            if (shown.any { it.frame.overlap(f) > SAME_PLACE } || crowned(f, scene, format) != null) return null
+            c = Candidate(f, null, rate(format.crop(f), scene, null), c.impression)
+        }
         val s = Suggestion(c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = beauty, taste = c.taste, far = true)
         return finished(img, s, scene.subjects.firstOrNull { inside(c.frame, it.box) > 0.8f && it.box.area > 0.08f * c.frame.area }, format)
     }
@@ -240,7 +244,11 @@ class Composer(private val models: Models) {
             if (out.isNotEmpty() && nothing(b.second) && b.first.taste < FILLER) continue
             val fine = b.first.copy(frame = polish(img, scene, b.first.frame, b.second, maxZoom, format)) to b.second
             // Beim Feinschliff kann der Rahmen noch in einen anderen hineinrutschen
-            out += if (out.any { same(it, fine) }) b else fine
+            val next = if (out.any { same(it, fine) }) b else fine
+            val up = crowned(next.first.frame, scene, format)?.let { next.first.copy(frame = it) to next.second }
+            // Lieber ein Vorschlag weniger als einer ohne Kopf; der erste bleibt in jedem Fall
+            if (up != null && out.isNotEmpty() && (crowned(up.first.frame, scene, format) != null || out.any { same(it, up) })) continue
+            out += up ?: next
             seen += impression!!
             if (out.size == count) break
         }
@@ -275,6 +283,22 @@ class Composer(private val models: Models) {
         val b = s.box
         (s.motif == Motif.PERSON || s.motif == Motif.ANIMAL) && s.strength > 0.6f && b.top > 0.02f && b.height > 0.12f && min(b.right, f.right) - max(b.left, f.left) > 0.5f * b.width &&
             (f.top - b.top) / b.height in (if (b.width < 0.9f * f.width) 0.05f else 0.25f)..0.5f
+    }
+
+    /**
+     * Fehlt jemandem, der groß im Rahmen steht, der Kopf? Dann [f] so weit nach oben geschoben, dass er mit etwas Luft darin ist, sonst null.
+     * Kleine Leute am Rand zählen nicht: Da wurde das Bild durch das Verschieben schlechter.
+     */
+    internal fun crowned(f: Frame, scene: Scene, format: Format): Frame? {
+        val c = format.crop(f)
+        fun wide(b: Frame) = min(b.right, c.right) - max(b.left, c.left)
+        fun high(b: Frame) = min(b.bottom, c.bottom) - max(b.top, c.top)
+        // Nur wer am größten im Rahmen steht: Für den Kopf dahinter würde sonst vorn ein Gesicht angeschnitten
+        val b = scene.people.filter { wide(it) > 0f && high(it) > 0f }.maxByOrNull { wide(it) * high(it) } ?: return null
+        val missing = (c.top - b.top) / b.height
+        // Bei einem engen Porträt darf etwas Haar fehlen
+        if (b.top < 0.01f || missing !in (if (b.width < 0.9f * c.width) 0.04f else 0.15f)..0.7f || wide(b) < 0.5f * b.width || high(b) < 0.5f * c.height) return null
+        return f.copy(top = max(0f, b.top - (c.top - f.top) - 0.08f * c.height))
     }
 
     /**
@@ -898,6 +922,8 @@ class Scene(
     val horizon: Horizon?,
     val subjects: List<Subject>,
     val lines: List<Line> = emptyList(),
+    /** Jeder Mensch einzeln; in [subjects] sind Gruppen zusammengefasst. */
+    val people: List<Frame> = emptyList(),
 ) {
     /** [front]: alles, was deutlich näher ist als ein Motiv. Die anderen Karten sind dort leer. */
     class View(val front: HeatMap, val interest: HeatMap, val dark: HeatMap, val clutter: HeatMap)
@@ -1065,7 +1091,7 @@ class Scene(
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] < 0.14f) 1f else 0f }),
                 HeatMap(W, H, clutter), HeatMap(W, H, FloatArray(n) { i -> if (cls[i] in GROUND) 1f else 0f }), HeatMap(W, H, blocked(cls, calm)), HeatMap(W, H, warm), HeatMap(W, H, l),
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] > 0.97f) 1f else 0f }),
-                findHorizon(l, u, v), subjects, Lines.find(img),
+                findHorizon(l, u, v), subjects, Lines.find(img), detections.filter { it.motif == Motif.PERSON && it.name != SCREEN && it.score > 0.5f }.map { it.box },
             )
         }
 

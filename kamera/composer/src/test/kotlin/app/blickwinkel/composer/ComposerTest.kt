@@ -309,6 +309,25 @@ class ComposerTest {
     }
 
     @Test
+    fun `wem der Kopf fehlt, der bekommt ihn zurück`() {
+        val person = scene(Detection(Motif.PERSON, 0.9f, Frame(0.35f, 0.2f, 0.25f, 0.7f))) { x, y -> if (x in 0.35f..0.6f && y in 0.2f..0.9f) 12 else 9 }
+        val crowd = scene(Detection(Motif.PERSON, 0.9f, Frame(0.3f, 0.42f, 0.35f, 0.55f)), Detection(Motif.PERSON, 0.9f, Frame(0.55f, 0.3f, 0.12f, 0.3f))) { _, y -> if (y in 0.3f..0.97f) 12 else 9 }
+        loadModels().use { m ->
+            val c = Composer(m)
+            for (format in Format.entries) {
+                val belly = Frame(0.25f, 0.4f, 0.45f, 0.45f)
+                val up = c.crowned(belly, person, format)!!
+                assertEquals(belly.width, up.width)
+                assertTrue(up.top >= 0f && format.crop(up).top < 0.2f, "$format $up")
+                assertEquals(null, c.crowned(up, person, format), "danach ist alles gut")
+                assertEquals(null, c.crowned(Frame(0.25f, 0.15f, 0.45f, 0.45f), person, format), "Kopf drauf, Beine ab ist in Ordnung")
+            }
+            assertEquals(null, c.crowned(Frame(0.6f, 0.4f, 0.4f, 0.4f), person, Format.CLASSIC), "steht gar nicht im Rahmen")
+            assertEquals(null, c.crowned(Frame(0.2f, 0.39f, 0.5f, 0.5f), crowd, Format.CLASSIC), "der Kopf dahinter zählt nicht")
+        }
+    }
+
+    @Test
     fun `nested erkennt dieselbe Stelle aus anderem Abstand`() {
         assertEquals(1f, Frame.centered(0.5f, 0.5f, 0.8f).nested(Frame.centered(0.5f, 0.5f, 0.2f)), 0.001f)
         assertEquals(0f, Frame(0f, 0f, 0.3f, 0.3f).nested(Frame(0.5f, 0.5f, 0.3f, 0.3f)), 0.001f)

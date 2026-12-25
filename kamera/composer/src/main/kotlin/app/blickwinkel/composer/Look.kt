@@ -64,8 +64,8 @@ enum class Look(val title: String, internal val grade: Grade?) {
         listOf(HueShift(135f, 35f, -22f, 0.95f), HueShift(250f, 40f, -12f, 0.75f)), 0.22f, 0.25f,
     )),
     KINO("Kino", Grade(
-        -0.02f, 0.34f, 0.45f, 0.55f, 0.35f, 0.01f, 0.95f, 0.25f, 0.03f, Tint(TEAL, 0.045f), Tint(ORANGE, 0.045f),
-        listOf(HueShift(135f, 35f, -14f, 0.65f), HueShift(250f, 40f, -12f, 0.95f, -0.03f)), 0.30f, 0.10f, 0.12f,
+        -0.03f, 0.40f, 0.36f, 0.60f, 0.35f, 0f, 0.98f, 0.22f, 0.015f, Tint(218f, 0.050f), Tint(52f, 0.040f),
+        listOf(HueShift(135f, 35f, -8f, 0.62f, -0.02f), HueShift(250f, 40f, -14f, 1.0f, -0.04f), HueShift(50f, 28f, 0f, 1.12f)), 0.26f, 0.10f, 0.08f, neutral = 0.35f,
     )),
     ABENDROT("Abendrot", Grade(
         0f, 0.26f, 0.40f, 0.55f, 0.2f, 0.035f, 1.12f, 0.35f, 0.02f, Tint(310f, 0.045f), Tint(50f, 0.06f),
@@ -84,12 +84,12 @@ enum class Look(val title: String, internal val grade: Grade?) {
         listOf(HueShift(250f, 45f, -24f, 1.15f, 0.02f), HueShift(130f, 30f, 14f, 0.95f)), 0f, 0.15f,
     )),
     MOODY("Moody", Grade(
-        -0.12f, 0.24f, 0.30f, 0.65f, 0.45f, -0.004f, 0.72f, 0.05f, 0.06f, Tint(190f, 0.026f), Tint(70f, 0.022f),
-        listOf(HueShift(135f, 40f, -18f, 0.45f, -0.05f), HueShift(250f, 45f, -20f, 0.55f, -0.04f), HueShift(55f, 25f, 0f, 1.2f)), 0.42f, 0f, 0.14f,
+        -0.10f, 0.38f, 0.26f, 0.68f, 0.45f, 0f, 0.74f, 0.08f, 0.035f, Tint(232f, 0.040f), Tint(55f, 0.020f),
+        listOf(HueShift(135f, 40f, -4f, 0.42f, -0.05f), HueShift(250f, 45f, -4f, 0.65f, -0.06f), HueShift(45f, 26f, 0f, 1.25f)), 0.36f, 0f, 0.10f, neutral = 0.3f,
     )),
     FILM("Film", Grade(
-        0.06f, 0.10f, 0.40f, 0.45f, 0.08f, 0.014f, 0.92f, 0.12f, 0.08f, Tint(170f, 0.016f), Tint(70f, 0.028f),
-        listOf(HueShift(135f, 35f, -10f, 0.75f), HueShift(250f, 40f, -16f, 0.85f, 0.02f)), 0.10f, 0.18f, 0.20f,
+        0.03f, 0.24f, 0.34f, 0.60f, 0.08f, 0.004f, 0.90f, 0.14f, 0.055f, Tint(185f, 0.026f), Tint(48f, 0.024f),
+        listOf(HueShift(135f, 35f, -10f, 0.70f), HueShift(250f, 40f, -16f, 0.88f, 0.01f)), 0.10f, 0.16f, 0.22f, neutral = 0.35f,
     )),
     RETRO("Retro", Grade(
         0.05f, 0.04f, 0.30f, 0.45f, 0f, 0.035f, 0.80f, 0f, 0.16f, Tint(350f, 0.030f), Tint(95f, 0.050f),
@@ -127,8 +127,8 @@ enum class Look(val title: String, internal val grade: Grade?) {
         listOf(HueShift(40f, 28f, 0f, 1.18f), HueShift(125f, 32f, 8f, 1.10f, 0.02f)), 0.14f, 0.12f, neutral = 0.7f,
     )),
     PORTRAET("Porträt", Grade(
-        0.14f, 0.05f, 0.52f, 0.50f, -0.12f, 0.005f, 0.97f, 0.14f, 0.01f, Tint(20f, 0.010f), Tint(55f, 0.008f),
-        listOf(HueShift(135f, 40f, -4f, 0.60f, 0.02f), HueShift(250f, 45f, -6f, 0.75f, 0.03f)), 0.08f, 0.32f, neutral = 0.55f,
+        0.13f, 0.22f, 0.46f, 0.56f, 0f, 0.003f, 1.02f, 0.22f, 0f, Tint(285f, 0.012f), Tint(45f, 0.008f),
+        listOf(HueShift(135f, 40f, 6f, 0.62f, 0.02f), HueShift(250f, 45f, 0f, 0.82f, 0.02f)), 0.10f, 0.24f, neutral = 0.6f,
     )),
     DIA("Dia", Grade(
         -0.08f, 0.48f, 0.25f, 0.60f, 0.40f, 0.004f, 1.30f, 0.25f, 0f, Tint(265f, 0.026f), Tint(60f, 0.018f),
