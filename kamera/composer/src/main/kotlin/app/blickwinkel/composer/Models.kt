@@ -159,10 +159,11 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     /**
      * Schönes und Alltagskram im Bild, jedes mit Namen und Wert. Ist auf den ersten Blick nichts wirklich Schönes dabei,
      * folgt ein zweiter aus der Nähe: Eine Kerze auf dem Küchentisch ist im ganzen Bild oft zu klein.
+     * [quick]: Ein Blick genügt.
      */
-    fun spot(img: RgbImage): List<Detection> {
+    fun spot(img: RgbImage, quick: Boolean = false): List<Detection> {
         val found = spotOnce(img).toMutableList()
-        if (found.any { it.score * it.value > 0.28f }) return distinct(found)
+        if (quick || found.any { it.score * it.value > 0.28f }) return distinct(found)
         // Drei überlappende Streifen, fast quadratisch: im Vergleich die beste Ausbeute für die wenigste Zeit
         for (n in 0..2) {
             val tile = Frame(0.05f, n * 0.2f, 0.9f, 0.6f)

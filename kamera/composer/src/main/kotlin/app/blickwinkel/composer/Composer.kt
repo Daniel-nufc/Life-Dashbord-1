@@ -208,7 +208,7 @@ class Composer(private val models: Models) {
         // Die Erkennung läuft neben dem Rest her: Moderne Handys haben acht Kerne, ein Netz allein nutzt nur vier
         val detected = FutureTask { models.detect(img, quick) }
         thread(name = "Erkennung") { detected.run() }
-        val rest = runCatching { Triple(models.spot(img), models.saliency(img), models.depth(img)) }
+        val rest = runCatching { Triple(models.spot(img, quick), models.saliency(img), models.depth(img)) }
         // Immer zu Ende warten, sonst könnten die Modelle geschlossen werden, während noch gerechnet wird
         val found = runCatching { detected.get() }.getOrElse { throw it.cause ?: it }
         val (words, saliency, depth) = rest.getOrThrow()
@@ -510,7 +510,7 @@ class Composer(private val models: Models) {
 
     /**
      * In einem fertigen Foto suchen wie sonst durch die Kamera: Was steckt noch drin? Der beste Fund zuerst, höchstens drei.
-     * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate. [quick] siehe [Models.detect].
+     * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate. [quick] siehe [Models.detect] und [Models.spot].
      */
     fun finds(img: RgbImage, maxZoom: Float, quick: Boolean = false): List<Proposal> {
         val wide = img.width > img.height
@@ -548,15 +548,16 @@ class Composer(private val models: Models) {
     }
 
     /**
-     * Ein kurzer Blick, ob sich [treasure] hier lohnen könnte; ein Vorschaubild mit 512 Punkten genügt. Zehnmal schneller als die
-     * gründliche Suche. Der Geschmack sieht sich vierzehn Ausschnitte an, die Schönheit die besten vier davon. null = lohnt nicht.
+     * Ein kurzer Blick, wie gut die Aussichten für [treasure] stehen; ein Vorschaubild mit 512 Punkten genügt. Der Geschmack sieht sich neun
+     * Ausschnitte an, die Schönheit die besten zwei davon. Die Note taugt vor allem für die Reihenfolge, sicher aussortieren lässt sich
+     * damit wenig: Unter [WORTH_DIGGING] steckt fast nie etwas, dann null.
      */
     fun glance(img: RgbImage): Float? = windows(img).maxOf { w ->
         val all = GLANCES.map { f -> Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height) }
         val taste = models.taste(img, all)
-        val top = all.indices.sortedByDescending { taste[it] }.take(4)
+        val top = all.indices.sortedByDescending { taste[it] }.take(2)
         val beauty = models.beauty(img, top.map(all::get))
-        top.indices.map { mark(beauty[it], taste[top[it]]) }.average().toFloat()
+        top.indices.maxOf { mark(beauty[it], taste[top[it]]) }
     }.takeIf { it >= WORTH_DIGGING }
 
     /** Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht. */
@@ -921,11 +922,11 @@ class Composer(private val models: Models) {
         const val FIND_SCORE = 4f
         const val TREASURE = 0.78f
 
-        /** Ab hier lohnt die gründliche Suche nach [glance]. */
-        const val WORTH_DIGGING = 0.65f
+        /** Ab hier lohnt die gründliche Suche nach [glance]: Von 450 Fotos bleiben 6 von 10 übrig und 53 von 55 Schätzen. */
+        const val WORTH_DIGGING = 0.5f
 
-        /** Das ganze Bild, vier große und neun mittlere Ausschnitte. */
-        val GLANCES = listOf(Frame.FULL) + listOf(0.7f to 2, 0.45f to 3).flatMap { (z, n) -> List(n * n) { Frame((1 - z) * (it % n) / (n - 1), (1 - z) * (it / n) / (n - 1), z, z) } }
+        /** Neun mittlere Ausschnitte. Auch ganz große und ganz kleine anzusehen sagte nichts Besseres voraus. */
+        val GLANCES = List(9) { Frame(0.275f * (it % 3), 0.275f * (it / 3), 0.45f, 0.45f) }
         const val BEHEADED = 3f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f

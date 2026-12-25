@@ -414,16 +414,19 @@ Alles blind an gewöhnlichen Fotos und Videos, von einem Bewerter.
 - **Beste Momente** gegen das Bild aus der Mitte des Videos, 22 verwackelte Alltagsvideos: 9 besser, 3 schlechter, 10 gleich. Das einzige durchweg unscharfe Video hatte höchstens 0,11, das nächste 0,28, darum gilt `LEAST` = 0,15.
 - **„Mensch und Tier“ prüft nach** (`Models.alive`): Das Lebendige muss auf zwei von drei vergrößerten Ausschnitten noch zu erkennen sein. Gegenprobe an 46 Funden aus unbenutzten Fotos: 33 bleiben, davon 27 echt, eine Blüte, der Rest Statuen und gemalte Menschen. Von den 13 abgelehnten waren höchstens drei echt (ein Käfer, zwei Leute im Dunkeln).
 - Verworfen: Lebendiges muss mindestens 20 % des Bildes füllen (ändert 1 von 22). An „Alles“ ändert sich nichts, dort fehlten Mensch oder Tier nur in 1 von 63 Fotos.
-- **Schätze schneller.** Vorher bekam jedes Foto die gründliche Suche, rund 30 in der Minute. Jetzt sieht `Composer.glance` erst kurz auf das Vorschaubild, und nur was sich lohnt, wird gründlich durchsucht, das Beste zuerst (`Dig`). Zeiten auf dem Testrechner, der fast genau so schnell ist wie das Handy: gründlich 2,0 s, kurz 0,19 s.
+- **Schätze schneller.** Vorher bekam jedes Foto die gründliche Suche, rund 30 in der Minute. Jetzt sieht `Composer.glance` erst kurz auf das Vorschaubild, und die besten Aussichten werden zuerst gründlich durchsucht (`Dig`). Auf dem Testrechner, der fast genau so schnell ist wie das Handy: gründlich 1,7 statt 2,2 s, kurz 0,14 s. Gerechnet sind das rund 200 angesehene Fotos in der Minute statt 30. Bis auch das letzte lohnende gründlich durchsucht ist, bleibt es insgesamt etwa doppelt so schnell.
+- **Was das kostet:** An 450 Fotos (225 zum Einstellen, 225 unbenutzt) bleiben 50 von 55 Schätzen, an den unbenutzten allein 27 von 31. Unter den 20 % mit den besten Aussichten stecken zwei Drittel aller Schätze.
 
 | Idee | Schätze behalten | Entscheidung |
 |---|---|---|
-| Kurzer Blick, Schwelle 0,65: ein Drittel der Fotos kommt weiter (225 Fotos, 24 Schätze) | 23 von 24 | **behalten** |
-| Dasselbe an 225 unbenutzten Fotos | GEGENPROBE | |
-| Nur der Geschmack als kurzer Blick, 40 % kommen weiter | unter der Hälfte | verworfen |
-| Kein dritter Blick aus nächster Nähe (`detect(quick)`) | 24 von 24, einer mehr | **behalten**, nur bei den Schätzen |
-| Acht statt zwölf in der engeren Wahl (185 Fotos) | 19 von 20 | verworfen, verlor einen der stärksten |
-| STREIF |
+| Kurzer Blick: neun mittlere Ausschnitte, davon die zwei besten auf Schönheit, 6 von 10 Fotos kommen weiter | 53 von 55 | **behalten** |
+| Kurzer Blick mit 14 Ausschnitten und strenger Schwelle, ein Drittel kommt weiter | 23 von 24, unbenutzt nur 24 von 31 | verworfen |
+| 30 Ausschnitte oder eine gelernte Gewichtung aus 14 Werten | nicht besser | verworfen |
+| Kein dritter Blick aus nächster Nähe (`detect(quick)`) und ein Blick statt vier nach Dingen (`spot(quick)`) | 52 von 55 | **behalten**, nur bei den Schätzen |
+| Auch die neun Kacheln weglassen | 23 von 24, zwei deutlich schwächer | verworfen |
+| Acht statt zwölf in der engeren Wahl | 19 von 20, verlor einen der stärksten | verworfen |
+
+- **Ein Prüfer** fand acht Fehler in der neuen Schatzsuche und beim Filmen, alle behoben. Der schwerste: „Anhalten“ konnte ausgerechnet das beste wartende Foto für immer als leer abhaken.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
@@ -465,6 +468,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.9: „Beste Momente“ aus einem Video, „Wonach suchen?“ in der Kamera, „Schätze suchen“ deutlich schneller. Alle TESTZAHL Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.8: Karussell und Video aus mehreren Fotos, Regler für Motiv, Hintergrund und Himmel, Neigen, Rückgängig, Gleicher Look, Timer, Fotos aus anderen Apps bearbeiten. Rund 60 Fehler behoben, der Fernblick rückt fein nach. Alle 283 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
