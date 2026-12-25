@@ -27,8 +27,8 @@ object Treasures {
     fun load(context: Context): Map<Uri, Treasure?> {
         val f = file(context)
         val lines = runCatching { if (f.exists()) f.readLines() else emptyList() }.getOrDefault(emptyList())
-        // Weiß Android es gerade nicht, bleibt alles, wie es ist
-        val version = Gallery.version(context) ?: return parse(lines.drop(1))
+        // Weiß Android es gerade nicht, bleibt alles, wie es ist. Die erste Zeile gehört aber immer der Version
+        val version = Gallery.version(context) ?: return if (lines.isEmpty()) emptyMap<Uri, Treasure?>().also { write { f.writeText("\n") } } else parse(lines.drop(1))
         if (lines.firstOrNull()?.substringAfterLast(':') != version) {
             // Android hat seine Bilderliste neu aufgebaut, die alten Nummern zeigen jetzt auf andere Fotos
             write { f.writeText(version + "\n") }

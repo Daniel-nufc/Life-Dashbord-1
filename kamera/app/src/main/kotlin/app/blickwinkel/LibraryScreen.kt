@@ -107,7 +107,7 @@ private fun TogetherBar(n: Int, busy: String?, onDo: (Together) -> Unit) = Colum
         Text(pickHint(n), Modifier.padding(horizontal = 4.dp), style = Small)
         Together.entries.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(6.dp)) {
-                row.forEach { t -> ActionButton(t.title, Modifier.weight(1f).fillMaxHeight(), enabled = n in t.count) { onDo(t) } }
+                row.forEach { t -> Box(Modifier.weight(1f)) { Tight { ActionButton(t.title, Modifier.fillMaxSize(), enabled = n in t.count) { onDo(t) } } } }
             }
         }
     }

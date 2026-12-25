@@ -258,7 +258,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         if (doing != null) return
         doing = Doing.SAVE
         val e = steps.now
-        Errands.run(context, { doing = null }) { if (export(context, uri, e, insta = false, share = false) == uri) "Ist schon in deiner Galerie" else Errands.SAVED }
+        Errands.run(context, { doing = null }) { if (export(context, uri, e, insta = false, share = false) == uri) Errands.KNOWN else Errands.SAVED }
     }
 
     /** Teilen dagegen nur, solange man noch da ist: Sonst ginge später ungefragt ein Fenster auf. */

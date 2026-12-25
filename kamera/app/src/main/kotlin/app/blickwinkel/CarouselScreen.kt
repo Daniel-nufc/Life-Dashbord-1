@@ -27,7 +27,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,12 +101,11 @@ fun CarouselScreen(
 @Composable
 internal fun CarouselRoute(uri: Uri, edit: Edit, hunt: suspend (Bitmap, Int) -> List<Proposal>?, onBack: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var kind by remember { mutableStateOf(CarouselKind.STRIP) }
     var count by remember { mutableIntStateOf(0) }
     /** null = die App sucht den Platz selbst. */
     var shift by remember { mutableStateOf<Float?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val out = rememberDelivery(uri)
     val plain = edit.copy(border = Border.NONE, format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)
     /** Funde im Foto, der beste zuerst; null = noch nicht gesucht. */
     var finds by remember { mutableStateOf<List<Frame>?>(null) }
@@ -152,39 +150,30 @@ internal fun CarouselRoute(uri: Uri, edit: Edit, hunt: suspend (Bitmap, Int) -> 
     // Wo der Streifen gerade liegt, damit der Regler dort anfängt
     val at = strip?.let { s -> if (s.width < 0.995f) 2 * s.left / (1 - s.width) - 1 else if (s.height < 0.995f) 2 * s.top / (1 - s.height) - 1 else null }
 
-    fun finish(insta: Boolean, then: suspend (List<Bitmap>) -> Unit) {
+    suspend fun made(photo: Bitmap, f: List<Frame>, strip: Boolean, insta: Boolean) = withContext(Dispatchers.Default) {
+        if (!insta) pagesOf(photo, f)
+        // Erst den ganzen Streifen verkleinern und schärfen, dann schneiden: So bleibt die Naht unsichtbar
+        else if (strip) pagesOf(photo, f).let { p ->
+            val wide = Bitmap.createBitmap(photo, (f[0].left * photo.width).toInt().coerceIn(0, photo.width - p.size * p[0].width), (f[0].top * photo.height).toInt().coerceIn(0, photo.height - p[0].height), p.size * p[0].width, p[0].height)
+            val s = PhotoStore.forInstagram(wide, p.size * PhotoStore.INSTA_WIDTH)
+            List(p.size) { i -> Bitmap.createBitmap(s, i * (s.width / p.size), 0, s.width / p.size, s.height) }
+        }
+        else pagesOf(photo, f).map { PhotoStore.forInstagram(it) }
+    }
+    fun share(app: String?) {
         val photo = b ?: return
         val f = frames ?: return
-        busy = true
-        scope.launch {
-            try {
-                val out = withContext(Dispatchers.Default) {
-                    if (!insta) pagesOf(photo, f)
-                    // Erst den ganzen Streifen verkleinern und schärfen, dann schneiden: So bleibt die Naht unsichtbar
-                    else if (kind == CarouselKind.STRIP) pagesOf(photo, f).let { p ->
-                        val wide = Bitmap.createBitmap(photo, (f[0].left * photo.width).toInt().coerceIn(0, photo.width - p.size * p[0].width), (f[0].top * photo.height).toInt().coerceIn(0, photo.height - p[0].height), p.size * p[0].width, p[0].height)
-                        val s = PhotoStore.forInstagram(wide, p.size * PhotoStore.INSTA_WIDTH)
-                        List(p.size) { i -> Bitmap.createBitmap(s, i * (s.width / p.size), 0, s.width / p.size, s.height) }
-                    }
-                    else pagesOf(photo, f).map { PhotoStore.forInstagram(it) }
-                }
-                then(out)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
-            } catch (e: OutOfMemoryError) {
-                Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
-            } finally {
-                busy = false
-            }
-        }
+        val whole = kind == CarouselKind.STRIP
+        out.share { sendPhotos(context, PhotoStore.shareAll(context, made(photo, f, whole, app != null)), app) }
+    }
+    fun save() {
+        val photo = b ?: return
+        val f = frames ?: return
+        out.save(f) { made(photo, f, false, false).let { PhotoStore.saveAll(context, it); "${it.size} Seiten in der Galerie gespeichert" } }
     }
     CarouselScreen(
-        pages, kind, count, at, busy, onKind = { kind = it }, onCount = { count = it; shift = null }, onShift = { shift = it },
-        onSave = { finish(false) { PhotoStore.saveAll(context, it); Toast.makeText(context, "${it.size} Seiten in der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
-        onShare = { finish(false) { sendPhotos(context, PhotoStore.shareAll(context, it), null) } },
-        onInstagram = { finish(true) { sendPhotos(context, PhotoStore.shareAll(context, it), "com.instagram.android") } },
+        pages, kind, count, at, out.busy, onKind = { kind = it }, onCount = { count = it; shift = null }, onShift = { shift = it },
+        onSave = ::save, onShare = { share(null) }, onInstagram = { share("com.instagram.android") },
         onBack = onBack,
     )
 }

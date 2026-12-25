@@ -82,6 +82,12 @@ class ScreenshotTest {
             ?: Bitmap.createBitmap(IntArray(600 * 800) { if (it / 600 < 400) Color.rgb(90, 150, 220) else Color.rgb(60, 100, 60) }, 600, 800, Bitmap.Config.ARGB_8888)
     }
 
+    /** Gespeichert wird außerhalb der Seite, darum muss die Test-Uhr dem Handy zwischendurch Zeit geben. */
+    private fun until(what: () -> Boolean) = rule.waitUntil(30_000) {
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        what()
+    }
+
     private fun shot(name: String) {
         rule.mainClock.advanceTimeBy(400)
         val dir = File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }
@@ -147,7 +153,7 @@ class ScreenshotTest {
         // Linien aussuchen: zwei Tipps, und das Ergebnis ist sofort im Bild zu sehen
         rule.onNodeWithContentDescription("Werkzeuge").performClick()
         rule.mainClock.advanceTimeBy(300)
-        rule.onNodeWithContentDescription("Hilfslinien").performClick()
+        rule.onNodeWithContentDescription("Linien").performClick()
         for (g in Grid.entries) {
             rule.mainClock.advanceTimeBy(300)
             rule.onNodeWithText(if (g == Grid.OFF) "Aus" else g.title).performSemanticsAction(SemanticsActions.OnClick)
@@ -246,9 +252,9 @@ class ScreenshotTest {
         rule.onNodeWithText("Alle speichern").performClick()
         assertEquals(1, saved)
         // Ein Look für alle lässt Zuschnitt und eigene Regler stehen
-        val e = Edit(look = Look.KINO, format = Format.POST, tune = Tune().with(Knob.GRAIN, 0.3f)).inFeed(Look.KLAR to 0.8f, -0.2f)
+        val e = Edit(look = Look.KINO, format = Format.POST, tune = Tune().with(Knob.GRAIN, 0.3f)).inSeries(Look.KLAR to 0.8f, -0.2f)
         assertEquals(Edit(look = Look.KLAR, amount = 0.8f, format = Format.POST, tune = Tune().with(Knob.GRAIN, 0.3f).with(Knob.EXPOSURE, -0.2f)), e)
-        assertEquals(Edit(look = Look.KINO), Edit(look = Look.KINO).inFeed(null, 0f))
+        assertEquals(Edit(look = Look.KINO), Edit(look = Look.KINO).inSeries(null, 0f))
     }
 
     @Test
@@ -260,7 +266,7 @@ class ScreenshotTest {
         val before = shots.map { Library.edit(c, it.uri) }
         val saved = mutableListOf<Bitmap>()
         var said = ""
-        rule.show { FeedRoute(shots, { _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b }, { _, text -> said = text }) {} }
+        rule.show { FeedRoute(shots, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b }, { _, text -> said = text })) {} }
         fun ready() = rule.waitUntil(30_000) { rule.onAllNodesWithText("Alle speichern").fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertEquals(3, rule.onAllNodesWithContentDescription("Foto auf Platz", substring = true).fetchSemanticsNodes().size)
@@ -271,8 +277,8 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Foto auf Platz 2").performClick()
         shot("72_feed_drei")
         rule.onNodeWithText("Alle speichern").performClick()
-        rule.waitUntil(30_000) { said.isNotEmpty() }
-        assertEquals("3 Fotos liegen in deiner Galerie", said)
+        until { said.isNotEmpty() }
+        assertEquals("3 Fotos in der Galerie gespeichert", said)
         assertEquals("das letzte zuerst, wie man posten muss", listOf(360, 300, 330), saved.map { it.width })
         assertEquals("die Bearbeitung in der Bibliothek bleibt", before, shots.map { Library.edit(c, it.uri) })
     }
@@ -299,10 +305,18 @@ class ScreenshotTest {
         rule.onNodeWithText("Schwarz").performClick()
         rule.onNodeWithContentDescription("Stärke").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
         rule.onNodeWithText("Speichern").performClick()
-        rule.waitUntil(30_000) { said.isNotEmpty() }
+        until { said.isNotEmpty() }
         assertEquals("In der Galerie gespeichert", said)
         assertEquals("volle Größe", photo.width to photo.height, saved.single().width to saved.single().height)
         assertTrue("schwarzer Grund", Color.red(saved.single().getPixel(3, 3)) < 25)
+        // Noch einmal auf Speichern getippt: kein zweites Bild, erst nach einer Änderung wieder
+        said = ""
+        rule.onNodeWithText("Speichern").performClick()
+        rule.runOnIdle { assertEquals("Ist schon in deiner Galerie", said) }
+        assertEquals(1, saved.size)
+        rule.onNodeWithText("Weiß").performClick()
+        rule.onNodeWithText("Speichern").performClick()
+        until { saved.size == 2 }
         // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen
         said = ""
         none = true
@@ -573,6 +587,8 @@ class ScreenshotTest {
         assertNull(edit.palette)
         rule.onNodeWithText("Eigener 1").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithText("Eigener 1").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Löschen").assertDoesNotExist()
+        rule.onNodeWithText("Eigener 1").performSemanticsAction(SemanticsActions.OnLongClick)
         rule.onNodeWithText("Löschen").performClick()
         rule.onNodeWithText("Eigener 1").assertDoesNotExist()
         assertEquals("Das Foto behält ihn", evening, edit.palette)
@@ -613,12 +629,15 @@ class ScreenshotTest {
             assertEquals("Vorher und Nachher liegen genau übereinander", shown.width to shown.height, plain.width to plain.height)
             shot(name)
         }
-        // Strich ganz nach links: nur das fertige Foto ist zu sehen
+        // Der Strich wartet links: Das fertige Foto ist ganz zu sehen, der Griff sagt, was er tut
         shot("29_wischer")
+        rule.onNodeWithText("Vorher").assertExists()
+        rule.onNodeWithText("Nachher").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Vorher und Nachher").performTouchInput { down(center); up() }
         rule.onNodeWithText("Vorher").assertExists()
         rule.onNodeWithText("Nachher").assertExists()
         rule.onNodeWithContentDescription("Vorher und Nachher").performTouchInput { down(center); moveBy(Offset(-width * 0.3f, 0f)); moveBy(Offset(-width * 0.19f, 0f)); up() }
-        rule.onNodeWithText("Vorher").assertDoesNotExist()
+        rule.onNodeWithText("Nachher").assertDoesNotExist()
         rule.onNodeWithText("Ich mache dir fertige Versionen …").assertExists()
         versions = ready
         // Auto ganz vorne, die Empfehlung direkt daneben mit Markierung
@@ -638,7 +657,7 @@ class ScreenshotTest {
         rule.onNodeWithText("Gold").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Look.GOLD, edit.look)
 
-        rule.onNodeWithText("Licht").performClick()
+        rule.onNodeWithText("Regler").performClick()
         rule.onNodeWithText("Schatten").performClick()
         rule.onNodeWithContentDescription("Schatten").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         assertEquals(0.5f, edit.tune[Knob.SHADOWS], 0.02f)
@@ -649,8 +668,8 @@ class ScreenshotTest {
         }
         assertTrue(edit.tune.curve[1] < 0.2f)
         next("7_kurve")
+        rule.onNodeWithText("Kurve").performClick()
 
-        rule.onNodeWithText("Farbe").performClick()
         rule.onNodeWithText("Mischer").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithContentDescription("Blau").performClick()
         rule.onNodeWithContentDescription("Sättigung").performSemanticsAction(SemanticsActions.SetProgress) { it(-0.6f) }
@@ -670,6 +689,10 @@ class ScreenshotTest {
         assertEquals(-7f, edit.upright!!, 0.3f)
         rule.onNodeWithText("Gerade").performClick()
         assertEquals(false, edit.straight)
+        rule.onNodeWithContentDescription("Neigen").performSemanticsAction(SemanticsActions.SetProgress) { it(0.2f) }
+        assertEquals(0.2f * Edit.MAX_TILT, edit.tilt, 0.05f)
+        next("10_neigen")
+        edit = edit.copy(tilt = 0f)
         rule.onNodeWithText("1:1").performClick()
         next("10_zuschnitt")
         assertEquals(shown.width, shown.height)
@@ -681,6 +704,8 @@ class ScreenshotTest {
         next("11_rahmen")
         rule.onNodeWithText("Story 9:16").performSemanticsAction(SemanticsActions.OnClick)
         next("12_story")
+        rule.onNodeWithText("Schnitt").performClick()
+        next("12_story_schnitt")
         assertEquals(1080 to 1920, shown.width to shown.height)
         assertEquals(edit, Edit.decode(edit.encode()))
     }
@@ -804,7 +829,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, timer = { ui = ui.copy(timer = it) },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -823,14 +848,14 @@ class ScreenshotTest {
         rule.onNodeWithText("Suchen").assertExists()
         rule.onNodeWithText("Aufräumen").tap()
         rule.onNodeWithText("Fotos").tap()
-        rule.onNodeWithContentDescription("Deine Fotos").tap()
-        assertEquals(listOf("suche", "Aufräumen", "Fotos", "Fotos"), log)
+        rule.onNodeWithContentDescription("Letztes Foto").tap()
+        assertEquals(listOf("suche", "Aufräumen", "Fotos", "letztes"), log)
         val tools = rule.onNodeWithContentDescription("Werkzeuge")
         tools.tap()
         shot("23_werkzeuge")
-        rule.onNodeWithContentDescription("Selbst suchen").tap()
+        rule.onNodeWithContentDescription("Suche").tap()
         assertFalse(ui.auto)
-        rule.onNodeWithContentDescription("Hilfslinien").tap()
+        rule.onNodeWithContentDescription("Linien").tap()
         rule.onNodeWithText("Goldene Spirale").tap()
         assertEquals(Grid.SPIRAL, ui.grid)
         rule.onNodeWithText("Fertig").tap()
@@ -841,8 +866,21 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Shooting").tap()
         rule.onNodeWithContentDescription("Shooting").assertDoesNotExist()
         tools.tap()
-        rule.onNodeWithContentDescription("Einstellungen").tap()
-        assertEquals(listOf("rundum", "bewegung", "einstellungen"), log.takeLast(3))
+        rule.onNodeWithText("Einstellungen").tap()
+        tools.tap()
+        rule.onNodeWithContentDescription("Langzeit").tap()
+        assertEquals(listOf("rundum", "bewegung", "einstellungen", "langzeit"), log.takeLast(4))
+        tools.tap()
+        rule.onNodeWithContentDescription("Timer").tap()
+        rule.onNodeWithText("3 Sekunden").tap()
+        assertEquals(3, ui.timer)
+        shot("23_timer")
+        rule.onNodeWithText("Fertig").tap()
+        ui = ui.copy(count = 2)
+        rule.mainClock.advanceTimeBy(300)
+        shot("23_timer_laeuft")
+        ui = ui.copy(count = 0, timer = 0)
+        rule.mainClock.advanceTimeBy(300)
         tools.tap()
         rule.onNodeWithText("Goldenes Licht").tap()
         assertEquals("licht", log.last())
@@ -922,7 +960,7 @@ class ScreenshotTest {
         Library.saveEdit(context, uri, e)
         assertEquals(e, Library.edit(context, uri))
         assertEquals(listOf(uri), runBlocking { Library.all(context) }.map { it.uri })
-        runBlocking { Library.remove(context, Library.all(context).single()) }
+        runBlocking { Library.remove(context, listOf(Library.all(context).single())) }
         assertEquals(Edit(), Library.edit(context, uri))
         assertEquals("ohne Angabe zum Aufrichten: vor 3.6 bearbeitet", Edit(upright = null), Edit.decode("{}"))
         assertNull(Edit.decode("kaputt"))
@@ -931,33 +969,43 @@ class ScreenshotTest {
         val shots = looks.indices.map { Shot(android.net.Uri.parse("content://x/$it"), System.currentTimeMillis() - (if (it < 4) 0 else 86_400_000L), it == 2) }
         var list by mutableStateOf(shots)
         var opened: Shot? = null
-        var deleted: Shot? = null
-        var laid: List<Shot>? = null
-        var feed: List<Shot>? = null
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, { feed = it }, {}, {}, {}) }
+        var picked by mutableStateOf<List<Shot>?>(null)
+        var busy by mutableStateOf<String?>(null)
+        val done = mutableListOf<Pair<Together, List<Shot>>>()
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}) }
         shot("22_bibliothek")
-        // Collage: in der Reihenfolge des Antippens, höchstens vier
-        rule.onNodeWithText("Collage").performClick()
-        rule.onNodeWithText("Collage machen").assertIsNotEnabled()
-        listOf(3, 0, 4, 1, 5).forEach { rule.onAllNodesWithContentDescription("Foto")[it].performClick() }
-        rule.onAllNodesWithContentDescription("Foto")[4].performClick()
-        rule.waitForIdle()
-        shot("52_collage_wahl")
+        fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
+        rule.onNodeWithText("Auswählen").performClick()
+        for (t in Together.entries) rule.onNodeWithText(t.title).assertIsNotEnabled()
+        // In der Reihenfolge des Antippens; noch mal tippen nimmt es wieder heraus
+        listOf(3, 0, 4, 1, 4).forEach { photo(it).performClick() }
+        assertEquals(listOf(shots[3], shots[0], shots[1]), picked)
         assertNull("öffnet dabei nichts", opened)
-        rule.onNodeWithText("Collage machen").performClick()
-        assertEquals(listOf(shots[3], shots[0], shots[1]), laid)
-        // Feed: dieselbe Auswahl, aber mehr Fotos
-        rule.onNodeWithText("Feed planen").performClick()
-        rule.onNodeWithText("2 bis 9 Fotos").assertExists()
-        (0..5).forEach { rule.onAllNodesWithContentDescription("Foto")[it].performClick() }
-        rule.onNodeWithText("Feed ansehen").performClick()
-        assertEquals(shots.take(6), feed)
-        rule.onAllNodesWithContentDescription("Foto")[1].performClick()
+        rule.waitForIdle()
+        shot("52_auswahl")
+        rule.onNodeWithText("Collage").performClick()
+        for (i in listOf(2, 4)) photo(i).performClick()
+        rule.onNodeWithText("Collage").assertIsNotEnabled()
+        rule.onNodeWithText("Eine Collage geht bis 4 Fotos.").assertExists()
+        rule.onNodeWithText("Beitrag").performClick()
+        assertEquals(listOf(Together.COLLAGE to listOf(shots[3], shots[0], shots[1]), Together.POST to listOf(shots[3], shots[0], shots[1], shots[2], shots[4])), done)
+        // Solange etwas läuft, bleibt die Auswahl, wie sie ist
+        busy = "Speichert 1 von 5"
+        rule.waitForIdle()
+        photo(0).performClick()
+        rule.onNodeWithText("Abbrechen").performClick()
+        assertEquals(5, picked!!.size)
+        rule.onNodeWithText("Speichert 1 von 5").assertExists()
+        busy = null
+        rule.waitForIdle()
+        rule.onNodeWithText("Abbrechen").performClick()
+        assertNull(picked)
+        photo(1).performClick()
         assertEquals(shots[1], opened)
-        rule.onAllNodesWithContentDescription("Foto")[2].performTouchInput { longClick() }
-        assertNull("Löschen fragt erst nach", deleted)
-        rule.onNodeWithText("Entfernen").performClick()
-        assertEquals(shots[2], deleted)
+        // Langer Druck fängt gleich mit diesem Foto an
+        photo(2).performTouchInput { longClick() }
+        assertEquals(listOf(shots[2]), picked)
+        picked = null
         rule.onNodeWithText("Gestern").assertExists()
         list = emptyList()
         shot("24_leer")
@@ -996,7 +1044,7 @@ class ScreenshotTest {
                 }
             }
         }
-        rule.waitUntil(30_000) { said.isNotEmpty() }
+        until { said.isNotEmpty() }
         assertTrue("Handy stiller" in said.single())
         rule.waitUntil(5_000) { clip.closed }
         shot("83_langzeit_start")
@@ -1011,7 +1059,7 @@ class ScreenshotTest {
         ready()
         rule.onNodeWithText("Speichern und bearbeiten").performClick()
         rule.waitUntil(5_000) { done.isNotEmpty() }
-        assertEquals(300, kept!!.width)
+        assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
@@ -1072,9 +1120,10 @@ class ScreenshotTest {
 
         var page by mutableStateOf(0)
         var auto by mutableStateOf(true)
+        var onward by mutableStateOf(false)
         rule.show {
             when (page) {
-                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", { page = 1 }, {}, { page = 2 }, {})
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", { page = 1 }, {}, { page = 2 }, {})
                 1 -> IntroScreen("Verstanden") { page = 0 }
                 else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
             }

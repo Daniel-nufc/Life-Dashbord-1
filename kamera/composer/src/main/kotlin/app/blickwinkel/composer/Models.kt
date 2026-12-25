@@ -214,11 +214,17 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
 
     private fun normal(p: Int, c: Int) = ((p shr (16 - 8 * c) and 255) / 255f - MEAN[c]) / STD[c]
 
+    /** Der Teil [f] des Bilds, die lange Seite [side] Punkte groß. So geformt wie das Bild: Ein Querfoto wäre sonst schmal gestaucht. */
+    private fun tile(img: RgbImage, f: Frame, side: Int): RgbImage {
+        val k = side.toFloat() / maxOf(img.width, img.height)
+        return img.resample(f, (k * img.width).roundToInt().coerceAtLeast(8), (k * img.height).roundToInt().coerceAtLeast(8))
+    }
+
     /** Einmal das ganze Bild und dann neun Ausschnitte: so findet die App auch Kleines und Entferntes. */
     fun detect(img: RgbImage): List<Detection> {
         val found = mutableListOf<Detection>()
         val tiles = List(9) { Frame(it % 3 * 0.25f, it / 3 * 0.25f, 0.5f, 0.5f) }
-        val seen = parallel(10) { if (it == 0) detectOnce(img) else detectOnce(img.resample(tiles[it - 1], 624, 832)) }
+        val seen = parallel(10) { if (it == 0) detectOnce(img) else detectOnce(tile(img, tiles[it - 1], 832)) }
         found += seen[0]
         tiles.forEachIndexed { n, tile ->
             val tx = n % 3
@@ -235,11 +241,11 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         if (found.any { it.score > 0.5f && it.box.area > 0.015f }) return distinct(found)
         val hints = mutableListOf<Detection>()
         val small = List(16) { Frame(it % 4 * 0.24f, it / 4 * 0.24f, 0.28f, 0.28f) }
-        val near = parallel(small.size) { detectOnce(img.resample(small[it], 312, 416)) }
+        val close = parallel(small.size) { detectOnce(tile(img, small[it], 416)) }
         small.forEachIndexed { n, tile ->
             val tx = n % 4
             val ty = n / 4
-            for (d in near[n]) {
+            for (d in close[n]) {
                 val b = d.box
                 val cut = (b.left < 0.01f && tx > 0) || (b.right > 0.99f && tx < 3) || (b.top < 0.01f && ty > 0) || (b.bottom > 0.99f && ty < 3)
                 val there = d.copy(score = d.score * 0.9f, box = Frame(tile.left + b.left * 0.28f, tile.top + b.top * 0.28f, b.width * 0.28f, b.height * 0.28f))
@@ -277,7 +283,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         fun fits(f: Frame, d: Detection) = d.motif == h.motif && place(f, d.box).let { abs(it.centerX - h.box.centerX) < 0.25f * f.width && abs(it.centerY - h.box.centerY) < 0.25f * f.height }
         // Schon ein etwas anderer Abstand ändert viel, darum drei Versuche
         val seen = floatArrayOf(2.7f, 3f, 3.4f).map(::near).flatMap { f ->
-            detectOnce(img.resample(f, 312, 416)).filter { it.score > 0.5f && fits(f, it) }.map { it.copy(score = 0.65f, box = place(f, it.box)) to it.score }
+            detectOnce(tile(img, f, 416)).filter { it.score > 0.5f && fits(f, it) }.map { it.copy(score = 0.65f, box = place(f, it.box)) to it.score }
         }.maxByOrNull { it.second }?.first ?: return null
         val f = near(3f)
         return seen.takeIf { spotOnce(img.resample(f, SPOT_SIZE, SPOT_SIZE)).any { it.score > 0.2f && fits(f, it) } }

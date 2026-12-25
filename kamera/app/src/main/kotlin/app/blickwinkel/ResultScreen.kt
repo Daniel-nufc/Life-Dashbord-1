@@ -199,7 +199,7 @@ fun ResultScreen(
             else PhotoArea(photo, before, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
             Hint(hint, Modifier.align(Alignment.BottomCenter))
         }
-        Column(Modifier.fillMaxWidth().height(166.dp), Arrangement.Center) {
+        Column(Modifier.fillMaxWidth().height(176.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.15f)), Arrangement.Center) {
             when (tab) {
                 Tab.READY -> Ready(ready, actions.hunt, actions.wiping.photo, edit, onEdit)
                 Tab.LOOK -> Looks(previews, actions.own, edit, onEdit)
@@ -216,7 +216,7 @@ fun ResultScreen(
                 val on = t == tab
                 Column(Modifier.weight(1f).fillMaxHeight().clip(Corner).selectable(on, role = Role.Tab) { tab = t }, Arrangement.Center, Alignment.CenterHorizontally) {
                     Icon(t.icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(22.dp))
-                    Text(t.title, Modifier.padding(top = 3.dp), style = Small, color = if (on) Yellow else Paper, maxLines = 1, softWrap = false)
+                    Tight { Text(t.title, Modifier.padding(top = 3.dp), style = Small, color = if (on) Yellow else Paper, maxLines = 1, softWrap = false) }
                 }
             }
         }

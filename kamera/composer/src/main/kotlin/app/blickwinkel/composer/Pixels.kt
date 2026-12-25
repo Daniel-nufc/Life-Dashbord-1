@@ -100,7 +100,6 @@ internal fun byte(v: Float) = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
 
 internal fun smooth(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
-/** Gleichmäßiges Pseudo-Rauschen -1..1, für jeden Bildpunkt fest. */
 /** Körnung für ein Bild, dessen Korn [size] Punkte groß ist: In der Vorschau und im großen Foto sieht sie dadurch gleich aus. */
 internal fun grain(x: Int, y: Int, size: Float): Float {
     if (size <= 1.01f) return grain(x, y)
@@ -119,6 +118,7 @@ internal fun grain(x: Int, y: Int, size: Float): Float {
 /** Korngröße für ein Bild mit dieser langen Seite: Die Vorschau hat 1600 Punkte, dort ist ein Korn genau einer. */
 internal fun grainSize(side: Int) = max(1f, side / 1600f)
 
+/** Gleichmäßiges Pseudo-Rauschen -1..1, für jeden Bildpunkt fest. */
 internal fun grain(x: Int, y: Int): Float {
     var h = x * 374761393 + y * 668265263
     h = (h xor (h ushr 13)) * 1274126177

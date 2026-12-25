@@ -30,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -108,10 +107,9 @@ internal fun DoubleRoute(
     first: Uri? = null, onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     fun say(text: String) = toast(context, text)
     var style by remember { mutableStateOf(DoubleExposure.Style()) }
-    var busy by remember { mutableStateOf(false) }
+    val out = rememberDelivery(uri, toast)
     var from by remember { mutableStateOf(first) }
     var second by remember { mutableStateOf<RgbImage?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
@@ -155,23 +153,26 @@ internal fun DoubleRoute(
         snapshotFlow { second to style }.conflate().collect { (b, s) -> shown = if (b == null) m.small else PhotoStore.double(m.small, m.blend, b, s) }
     }
 
-    fun finish(insta: Boolean, then: suspend (Bitmap) -> Unit) {
-        val m = made ?: return
-        val b = second ?: return
+    /** null = noch nicht fertig geladen. */
+    fun work(insta: Boolean): (suspend () -> Bitmap)? {
+        val m = made ?: return null
+        val b = second ?: return null
         val s = style
-        busy = true
-        scope.launch {
-            attempt("Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?") { PhotoStore.double(m.full, m.blend, b, s).let { then(if (insta) PhotoStore.forInstagram(it) else it) } }
-            busy = false
-        }
+        return { PhotoStore.double(m.full, m.blend, b, s).let { if (insta) PhotoStore.forInstagram(it) else it } }
+    }
+    fun share(app: String?) {
+        val make = work(app != null) ?: return
+        out.share { sendPhoto(context, PhotoStore.share(context, make()), app) }
+    }
+    fun keep() {
+        val make = work(false) ?: return
+        out.save(style to second) { save(context, make()); Errands.SAVED }
     }
     DoubleScreen(
         shown, second != null, style,
         if (shown == null) "Ich suche die Silhouette …" else if (second == null) "Dein Motiv wird zum Fenster in ein anderes Foto. Wald, Stadt oder Meer passen gut." else "Mit einem Finger schieben, mit zweien größer oder kleiner.",
-        busy, { style = it }, { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onSave = { finish(false) { save(context, it); say("In der Galerie gespeichert") } },
-        onShare = { finish(false) { sendPhoto(context, PhotoStore.share(context, it), null) } },
-        onInstagram = { finish(true) { sendPhoto(context, PhotoStore.share(context, it), "com.instagram.android") } },
+        out.busy, { style = it }, { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onSave = ::keep, onShare = { share(null) }, onInstagram = { share("com.instagram.android") },
         onBack = onBack,
     )
 }

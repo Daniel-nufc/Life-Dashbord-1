@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,7 +170,7 @@ fun NavBar(now: Place, go: (Place) -> Unit) = Row(Modifier.fillMaxWidth().height
     Place.entries.forEach { p ->
         val on = p == now
         Box(Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (!on) go(p) }, Alignment.Center) {
-            Text(p.title, Modifier.underlined(on).padding(vertical = 10.dp), style = Label, fontSize = 17.sp, color = if (on) Paper else Soft, maxLines = 1, softWrap = false)
+            Tight { Text(p.title, Modifier.underlined(on).padding(vertical = 10.dp), style = Label, fontSize = 17.sp, color = if (on) Paper else Soft, maxLines = 1, softWrap = false) }
         }
     }
 }
@@ -201,9 +203,17 @@ fun WordButton(icon: ImageVector, text: String, on: Boolean = false, modifier: M
 /** [strong]: der eine wichtigste Knopf der Seite. */
 @Composable
 fun ActionButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) = Box(
-    modifier.heightIn(min = 50.dp).clip(Corner).background(if (danger) Red else if (strong) Yellow else Panel).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+    // Solange er nichts tut, soll er auch nicht leuchten
+    modifier.heightIn(min = 50.dp).clip(Corner).background(if (!enabled) Panel else if (danger) Red else if (strong) Yellow else Panel).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 5.dp, vertical = 8.dp),
     Alignment.Center,
-) { Text(text, style = Label, fontSize = 16.sp, color = (if (strong || danger) Ink else Paper).copy(alpha = if (enabled) 1f else 0.38f), textAlign = TextAlign.Center) }
+) { Text(text, style = Label, fontSize = 16.sp, color = if (!enabled) Paper.copy(alpha = 0.38f) else if (strong || danger) Ink else Paper, textAlign = TextAlign.Center) }
+
+/** Für enge Stellen, an denen jedes Wort ganz zu lesen sein muss: Hier wächst die Schrift höchstens bis [most] mit. */
+@Composable
+fun Tight(most: Float = 1f, content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, most)), content = content)
+}
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Paper, onClick: () -> Unit) =

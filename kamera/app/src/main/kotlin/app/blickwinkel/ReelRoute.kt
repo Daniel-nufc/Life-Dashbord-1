@@ -89,7 +89,7 @@ class FilmWork(private val context: Context, private val scope: CoroutineScope) 
         if (part != null) return
         part = 0f
         Errands.run(context, { part = null }) {
-            if (key in saved) "Ist schon in deiner Galerie"
+            if (key in saved) Errands.KNOWN
             else {
                 Film.save(context, file(key, film))
                 saved += key

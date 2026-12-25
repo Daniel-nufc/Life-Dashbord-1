@@ -134,7 +134,7 @@ private fun Chips(modifier: Modifier = Modifier, content: @Composable () -> Unit
 @Composable
 private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, flat: Boolean = false, text: (Float) -> String = { percentText(it, signed) }, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth().height(if (flat) 36.dp else 48.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(label, Modifier.width(80.dp), style = Label, maxLines = 1, softWrap = false)
+        Tight(1.15f) { Text(label, Modifier.width(80.dp), style = Label, maxLines = 1, softWrap = false) }
         Scale(value, onChange, label, Modifier.weight(1f), if (signed) -1f..1f else 0f..1f, if (signed) 0.5f else 0f, enabled)
         // Antippen setzt zurück
         Text(

@@ -139,9 +139,9 @@ class CleanupTest {
         assertTrue("Auto steht vorne", left("Auto") < left("Herbst"))
         rule.onNodeWithText("Noir").performScrollTo().performClick()
         assertEquals(Look.NOIR, ui.edit.look)
-        rule.onNodeWithText("Zuschnitt ausprobieren").performClick()
+        rule.onNodeWithText("Zuschnitt").performClick()
         assertEquals(1.2f, ui.edit.cropZoom, 0.001f)
-        rule.onNodeWithText("Zuschnitt an").performClick()
+        rule.onNodeWithText("Zuschnitt").performClick()
         assertEquals(1f, ui.edit.cropZoom, 0.001f)
         ui = ui.copy(saved = Refresher.Saved(Uri.parse("content://media/external/images/media/9"), 1_600_000))
         rule.onNodeWithText("Original aussortieren").assertIsNotEnabled().performClick()
@@ -156,10 +156,19 @@ class CleanupTest {
     @Test
     fun papierkorb() {
         var emptied = 0
-        rule.show { TrashScreen(listOf(Gallery.Gone(media(1).uri, 4_100_000, 1), Gallery.Gone(media(2).uri, 96_000_000, 1)), {}, { emptied++ }, {}) }
+        val all = listOf(Gallery.Gone(media(1).uri, 4_100_000, 1), Gallery.Gone(media(2).uri, 96_000_000, 1))
+        val back = mutableListOf<List<Gallery.Gone>>()
+        rule.show { TrashScreen(all, { photo }, { back += it }, { emptied++ }, {}) }
         shot("42_papierkorb")
-        rule.onNodeWithText("Endgültig löschen, 100 MB frei").performClick()
+        rule.onNodeWithText("Alles endgültig löschen, 100 MB frei").performClick()
         assertEquals(1, emptied)
+        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        // Nur ein Foto antippen: Solange etwas gewählt ist, lässt sich nicht alles löschen
+        rule.onNodeWithContentDescription("Im Papierkorb, 96 MB").performClick()
+        rule.onNodeWithText("Alles endgültig löschen, 100 MB frei").assertIsNotEnabled()
+        shot("42_papierkorb_wahl")
+        rule.onNodeWithText("1 wiederherstellen").performClick()
+        assertEquals(listOf(all, listOf(all[1])), back)
     }
 
     @Test

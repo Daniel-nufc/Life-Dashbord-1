@@ -156,7 +156,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
     val scope = rememberCoroutineScope()
     var done by remember { mutableStateOf<Bitmap?>(null) }
     var small by remember { mutableStateOf<Bitmap?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val out = rememberDelivery(uri)
     var style by remember { mutableStateOf<CaptionStyle?>(null) }
     /** Selbst verschoben: Dann bleibt die Schrift, wo sie ist, auch wenn sich das Wort ändert. */
     var moved by remember { mutableStateOf(false) }
@@ -201,25 +201,23 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
         style = placed(CaptionStyle(word, CaptionFont.BOLD, CaptionInk.WHITE, 0.5f, 0.3f, 0.9f), true)
     }
 
-    fun finish(insta: Boolean, then: suspend (Bitmap) -> Unit) {
-        val photo = done ?: return
-        val over = cover ?: return
-        val s = style ?: return
-        busy = true
-        scope.launch {
-            try {
-                val out = withContext(Dispatchers.Default) { photo.copy(Bitmap.Config.ARGB_8888, true).also { drawCaption(Canvas(it), it.width.toFloat(), it.height.toFloat(), over, s, s.font.face(context)) } }
-                then(if (insta) PhotoStore.forInstagram(out) else out)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
-            } catch (e: OutOfMemoryError) {
-                Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
-            } finally {
-                busy = false
-            }
+    /** null = noch nicht fertig geladen. */
+    fun made(insta: Boolean): (suspend () -> Bitmap)? {
+        val photo = done ?: return null
+        val over = cover ?: return null
+        val s = style ?: return null
+        return {
+            val b = withContext(Dispatchers.Default) { photo.copy(Bitmap.Config.ARGB_8888, true).also { drawCaption(Canvas(it), it.width.toFloat(), it.height.toFloat(), over, s, s.font.face(context)) } }
+            if (insta) PhotoStore.forInstagram(b) else b
         }
+    }
+    fun share(app: String?) {
+        val make = made(app != null) ?: return
+        out.share { sendPhoto(context, PhotoStore.share(context, make()), app) }
+    }
+    fun save() {
+        val make = made(false) ?: return
+        out.save(style ?: return) { PhotoStore.save(context, make()); Errands.SAVED }
     }
     CaptionScreen(
         small, cover, style,
@@ -228,7 +226,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
             caption?.useful == false -> "Hier steht nichts klar im Vordergrund. Die Schrift liegt dann einfach auf dem Bild."
             else -> "Mit einem Finger schieben, mit zweien größer oder kleiner."
         },
-        busy,
+        out.busy,
         onStyle = { new ->
             val old = style
             style = new
@@ -243,9 +241,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
             moved = false
             scope.launch { style?.let { s -> placed(s, true).let { if (style == s) style = it } } }
         },
-        onSave = { finish(false) { PhotoStore.save(context, it); Toast.makeText(context, "In der Galerie gespeichert", Toast.LENGTH_SHORT).show() } },
-        onShare = { finish(false) { sendPhoto(context, PhotoStore.share(context, it), null) } },
-        onInstagram = { finish(true) { sendPhoto(context, PhotoStore.share(context, it), "com.instagram.android") } },
+        onSave = ::save, onShare = { share(null) }, onInstagram = { share("com.instagram.android") },
         onBack = onBack,
     )
 }

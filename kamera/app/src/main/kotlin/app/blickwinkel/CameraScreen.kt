@@ -409,13 +409,13 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
         val w = Modifier.weight(1f)
         BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Bestes im Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
         BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Weiches Wasser", false, w) { leave(actions.long) }
-        BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Allein, mit Ansage", false, w) { leave(actions.motion) }
+        BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Mit Ansage", false, w) { leave(actions.motion) }
     }
     Text("Einstellen", Modifier.padding(start = 8.dp, top = 8.dp), style = Small)
     Row {
         val w = Modifier.weight(1f)
         BigTool(Icons.Rounded.Timer, "Timer", if (ui.timer == 0) "Aus" else "${ui.timer} s", ui.timer > 0, w) { open(Sheet.TIMER) }
-        BigTool(Icons.Rounded.Grid3x3, "Linien", if (ui.grid == Grid.OFF) "Aus" else ui.grid.title, false, w) { open(Sheet.GRID) }
+        BigTool(Icons.Rounded.Grid3x3, "Linien", ui.grid.short, false, w) { open(Sheet.GRID) }
         BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, RAW" else "Eingestellt", ui.pro != Pro(), w) { open(Sheet.PRO) }
         BigTool(Icons.Rounded.CenterFocusStrong, "Suche", if (ui.auto) "Von selbst" else "Auf Tippen", ui.auto, w) { actions.auto(!ui.auto) }
     }

@@ -8,8 +8,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Hilfslinien im Sucher. Jede Linie ist ein Zug aus Punkten in Anteilen des Bildes (0..1, y nach unten). */
-enum class Grid(val title: String) {
-    GOLDEN("Goldener Schnitt"), SPIRAL("Goldene Spirale"), DIAGONALS("Diagonalen"), THIRDS("Drittel"), OFF("Linien aus");
+enum class Grid(val title: String, val short: String = title) {
+    GOLDEN("Goldener Schnitt", "Golden"), SPIRAL("Goldene Spirale", "Spirale"), DIAGONALS("Diagonalen"), THIRDS("Drittel"), OFF("Linien aus", "Aus");
 
     fun next() = entries[(ordinal + 1) % entries.size]
 

@@ -1,6 +1,8 @@
 package app.blickwinkel
 
+import android.content.pm.ProviderInfo
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.blickwinkel.composer.Format
@@ -10,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(AndroidJUnit4::class)
 class TreasuresTest {
@@ -33,10 +36,17 @@ class TreasuresTest {
 
     @Test
     fun `neue Bilderliste von Android macht alte Funde ungueltig`() {
+        val gallery = FakeGallery().apply { version = "1300:abc" }
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, gallery.apply { attachInfo(context, ProviderInfo().apply { authority = MediaStore.AUTHORITY }) })
+        val t = treasure(1, 5, 0.8f)
         Treasures.load(context)
-        Treasures.note(context, uri(1), treasure(1, 5, 0.8f))
-        val f = File(context.filesDir, "schaetze.txt")
-        f.writeText("alt\n" + f.readLines().drop(1).joinToString("\n"))
+        Treasures.note(context, uri(1), t)
+        // Nur ein Android-Update: Die Nummern gelten weiter
+        gallery.version = "1400:abc"
+        assertEquals(mapOf(uri(1) to t), Treasures.load(context))
+        gallery.version = null
+        assertEquals("Weiß es gerade nicht", mapOf(uri(1) to t), Treasures.load(context))
+        gallery.version = "1400:neu"
         assertTrue(Treasures.load(context).isEmpty())
         assertTrue("und beim nächsten Mal auch", Treasures.load(context).isEmpty())
     }

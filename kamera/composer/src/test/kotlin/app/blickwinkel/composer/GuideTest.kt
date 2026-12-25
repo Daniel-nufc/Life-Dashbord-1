@@ -357,4 +357,15 @@ class GuideTest {
         hold(25f, 1500)
         assertTrue(g.wantsSearch(t))
     }
+
+    @Test
+    fun `auch einen fast bildfüllenden Rahmen kann man verlassen`() {
+        val g = Guide()
+        g.lock(Frame.centered(0.5f, 0.5f, 0.97f), pose(0f, 0f), 1f, 10f, 0)
+        var t = 0L
+        repeat(3) { t += 16; g.update(pose(0f, 0f), t) }
+        // Ganz woanders hingeschaut und dort geblieben
+        repeat(200) { t += 16; g.update(pose(85f, 0f), t) }
+        assertEquals(Phase.IDLE, g.phase)
+    }
 }

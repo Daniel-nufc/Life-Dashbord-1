@@ -24,7 +24,9 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
         val n = max(1, letters)
         var best = Spot(0.5f, 0.2f, 0.9f, true, 0f)
         var top = Float.NEGATIVE_INFINITY
-        for (width in floatArrayOf(0.94f, 0.84f, 0.74f, 0.62f, 0.5f)) {
+        for (width in floatArrayOf(0.94f, 0.84f, 0.74f, 0.62f, 0.5f, 0.4f, 0.3f, 0.2f)) {
+            // Die kleinen nur für kurze Wörter auf breiten Fotos, die sonst nirgends passen
+            if (width < 0.5f && top > Float.NEGATIVE_INFINITY) break
             val high = width * w / aspect / h
             if (high > 0.42f) continue
             var y = 0.05f + high / 2

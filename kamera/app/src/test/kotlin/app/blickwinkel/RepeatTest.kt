@@ -57,17 +57,20 @@ class FakeGallery : ContentProvider() {
 
     val items = mutableListOf<Item>()
     val stubborn = mutableSetOf<Long>()
+    /** Tabellenversion und Nummerierung, wie sie Android meldet; null = weiß es gerade nicht. */
+    var version: String? = null
     val favorites = mutableSetOf<Long>()
     val asked = mutableListOf<List<Long>>()
 
     override fun onCreate() = true
-    override fun query(uri: Uri, columns: Array<String>?, selection: String?, args: Array<String>?, sort: String?) = query(uri, columns, null as Bundle?, null)
-    override fun query(uri: Uri, columns: Array<String>?, args: Bundle?, signal: CancellationSignal?) = MatrixCursor(columns!!).apply {
+    override fun query(uri: Uri, columns: Array<String>?, selection: String?, args: Array<String>?, sort: String?) = list(uri, columns, null, args?.first()?.takeIf { "DISPLAY_NAME" in selection!!.uppercase() })
+    override fun query(uri: Uri, columns: Array<String>?, args: Bundle?, signal: CancellationSignal?) = list(uri, columns, args, null)
+    private fun list(uri: Uri, columns: Array<String>?, args: Bundle?, name: String?) = MatrixCursor(columns!!).apply {
         val one = uri.lastPathSegment?.toLongOrNull()
         if ("video" in uri.path!!) return@apply
         val trash = args?.getInt(MediaStore.QUERY_ARG_MATCH_TRASHED) == MediaStore.MATCH_INCLUDE
         // Wie das echte Android: Unter ihrer Nummer ist eine Datei auch im Papierkorb zu finden, in der Liste nicht
-        items.filter { if (one != null) it.id == one else trash || !it.trashed }.forEach { i ->
+        items.filter { if (one != null) it.id == one else if (name != null) it.file.name == name else trash || !it.trashed }.forEach { i ->
             addRow(columns.map { c ->
                 when (c) {
                     MediaStore.MediaColumns._ID -> i.id
@@ -87,6 +90,7 @@ class FakeGallery : ContentProvider() {
     override fun openTypedAssetFile(uri: Uri, type: String, opts: Bundle?) = AssetFileDescriptor(openFile(uri, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
     override fun call(authority: String, method: String, arg: String?, extras: Bundle?) = call(method, arg, extras)
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method == "get_version") return Bundle().apply { putString(Intent.EXTRA_TEXT, version) }
         if (!method.startsWith("create_")) return null
         val clip = extras!!.getParcelable("clip_data", android.content.ClipData::class.java)!!
         val ids = (0 until clip.itemCount).map { ContentUris.parseId(clip.getItemAt(it).uri) }
@@ -288,10 +292,10 @@ class RepeatTest {
         wait("2 Dateien")
         // In der Samsung-Galerie zurückgeholt, während diese Seite offen ist
         gallery.items.first { it.id == 1L }.trashed = false
-        rule.onNodeWithText("Endgültig löschen", substring = true).performClick()
+        rule.onNodeWithText("endgültig löschen", substring = true).performClick()
         wait("1 Datei")
         assertEquals("Noch nichts gelöscht", 1, gallery.asked.size)
-        rule.onNodeWithText("Endgültig löschen", substring = true).performClick()
+        rule.onNodeWithText("endgültig löschen", substring = true).performClick()
         wait("Der Papierkorb ist leer")
         assertEquals(listOf(1L, 3L), gallery.items.map { it.id })
         // Eine Kopie des zurückgeholten Bildes wird gezeigt, das Original bleibt behalten
@@ -369,7 +373,8 @@ class RepeatTest {
         m.add(uri(3), Print("c"), false)
         fresh().let {
             assertEquals(listOf(false, true, false), listOf(a, Print("b"), Print("c")).map(it::kept))
-            assertTrue(it.like(Print("z", 1f, ByteArray(256) { i -> i.toByte() })))
+            assertEquals("sieht aus wie Aussortiertes", false, it.like(Print("z", 1f, ByteArray(256) { i -> i.toByte() })))
+            assertEquals("nichts Ähnliches", null, it.like(Print("z", 1f, ByteArray(256) { i -> (i * 7919 % 251).toByte() })))
             it.drop(a)
             it.restored(listOf(uri(2), uri(3)))
         }
@@ -435,7 +440,8 @@ class RepeatTest {
         val c = rule.activity
         Gallery.keep(c, uri(1))
         Gallery.keep(c, uri(2))
-        Gallery.startOver(c)
+        Gallery.keep(c, uri(3))
+        Gallery.startOver(c, listOf(uri(1), uri(2)))
         assertTrue("Früher Behaltenes ist geschützt", Gallery.spared(c, uri(2), "x"))
         Gallery.awayAgain(c, "x")
         assertFalse("bis derselbe Inhalt neu aussortiert ist", Gallery.spared(c, uri(2), "x"))

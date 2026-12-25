@@ -105,4 +105,14 @@ class LevelTest {
         assertNull(t.copy(pitch = 1f).lean)
         assertNull(t.copy(pitch = 60f).lean, "steil in den Himmel")
     }
+
+    @Test
+    fun `von Hand geneigt kommt obendrauf`() {
+        val t = Tilt(4f, 9f, 0.5f, 0.7f)
+        assertEquals(6f, t.wanted(straight = true, upright = 0f, by = 2f).roll)
+        assertEquals(-3f, t.wanted(straight = false, upright = 0f, by = -3f).roll)
+        assertEquals(Leveling.MAX_ROLL, t.wanted(straight = true, upright = 0f, by = 90f).roll, "nie weiter als möglich")
+        assertEquals(2f, t.copy(roll = 40f).wanted(straight = true, upright = null, by = 2f).roll, "stark gekippt zählt als gewollt")
+        assertNotNull(Leveling.of(Tilt(0f, 0f, 0.5f, 0.7f).wanted(straight = false, upright = 0f, by = 5f)))
+    }
 }

@@ -82,7 +82,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
                 busy = "Speichert"
                 Errands.run(context, { busy = null; picked = null }) {
                     val fresh = each(all, "Speichert", share = false).zip(all).count { (out, s) -> out != s.uri }
-                    if (fresh == 0) "Ist schon in deiner Galerie" else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
+                    if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
                 }
             }
             Together.SHARE -> scope.launch {
@@ -143,11 +143,9 @@ private const val MOST_AT_ONCE = 50
 @Composable
 private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, onBack: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var format by remember { mutableStateOf(Format.STORY) }
     var paper by remember { mutableStateOf(Paperstock.WHITE) }
-    var busy by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf<Any?>(null) }
+    val out = rememberDelivery(shots)
     val pieces by produceState<List<Piece>?>(null) {
         val all = shots.mapNotNull { s ->
             try {
@@ -165,40 +163,16 @@ private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, on
             onBack()
         }
     }
-    val image by produceState<Bitmap?>(null, pieces, format, paper) { value = pieces?.let { withContext(Dispatchers.Default) { drawCollage(it, format, paper, COLLAGE_WIDTH) } } }
+    /** Das Bild und wofür es steht: Beim Umschalten ist kurz noch das alte zu sehen. */
+    val image by produceState<Pair<Any, Bitmap>?>(null, pieces, format, paper) { value = pieces?.let { (format to paper) to withContext(Dispatchers.Default) { drawCollage(it, format, paper, COLLAGE_WIDTH) } } }
 
     fun share(app: String?) {
-        val b = image ?: return
-        if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                Errands.attempt {
-                    sendPhoto(context, PhotoStore.share(context, if (app == null) b else PhotoStore.forInstagram(b)), app)
-                    null
-                }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-            } finally {
-                busy = false
-            }
-        }
+        val b = image?.second ?: return
+        out.share { sendPhoto(context, PhotoStore.share(context, if (app == null) b else PhotoStore.forInstagram(b)), app) }
     }
     CollageScreen(
-        image, shots.size, format, paper, busy, { format = it }, { paper = it },
-        onSave = {
-            val b = image
-            val now = format to paper
-            if (b != null && !busy) {
-                busy = true
-                Errands.run(context, { busy = false }) {
-                    if (saved == now) "Ist schon in deiner Galerie"
-                    else {
-                        PhotoStore.save(context, b)
-                        saved = now
-                        Errands.SAVED
-                    }
-                }
-            }
-        },
+        image?.second, shots.size, format, paper, out.busy, { format = it }, { paper = it },
+        onSave = { image?.let { (now, b) -> out.save(now) { PhotoStore.save(context, b); Errands.SAVED } } },
         onShare = { share(null) }, onInstagram = { share("com.instagram.android") }, onBack = onBack,
     )
 }
