@@ -30,6 +30,7 @@ data class Media(val uri: Uri, val name: String, val folder: String, val size: L
     /** Liegt im Ordner einer anderen App, zum Beispiel WhatsApp. */
     val chat get() = folder.startsWith("Android/")
     val own get() = folder.startsWith(PhotoStore.FOLDER)
+    val raw get() = name.endsWith(".dng", ignoreCase = true)
     /** Lässt sich als kleineres Foto neu speichern. Ein GIF verlöre dabei seine Bewegung, eine RAW-Datei ihren Sinn. */
     val still get() = !video && name.substringAfterLast('.').lowercase() !in setOf("gif", "dng", "webp")
 }
@@ -210,7 +211,8 @@ object Gallery {
     suspend fun closeOnes(context: Context, progress: (Int, Int) -> Unit): List<List<Media>> = withContext(Dispatchers.IO) {
         val queued = queue(context).mapTo(HashSet()) { it.uri }
         val seen = settled(context) + prefs(context).getStringSet(SEEN, null).orEmpty()
-        val all = all(context, Pile.PHOTOS).filter { it.uri !in queued }.sortedBy { it.time }
+        // Eine RAW-Datei zeigt dasselbe Bild wie das Foto daneben, ist aber kein zweites davon
+        val all = all(context, Pile.PHOTOS).filter { it.uri !in queued && !it.raw }.sortedBy { it.time }
         // Allein stehende Fotos brauchen gar nicht erst gelesen zu werden
         val near = all.filterIndexed { i, m -> i > 0 && m.time - all[i - 1].time <= SLOW_MS || i < all.lastIndex && all[i + 1].time - m.time <= SLOW_MS }
         val done = AtomicInteger()
@@ -296,12 +298,15 @@ object Gallery {
     fun isScreenshot(folder: String, name: String) = "screenshot" in folder.lowercase() || name.lowercase().startsWith("screenshot")
 
     /** Bewegungsfotos enthalten ein kurzes Video, das beim Verkleinern verloren geht. */
-    suspend fun isMotionPhoto(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isMotionPhoto(context: Context, uri: Uri): Boolean = notes(context, uri).let { "MotionPhoto" in it || "MicroVideo" in it }
+
+    /** Hat das Foto eine Leuchtkarte (Ultra HDR)? */
+    suspend fun isHdr(context: Context, uri: Uri): Boolean = notes(context, uri).let { "hdrgm:" in it || "HDRGainMap" in it }
+
+    private suspend fun notes(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         runCatching {
-            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.XMP), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getBlob(0)?.let { x -> String(x).let { "MotionPhoto" in it || "MicroVideo" in it } } else null
-            }
-        }.getOrNull() ?: false
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.XMP), null, null, null)?.use { c -> if (c.moveToFirst()) c.getBlob(0)?.let { String(it) } else null }
+        }.getOrNull().orEmpty()
     }
 
     suspend fun picture(context: Context, m: Media): Bitmap? = withContext(Dispatchers.IO) {

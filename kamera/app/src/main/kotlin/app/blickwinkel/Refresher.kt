@@ -14,7 +14,9 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -123,8 +125,10 @@ object Refresher {
                 if (getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
                     setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(time)))
                     // Ortszeit dieses Handys: Mit Zeitzone verrutscht das Foto auch auf Reisen nicht
-                    setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, SimpleDateFormat("XXX", Locale.US).format(Date(time)))
+                    setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, SimpleDateFormat("XXX", Locale.US).format(Date(time)).utc())
                 }
+                // Ohne Zeitzone rät Android sie aus dem Änderungsdatum, und das ist bei der neuen Datei heute: Das Foto spränge ans Ende der Galerie
+                if (getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) == null) setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, zone(getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)!!, time))
                 // Das Bild ist schon richtig herum gedreht
                 setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
                 setAttribute(ExifInterface.TAG_SOFTWARE, "Blickwinkel")
@@ -135,6 +139,21 @@ object Refresher {
             f.delete()
         }
     }.getOrNull()
+
+    /** Zeitzone, in der [taken] (Ortszeit aus dem Foto) und [time] (Galerie, Weltzeit) derselbe Moment sind; sonst die von diesem Handy. */
+    internal fun zone(taken: String, time: Long): String {
+        val local = runCatching { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(taken)!!.time }.getOrNull()
+        val quarters = local?.let { ((it - time) / QUARTER.toDouble()).roundToInt() }
+        if (local == null || quarters == null || abs(quarters) > 14 * 4 || abs(local - time - quarters * QUARTER) > 60_000) {
+            val here = TimeZone.getDefault()
+            // Die Uhrzeit im Foto ist die Ortszeit, der Unterschied zur Weltzeit gilt an diesem Tag
+            return SimpleDateFormat("XXX", Locale.US).apply { timeZone = here }.format(Date(local?.let { it - here.getOffset(it) } ?: time)).utc()
+        }
+        return "%s%02d:%02d".format(Locale.US, if (quarters < 0) "-" else "+", abs(quarters) / 4, abs(quarters) % 4 * 15)
+    }
+
+    /** Weltzeit schreibt sich im Foto mit Zahlen. */
+    private fun String.utc() = if (this == "Z") "+00:00" else this
 
     private fun block(jpeg: ByteArray): ByteArray? {
         fun u(i: Int) = jpeg[i].toInt() and 255
@@ -166,12 +185,16 @@ object Refresher {
             val written = r.openFileDescriptor(uri, "r")!!.use { it.statSize }
             if (written != file.length()) throw IOException("Nur $written von ${file.length()} Bytes geschrieben")
             r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            // Das Herz zieht mit um
+            if (m.favorite) runCatching { r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, 1) }, null, null) }
             return uri
         } catch (e: Exception) {
             r.delete(uri, null, null)
             throw e
         }
     }
+
+    private const val QUARTER = 15 * 60_000L
 
     private val TAGS = listOf(
         ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,

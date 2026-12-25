@@ -349,8 +349,9 @@ private val PLAIN = Grade(shadows = 0.35f, highlights = 0.4f, clarity = 0.15f)
  * Wendet einen Look auf ein Foto an. [small] ist eine kleine Fassung (etwa 256 px) des ganzen Fotos,
  * daraus entstehen die örtlichen Anpassungen; [apply] kann dann zeilenweise und parallel laufen.
  * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen. [mood]: siehe [Look.autoGrade].
+ * [side]: lange Seite, die das Foto in dieser Auflösung ohne Zuschnitt hätte. Danach richtet sich das Korn, damit es gespeichert so grob ist wie gezeigt.
  */
-class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null) {
+class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null, private val side: Int = max(width, height)) {
     private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small, mood) else look.grade
     private val sw = small.width
     private val sh = small.height
@@ -474,7 +475,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
     fun apply(px: IntArray, firstRow: Int, amount: Float = 1f) {
         val g = grade ?: return
         val rows = px.size / width
-        val grainSize = grainSize(max(width, height))
+        val grainSize = grainSize(side)
         val half = hypot(width / 2f, height / 2f)
         val out = FloatArray(3)
         for (row in 0 until rows) {

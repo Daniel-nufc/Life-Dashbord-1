@@ -3,10 +3,13 @@ package app.blickwinkel
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.Splash
 import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.ZoneRetoucher
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -16,6 +19,8 @@ import kotlinx.coroutines.withContext
  * [insta]: gleich in der Größe entwickeln, die Instagram zeigt.
  */
 class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val info: PhotoStore.Info, private val insta: Boolean = false, private val layers: Layers? = null, private val clean: (Bitmap, List<Spot>) -> Bitmap = { b, _ -> b }) {
+    /** Bereiche, die es in diesem Foto gibt. Ein übertragener Look kann mehr verlangen, dann fällt das weg. */
+    private val parts = layers?.let(ZoneRetoucher::of).orEmpty()
     private var cleanKey = emptyList<Spot>()
     private var cleaned = raw
     private var blurKey: Any? = null
@@ -92,11 +97,20 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     private suspend fun place(b: Bitmap, e: Edit) = PhotoStore.cut(PhotoStore.level(b, tilt, e), e)
 
+    /** Wie lang das Foto in der Auflösung von [b] ohne Zuschnitt wäre. */
+    private fun uncut(b: Bitmap, e: Edit): Int {
+        val side = e.turns % 2 == 1
+        val w = if (side) raw.height else raw.width
+        val h = if (side) raw.width else raw.height
+        val f = PhotoStore.frameOf(w, h, e) ?: Frame.FULL
+        return (maxOf(b.width, b.height) * maxOf(w, h) / maxOf(f.width * w, f.height * h)).roundToInt()
+    }
+
     suspend fun render(e: Edit, border: Boolean = true): Bitmap {
         val b = base(e)
         val look = listOf(baseKey, e.look, e.palette, e.mood)
         if (devKey != look) {
-            dev = if (e.plain) null else PhotoStore.prepare(b, e.look, e.palette, e.mood)
+            dev = if (e.plain) null else PhotoStore.prepare(b, e.look, e.palette, e.mood, uncut(b, e))
             devKey = look
             lookKey = null
         }
@@ -106,10 +120,11 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
             lookKey = key
         }
         var out = aired(looked, e)
-        if (e.zones.isNotEmpty()) map(e)?.let { out = PhotoStore.zones(out, it, e.zones) }
-        out = PhotoStore.retouch(out, e.tune)
+        val zones = e.zones.filterKeys { it in parts }
+        if (zones.isNotEmpty()) map(e)?.let { out = PhotoStore.zones(out, it, zones, uncut(b, e)) }
+        out = PhotoStore.retouch(out, e.tune, uncut(b, e))
         // Ganz am Schluss, sonst färbt der Filter das Graue wieder ein
-        if (e.splash > 0f) map(e)?.let { out = PhotoStore.splash(out, it, e.splash) }
+        if (e.splash > 0f && layers?.let(Splash::useful) == true) map(e)?.let { out = PhotoStore.splash(out, it, e.splash) }
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
         if (border) out = PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
         return if (insta) PhotoStore.forInstagram(out) else out

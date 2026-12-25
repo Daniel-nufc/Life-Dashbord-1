@@ -112,7 +112,7 @@ fun curveAt(points: List<Float>, x: Float): Float {
  * Wendet [Tune] an, Aufbau wie [Developer]: [small] ist eine kleine Fassung des ganzen Fotos,
  * [apply] läuft dann zeilenweise und parallel.
  */
-class Retoucher(private val tune: Tune, small: RgbImage, private val width: Int, private val height: Int) {
+class Retoucher(private val tune: Tune, small: RgbImage, private val width: Int, private val height: Int, private val side: Int = max(width, height)) {
     private val sw = small.width
     private val sh = small.height
     private val map = LightMap(small)
@@ -173,7 +173,6 @@ class Retoucher(private val tune: Tune, small: RgbImage, private val width: Int,
     fun apply(px: IntArray, firstRow: Int) {
         if (tune.neutral) return
         val rows = px.size / width
-        val side = max(width, height)
         val grainSize = grainSize(side)
         val half = hypot(width / 2f, height / 2f)
         val shadows = tune[Knob.SHADOWS]

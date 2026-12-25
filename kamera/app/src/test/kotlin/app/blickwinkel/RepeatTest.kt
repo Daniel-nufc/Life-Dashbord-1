@@ -328,7 +328,7 @@ class RepeatTest {
         rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
         wait("Papierkorb 2")
         rule.onNodeWithText("Papierkorb 2").performClick()
-        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        rule.onNodeWithText("Alles zurückholen").performClick()
         wait("Der Papierkorb ist leer")
         again()
         wait("2× auf dem Handy")
@@ -430,7 +430,7 @@ class RepeatTest {
         gallery.stubborn += 2L
         open()
         rule.onNodeWithText("Papierkorb 2").performClick()
-        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        rule.onNodeWithText("Alles zurückholen").performClick()
         wait("1 Datei")
         assertEquals(listOf(uri(2)), Gallery.trash(c).map { it.uri })
     }

@@ -53,7 +53,8 @@ fun PostScreen(
     val state = rememberPagerState { pages.size }
     val ready = busy == null && pages.none { it == null }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        BackHead("Beitrag", onBack)
+        val now = state.currentPage.coerceIn(pages.indices)
+        BackHead("Karussell", onBack) { Text("Seite ${now + 1} von ${pages.size}", Modifier.padding(end = 16.dp), style = Label) }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             val w = minOf(maxWidth, maxHeight * shape.ratio)
             HorizontalPager(state, Modifier.size(w, w / shape.ratio)) { i ->
@@ -62,19 +63,18 @@ fun PostScreen(
                 }
             }
         }
-        val now = state.currentPage.coerceIn(pages.indices)
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Text("Seite ${now + 1} von ${pages.size}", style = Label)
             val at = slide[now]
+            if (at != null) Text("Ausschnitt", style = Label)
             if (at != null) Scale(at, { onSlide(now, it) }, "Ausschnitt verschieben", Modifier.weight(1f), enabled = busy == null)
-            else Text("Wisch zur nächsten", style = Small)
+            else Text(if (now < pages.size - 1) "Wisch zur nächsten Seite" else "Das ist die letzte Seite", style = Small)
         }
         OptionRow {
             PostShape.entries.forEach { s -> Option(s.title, s == shape) { if (busy == null) onShape(s) } }
             Switch("Gleich hell", even) { onEven(!even) }
         }
         OptionRow(Modifier.padding(top = 4.dp)) {
-            Option("Eigene Looks", look == null) { onLook(null) }
+            Option("Wie jetzt", look == null) { onLook(null) }
             looks.forEach { (l, _) -> Option(l.title, l == look) { onLook(l) } }
         }
         if (busy != null && pages.none { it == null }) ActionButton(busy, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), enabled = false) {}
@@ -90,7 +90,7 @@ fun PostScreen(
 /** [fit]: welcher Teil eines Fotos in dieses Seitenverhältnis passt. */
 @Composable
 internal fun PostRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, tools: SeriesTools = SeriesTools(), onBack: () -> Unit) {
-    val series = rememberSeries(shots, 1080, tools, onBack)
+    val series = rememberSeries(shots, 1080, tools, stamp = false, onBack)
     var shape by remember { mutableStateOf(PostShape.TALL) }
     val cuts = remember { mutableStateMapOf<Pair<Int, PostShape>, Frame>() }
     LaunchedEffect(series.loaded, shape) {
@@ -105,7 +105,7 @@ internal fun PostRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame,
         pages, frames.map { it?.slide }, shape, series.looks, series.look, series.even, series.busy,
         onSlide = { i, at -> cuts[i to shape]?.let { cuts[i to shape] = it.slid(at) } }, onShape = { shape = it }, onLook = series::change, onEven = series::change,
         // Die letzte Seite zuerst, dann steht in der Galerie die erste vorn
-        onSave = { series.save(order.reversed(), cut()) }, onShare = { series.share(order, null, cut()) },
+        onSave = { series.save(order.reversed(), shape to frames, cut()) }, onShare = { series.share(order, null, cut()) },
         onInstagram = { cut().let { c -> series.share(order, "com.instagram.android") { i, b -> PhotoStore.forInstagram(c(i, b)) } } },
         onBack = onBack,
     )

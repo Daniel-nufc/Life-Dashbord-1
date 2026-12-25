@@ -33,7 +33,7 @@ class Journal(private val file: File) {
         val times = searches.mapNotNull { it[2].substringBefore(' ').toIntOrNull() }.sorted()
         val shots = all.count { it[1] == SHOT }
         val followed = all.count { it[1] == SHOT && it[2].startsWith("Vorschlag") }
-        return "${searches.size} Suchen, im Mittel %.1f Sekunden. ".format(Locale.GERMANY, (times.getOrNull(times.size / 2) ?: 0) / 1000f) +
+        return (if (searches.size == 1) "1 Suche" else "${searches.size} Suchen") + ", im Mittel %.1f Sekunden. ".format(Locale.GERMANY, (times.getOrNull(times.size / 2) ?: 0) / 1000f) +
             (if (shots == 0) "Noch kein Foto gezählt." else "$followed von $shots Fotos nach einem Vorschlag.")
     }
 

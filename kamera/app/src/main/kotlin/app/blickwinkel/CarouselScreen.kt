@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +86,10 @@ fun CarouselScreen(
         OptionRow { CarouselKind.entries.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
         if (kind == CarouselKind.STRIP) {
             OptionRow(Modifier.padding(top = 6.dp)) { (2..Carousel.MOST).forEach { n -> Option("$n Seiten", n == count) { onCount(n) } } }
-            if (shift != null) Scale(shift, onShift, "Streifen verschieben", Modifier.padding(horizontal = 16.dp), -1f..1f)
+            if (shift != null) Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Text("Ausschnitt", style = Label)
+                Scale(shift, onShift, "Streifen verschieben", Modifier.weight(1f), -1f..1f)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
             val m = Modifier.weight(1f)
@@ -105,7 +109,8 @@ internal fun CarouselRoute(uri: Uri, edit: Edit, hunt: suspend (Bitmap, Int) -> 
     var count by remember { mutableIntStateOf(0) }
     /** null = die App sucht den Platz selbst. */
     var shift by remember { mutableStateOf<Float?>(null) }
-    val out = rememberDelivery(uri)
+    val scope = rememberCoroutineScope()
+    val out = rememberDelivery(listOf("Karussell", uri, edit.encode()))
     val plain = edit.copy(border = Border.NONE, format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)
     /** Funde im Foto, der beste zuerst; null = noch nicht gesucht. */
     var finds by remember { mutableStateOf<List<Frame>?>(null) }
@@ -164,12 +169,15 @@ internal fun CarouselRoute(uri: Uri, edit: Edit, hunt: suspend (Bitmap, Int) -> 
         val photo = b ?: return
         val f = frames ?: return
         val whole = kind == CarouselKind.STRIP
-        out.share { sendPhotos(context, PhotoStore.shareAll(context, made(photo, f, whole, app != null)), app) }
+        out.share(scope) { sendPhotos(context, PhotoStore.shareAll(context, made(photo, f, whole, app != null)), app) }
     }
     fun save() {
         val photo = b ?: return
         val f = frames ?: return
-        out.save(f) { made(photo, f, false, false).let { PhotoStore.saveAll(context, it); "${it.size} Seiten in der Galerie gespeichert" } }
+        val name = "Blickwinkel_Karussell_${System.currentTimeMillis()}"
+        // Die letzte Seite zuerst, dann steht in der Galerie die erste vorn
+        val order = f.indices.reversed().toList()
+        out.saveAll(order.map { f to it }, "Seiten") { n -> made(photo, listOf(f[order[n]]), false, false).single().let { PhotoStore.savePage(context, it, "${name}_${order[n] + 1}") } }
     }
     CarouselScreen(
         pages, kind, count, at, out.busy, onKind = { kind = it }, onCount = { count = it; shift = null }, onShift = { shift = it },

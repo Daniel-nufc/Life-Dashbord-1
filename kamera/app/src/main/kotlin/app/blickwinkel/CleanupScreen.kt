@@ -288,7 +288,7 @@ private fun Choice(icon: ImageVector, label: String, color: Color, modifier: Mod
         modifier.clip(Corner).background(Panel).clickable(enabled, onClickLabel = label, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.35f }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(28.dp))
-        Text(label, Modifier.padding(top = 3.dp), style = Label, maxLines = 1, softWrap = false)
+        Tight(1.15f) { Text(label, Modifier.padding(top = 3.dp), style = Label, maxLines = 1, softWrap = false) }
     }
 
 @Composable
@@ -299,7 +299,7 @@ private fun Card(m: Media, image: Bitmap?, motion: Boolean, modifier: Modifier, 
         if (onPlay != null) Box(Modifier.size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).clip(CircleShape).clickable(onClickLabel = "Video ansehen", onClick = onPlay), Alignment.Center) {
             Icon(Icons.Rounded.PlayArrow, "Video ansehen", tint = Paper, modifier = Modifier.size(40.dp))
         }
-        val badges = listOfNotNull("Favorit".takeIf { m.favorite }, "Bewegungsfoto".takeIf { motion }, "%d:%02d".format(m.seconds / 60, m.seconds % 60).takeIf { m.video })
+        val badges = listOfNotNull("Favorit".takeIf { m.favorite }, "RAW".takeIf { m.raw }, "Bewegungsfoto".takeIf { motion }, "%d:%02d".format(m.seconds / 60, m.seconds % 60).takeIf { m.video })
         if (badges.isNotEmpty()) Text(
             badges.joinToString("  ·  "), Modifier.align(Alignment.TopEnd).padding(12.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp),
             style = Label,
@@ -366,6 +366,8 @@ data class ReviseUi(
     val fresh: Fresh? = null,
     val edit: Edit = Edit(),
     val motion: Boolean = false,
+    /** Was sonst noch am Original hängt und im neuen Foto fehlt. */
+    val lost: List<String> = emptyList(),
     val busy: Boolean = false,
     /** Fertig gespeichert und geprüft, jetzt entscheidet der Mensch über das Original. */
     val saved: Refresher.Saved? = null,
@@ -395,7 +397,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             if (a == null || b == null) CircularProgressIndicator(color = Yellow) else Compare(b, a, split) { split = it }
         }
         val f = ui.fresh
-        f?.mood?.let { Text("Passend für: ${it.title}", Modifier.align(Alignment.Start).padding(start = 16.dp, bottom = 8.dp), style = Label, color = Soft) }
+        f?.mood?.let { Text("Filter passt zu: ${it.title}", Modifier.align(Alignment.Start).padding(start = 16.dp, bottom = 8.dp), style = Label, color = Soft) }
         OptionRow {
             if (f == null) Text("Ich schaue, was zu dem Foto passt …", Modifier.padding(vertical = 10.dp), color = Soft)
             else {
@@ -422,7 +424,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
             enabled = !ui.busy && ui.after != null && f != null, onClick = actions.save,
         )
     }
-    ui.saved?.let { ReplaceDialog(ui.media, it, ui.motion, ui.copies, actions) }
+    ui.saved?.let { ReplaceDialog(ui.media, it, ui.motion, ui.lost, ui.copies, actions) }
 }
 
 /** Vorher links, Nachher rechts, der Strich folgt dem Finger. Ganz am Rand verschwindet er. */
@@ -467,7 +469,7 @@ internal fun Compare(before: Bitmap, after: Bitmap, split: Float, onSplit: (Floa
 
 /** Das Original geht nur weg, wenn das ausdrücklich angekreuzt wurde. */
 @Composable
-private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, copies: Int, actions: ReviseActions) {
+private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, lost: List<String>, copies: Int, actions: ReviseActions) {
     var sure by remember { mutableStateOf(false) }
     AlertDialog(
         // Danebentippen darf nichts entscheiden
@@ -481,6 +483,7 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, copie
                 new.loss?.let { Text("Das neue Foto hat $it. Zum Posten und für den Bildschirm reicht das.", Modifier.padding(top = 8.dp)) }
                 if (copies > 0) Text("Das Original liegt ${copies + 1}× auf dem Handy. Alle Kopien davon gehen mit weg.", Modifier.padding(top = 8.dp), color = Yellow)
                 if (motion) Text("Das Original ist ein Bewegungsfoto. Das kurze Video darin wäre weg.", Modifier.padding(top = 8.dp), color = Yellow)
+                for (l in lost) Text(l, Modifier.padding(top = 8.dp), color = Yellow)
                 Row(Modifier.padding(top = 12.dp).clip(Corner).clickable { sure = !sure }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(sure, { sure = it }, colors = CheckboxDefaults.colors(checkedColor = Yellow, checkmarkColor = Color.Black))
                     Text("Ich habe verglichen. Das neue ist besser, das Original darf weg.")
@@ -519,7 +522,7 @@ fun TrashScreen(all: List<Gallery.Gone>, picture: suspend (Uri) -> Bitmap?, onRe
         if (all.isEmpty()) return@Column Notice("Der Papierkorb ist leer", "Was du links wegwischst, landet nach deiner Bestätigung hier.") {}
         val size = sizeText(all.sumOf { it.size })
         Text(if (all.size == 1) "1 Datei, $size" else "${all.size} Dateien, $size", Modifier.padding(horizontal = 16.dp), style = Heading)
-        Text("Der Platz wird erst frei, wenn du den Papierkorb leerst. Sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.", Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp))
+        Text("Tippe an, was zurück soll. Der Platz wird erst frei, wenn du den Papierkorb leerst, sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.", Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp))
         LazyVerticalGrid(
             GridCells.Adaptive(84.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -533,7 +536,7 @@ fun TrashScreen(all: List<Gallery.Gone>, picture: suspend (Uri) -> Bitmap?, onRe
             }
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-            ActionButton(if (chosen.isEmpty()) "Alles wiederherstellen" else "${chosen.size} wiederherstellen", Modifier.fillMaxWidth(), strong = chosen.isNotEmpty()) { onRestore(chosen.ifEmpty { all }); picked = emptySet() }
+            ActionButton(if (chosen.isEmpty()) "Alles zurückholen" else "${chosen.size} zurückholen", Modifier.fillMaxWidth(), strong = chosen.isNotEmpty()) { onRestore(chosen.ifEmpty { all }); picked = emptySet() }
             ActionButton("Alles endgültig löschen, $size frei", Modifier.fillMaxWidth(), danger = true, enabled = chosen.isEmpty(), onClick = onEmpty)
         }
     }

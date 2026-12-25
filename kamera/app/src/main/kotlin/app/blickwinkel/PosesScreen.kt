@@ -173,7 +173,7 @@ fun PickScreen(shots: List<SoloShot>, busy: Boolean, onKeep: (List<SoloShot>) ->
     leaving?.let { then ->
         AlertDialog(
             { leaving = null }, confirmButton = { QuietButton("Wegwerfen", color = Red) { leaving = null; then() } }, dismissButton = { QuietButton("Zurück zur Auswahl") { leaving = null } },
-            title = { Text("Alle Bilder wegwerfen?") }, text = { Text("Von dieser Sitzung bleibt dann nichts übrig.") }, containerColor = Panel, shape = Corner,
+            title = { Text("Alle Bilder wegwerfen?") }, text = { Text("Von diesem Shooting bleibt dann nichts übrig.") }, containerColor = Panel, shape = Corner,
         )
     }
 }

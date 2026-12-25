@@ -3,11 +3,12 @@ package app.blickwinkel
 import app.blickwinkel.composer.Air
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
-import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Leveling
+import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.Zone
 import org.json.JSONObject
@@ -61,14 +62,34 @@ data class Edit(
     fun tuneOf(z: Zone?): Tune = if (z == null) tune else zones[z] ?: Tune()
     fun withTune(z: Zone?, t: Tune) = if (z == null) copy(tune = t) else with(z, t)
 
+    /** Eine Vierteldrehung nach rechts, so wie man das Bild sieht: Nach dem Spiegeln zählt sie andersherum. Der Ausschnitt dreht sich mit. */
+    fun turned() = copy(turns = Math.floorMod(turns + (if (flip) -1 else 1), 4), cropX = -cropY, cropY = cropX)
+
+    /** Spiegeln, mit demselben Ausschnitt. */
+    fun mirrored() = copy(flip = !flip, tilt = -tilt, cropX = -cropX)
+
+    /**
+     * Den Ausschnitt verschieben ([x], [y] in seiner Lage von -1 bis 1) und zoomen, das unbearbeitete Foto ist [width] × [height] groß.
+     * Wo kein Platz zum Verschieben ist, bleibt auch die Lage stehen: Sonst gäbe es Schritte und neue Fassungen, die man nicht sieht.
+     */
+    fun moved(x: Float, y: Float, zoom: Float, width: Int, height: Int): Edit {
+        val e = copy(cropZoom = (cropZoom * zoom).coerceIn(1f, MAX_CROP_ZOOM))
+        val side = turns % 2 == 1
+        val f = PhotoStore.frameOf(if (side) height else width, if (side) width else height, e) ?: return copy(cropX = 0f, cropY = 0f, cropZoom = 1f)
+        return e.copy(cropX = if (f.width < 0.999f) (cropX + x).coerceIn(-1f, 1f) else cropX, cropY = if (f.height < 0.999f) (cropY + y).coerceIn(-1f, 1f) else cropY)
+    }
+
+    /** Braucht diese Bearbeitung die Karte, was im Foto nah, fern, Motiv und Himmel ist? */
+    val needsLayers get() = blur > 0f || air != null || splash > 0f || zones.isNotEmpty()
+
     /** Ein anderes Wetter löst das alte ab. */
     fun weather(a: Air, amount: Float) = if (amount <= 0f) copy(air = null, airAmount = 0f) else copy(air = a, airAmount = amount)
 
     /** Um wie viel Grad gerade aufgerichtet wird; [lean]: was zum Foto passen würde. */
     fun lifted(lean: Float?): Float = upright ?: if (straight) lean ?: 0f else 0f
 
-    /** Fertigen Filter wählen. */
-    fun use(l: Look, amount: Float = this.amount) = copy(look = l, amount = amount, palette = null)
+    /** Fertigen Filter wählen. War der alte ganz weggedreht, soll man den neuen trotzdem sehen. */
+    fun use(l: Look, amount: Float = if (this.amount < 0.02f) 1f else this.amount) = copy(look = l, amount = amount, palette = null)
     fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
     /** Sieht das Foto genauso aus? Das Erkannte zählt nur bei „Auto“ mit. */
     fun same(o: Edit) = settled == o.settled
@@ -91,8 +112,8 @@ data class Edit(
 
     fun matches(p: Proposal) = with(p).copy(mood = mood) == this
 
-    /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? Alles 0..1. */
-    fun original(x: Float, y: Float, width: Int, height: Int): Pair<Float, Float> {
+    /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? [tilt]: wie das Handy lag. Alles 0..1. */
+    fun original(x: Float, y: Float, width: Int, height: Int, tilt: Tilt? = null): Pair<Float, Float> {
         val side = turns % 2 == 1
         val f = format?.cut(if (side) height else width, if (side) width else height, cropX, cropY, cropZoom)
             ?: (1 / cropZoom).let { Frame((1 - it) * (cropX + 1) / 2, (1 - it) * (cropY + 1) / 2, it, it) }
@@ -100,6 +121,7 @@ data class Edit(
         var v = f.top + y * f.height
         if (flip) u = 1 - u
         repeat(turns) { val old = u; u = v; v = 1 - old }
+        Leveling.of(PhotoStore.lying(width, height, tilt, this))?.source(u, v)?.let { (a, b) -> u = a; v = b }
         return u.coerceIn(0f, 1f) to v.coerceIn(0f, 1f)
     }
 

@@ -67,7 +67,7 @@ fun SettingsScreen(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().toggleable(auto, role = Role.Switch, onValueChange = onAuto).padding(horizontal = 16.dp, vertical = 14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Selbst suchen", style = Label, fontSize = Heading.fontSize * 0.9f)
+                Text("Von selbst suchen", style = Label, fontSize = Heading.fontSize * 0.9f)
                 Text("Die Suche startet, sobald du das Handy ruhig hältst. Aus: nur, wenn du auf „Suchen“ tippst.", Modifier.padding(top = 2.dp))
             }
             Switch(auto, null, colors = SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = Yellow, uncheckedThumbColor = Soft, uncheckedTrackColor = Panel, uncheckedBorderColor = Edge))

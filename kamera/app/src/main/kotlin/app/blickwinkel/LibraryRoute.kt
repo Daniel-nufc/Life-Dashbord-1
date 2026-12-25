@@ -11,8 +11,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -21,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Layers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,7 +36,7 @@ internal val thumbs = LruCache<String, Bitmap>(60)
 
 /** [fit]: welcher Teil eines Fotos in ein Seitenverhältnis passt, [piece]: was in der Collage nicht abgeschnitten werden darf. */
 @Composable
-internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap, Float) -> Frame, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, go: (Place) -> Unit) {
+internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap, Float) -> Frame, depth: suspend (Bitmap) -> Layers?, arriving: Boolean, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, go: (Place) -> Unit) {
     BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -42,17 +45,21 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     LaunchedEffect(Unit) { shots = Library.all(context) }
     var picked by remember { mutableStateOf<List<Shot>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+    // Zählt hoch, wenn sich Bearbeitungen geändert haben: Dann entstehen die Vorschaubilder neu
+    var version by remember { mutableIntStateOf(0) }
+    var here by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { here = false } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MOST_AT_ONCE)) { all ->
-        if (all.isNotEmpty()) scope.launch {
-            busy = "Einen Moment"
-            try {
-                all.forEach { Library.import(context, it) }
-                shots = Library.all(context)
-                all.forEach { Library.welcome(context, it) }
-                if (all.size == 1) onOpen(all[0]) else Toast.makeText(context, "${all.size} Fotos geholt", Toast.LENGTH_SHORT).show()
-            } finally {
-                busy = null
+        // Läuft auch weiter, wenn man inzwischen fotografiert: Sonst kämen die letzten schief und mit Filter herein
+        if (all.isNotEmpty()) Errands.run(context, { busy = null }) {
+            all.forEachIndexed { i, u ->
+                busy = if (all.size == 1) "Holt das Foto" else "Holt ${i + 1} von ${all.size}"
+                Library.import(context, u)
+                Library.welcome(context, u)
             }
+            shots = Library.all(context)
+            version++
+            if (all.size == 1 && here) null.also { onOpen(all[0]) } else if (all.size == 1) "Das Foto liegt unter „Fotos“" else "${all.size} Fotos geholt"
         }
     }
     val remover = rememberRemover { refresh() }
@@ -69,11 +76,14 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
         }
     }
 
-    /** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. */
-    suspend fun each(all: List<Shot>, what: String, share: Boolean): List<Uri> = all.mapIndexed { i, s ->
+    /** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. null = ging nicht, etwa weil das Foto gelöscht ist; die anderen kommen trotzdem. */
+    suspend fun each(all: List<Shot>, what: String, share: Boolean): List<Uri?> = all.mapIndexed { i, s ->
         busy = "$what ${i + 1} von ${all.size}"
-        export(context, s.uri, Library.edit(context, s.uri), insta = false, share = share)
+        var out: Uri? = null
+        Errands.attempt { out = export(context, s.uri, Library.edit(context, s.uri), insta = false, share = share); null }
+        out
     }
+    fun failed(n: Int) = if (n == 1) "1 Foto ließ sich nicht öffnen oder speichern." else "$n Fotos ließen sich nicht öffnen oder speichern."
 
     fun make(what: Together) {
         val all = picked.orEmpty()
@@ -81,15 +91,21 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
             Together.SAVE -> {
                 busy = "Speichert"
                 Errands.run(context, { busy = null; picked = null }) {
-                    val fresh = each(all, "Speichert", share = false).zip(all).count { (out, s) -> out != s.uri }
-                    if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
+                    // Das letzte zuerst, dann steht in der Galerie das zuerst gewählte vorn
+                    val order = all.reversed()
+                    val out = each(order, "Speichert", share = false)
+                    val fresh = out.zip(order).count { (u, s) -> u != null && u != s.uri }
+                    val lost = out.count { it == null }
+                    val text = if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
+                    if (lost == 0) text else if (lost == all.size) failed(lost) else "$text. ${failed(lost)}"
                 }
             }
             Together.SHARE -> scope.launch {
                 try {
-                    Errands.attempt {
-                        sendPhotos(context, each(all, "Bereitet vor", share = true), null)
-                        null
+                    Errands.attempt(Errands.NOT_SHARED) {
+                        val out = each(all, "Bereitet vor", share = true)
+                        if (out.any { it != null }) sendPhotos(context, out.filterNotNull(), null)
+                        out.count { it == null }.takeIf { it > 0 }?.let(::failed)
                     }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
                 } finally {
                     busy = null
@@ -105,10 +121,10 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
             val key = "${s.uri} ${e.encode()}"
             thumbs[key] ?: runCatching { Darkroom.open(context, s.uri, 420).render(e, border = false) }.getOrNull()?.also { thumbs.put(key, it) }
         },
-        picked, { picked = it }, busy,
+        picked, { picked = it }, busy ?: "Holt deine Bilder".takeIf { arriving },
         onOpen = { if (busy == null) onOpen(it.uri) },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onTogether = ::make, onTreasures = onTreasures, go = go,
+        onTogether = ::make, onTreasures = onTreasures, go = go, version = version,
     )
     making?.let { (what, all) ->
         when (what) {
@@ -120,11 +136,21 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
                 ::done,
                 confirmButton = {
                     QuietButton("Übernehmen", color = Yellow) {
-                        Library.copyLook(context, all.first().uri, all.drop(1).map { it.uri })
                         done()
-                        picked = null
-                        // Neue Liste, damit die Vorschaubilder neu entstehen
-                        refresh()
+                        val from = all.first().uri
+                        val to = all.drop(1).map { it.uri }
+                        busy = "Überträgt den Look"
+                        Errands.run(context, { busy = null; picked = null }) {
+                            // Nebel oder „Nur Himmel“ brauchen die Karte des Fotos, und die entsteht sonst erst im Editor
+                            if (Library.edit(context, from).needsLayers) to.forEachIndexed { i, u ->
+                                busy = "Überträgt ${i + 1} von ${to.size}"
+                                Library.learnLayers(context, u, depth)
+                            }
+                            Library.copyLook(context, from, to)
+                            thumbs.evictAll()
+                            version++
+                            null
+                        }
                     }
                 },
                 dismissButton = { QuietButton("Abbrechen", onClick = ::done) },
@@ -143,13 +169,14 @@ private const val MOST_AT_ONCE = 50
 @Composable
 private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var format by remember { mutableStateOf(Format.STORY) }
     var paper by remember { mutableStateOf(Paperstock.WHITE) }
-    val out = rememberDelivery(shots)
+    val out = rememberDelivery(listOf("Collage", shots.map { it.uri to Library.edit(context, it.uri).encode() }))
     val pieces by produceState<List<Piece>?>(null) {
         val all = shots.mapNotNull { s ->
             try {
-                piece(Darkroom.open(context, s.uri, 1800).render(Library.edit(context, s.uri), border = false))
+                piece(Darkroom.open(context, s.uri, 1800).render(Library.edit(context, s.uri).copy(stamp = false), border = false))
             } catch (e: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 null
@@ -157,7 +184,10 @@ private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, on
                 null
             }
         }
-        if (all.size >= 2) value = all
+        if (all.size >= 2) {
+            value = all
+            if (all.size < shots.size) Toast.makeText(context, if (shots.size - all.size == 1) "Ein Foto ließ sich nicht mehr öffnen und fehlt hier." else "${shots.size - all.size} Fotos ließen sich nicht mehr öffnen und fehlen hier.", Toast.LENGTH_LONG).show()
+        }
         else {
             Toast.makeText(context, "Diese Fotos lassen sich nicht mehr öffnen.", Toast.LENGTH_LONG).show()
             onBack()
@@ -168,11 +198,11 @@ private fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, on
 
     fun share(app: String?) {
         val b = image?.second ?: return
-        out.share { sendPhoto(context, PhotoStore.share(context, if (app == null) b else PhotoStore.forInstagram(b)), app) }
+        out.share(scope) { sendPhoto(context, PhotoStore.share(context, if (app == null) b else PhotoStore.forInstagram(b)), app) }
     }
     CollageScreen(
-        image?.second, shots.size, format, paper, out.busy, { format = it }, { paper = it },
-        onSave = { image?.let { (now, b) -> out.save(now) { PhotoStore.save(context, b); Errands.SAVED } } },
+        image?.second, pieces?.size ?: shots.size, format, paper, out.busy, { format = it }, { paper = it },
+        onSave = { image?.let { (now, b) -> out.save(now) { PhotoStore.save(context, b) } } },
         onShare = { share(null) }, onInstagram = { share("com.instagram.android") }, onBack = onBack,
     )
 }

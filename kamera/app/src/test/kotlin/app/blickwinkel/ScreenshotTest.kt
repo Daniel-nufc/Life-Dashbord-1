@@ -216,7 +216,7 @@ class ScreenshotTest {
         var n by mutableStateOf(3)
         rule.show { CollageScreen(drawCollage(all.take(n), format, paper, 720), n, format, paper, false, { format = it }, { paper = it }, {}, {}, {}, {}) }
         shot("53_collage")
-        rule.onNodeWithText("Beitrag").performClick()
+        rule.onNodeWithText("Karussell").performClick()
         rule.onNodeWithText("Schwarz").performClick()
         n = 4
         shot("54_collage_vier")
@@ -266,7 +266,7 @@ class ScreenshotTest {
         val before = shots.map { Library.edit(c, it.uri) }
         val saved = mutableListOf<Bitmap>()
         var said = ""
-        rule.show { FeedRoute(shots, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b }, { _, text -> said = text })) {} }
+        rule.show { FeedRoute(shots, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, text -> said = text })) {} }
         fun ready() = rule.waitUntil(30_000) { rule.onAllNodesWithText("Alle speichern").fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertEquals(3, rule.onAllNodesWithContentDescription("Foto auf Platz", substring = true).fetchSemanticsNodes().size)
@@ -297,8 +297,8 @@ class ScreenshotTest {
         fun room() = Darkroom(photo, null, PhotoStore.Info("", java.util.Date(0)))
         var none by mutableStateOf(false)
         rule.show {
-            if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b }, { _, t -> said = t }, first = uri) { left++ }
-            else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b }, { _, t -> said = t }) { left++ }
+            if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t }, first = uri) { left++ }
+            else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t }) { left++ }
         }
         rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("73_doppelbelichtung")
@@ -607,7 +607,7 @@ class ScreenshotTest {
         val extras = mutableListOf<String>()
         var versions by mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null)
         var plain by mutableStateOf(runBlocking { room.before(edit) })
-        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Erkannt: Himmel", { edit = it }, ResultActions(lean = 8f, delete = { deleted++ }, caption = { extras += "Schrift" }, carousel = { extras += "Karussell" }, double = { extras += "Doppelbelichtung" }, video = { extras += "Video" })) }
+        rule.show { ResultScreen(shown, plain, looks, versions, edit, true, false, "Filter passt zu: Himmel", { edit = it }, ResultActions(lean = 8f, delete = { deleted++ }, caption = { extras += "Schrift" }, carousel = { extras += "Karussell" }, double = { extras += "Doppelbelichtung" }, video = { extras += "Video" })) }
         rule.onNodeWithText("Mehr daraus").performClick()
         rule.waitForIdle()
         org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.let { v ->
@@ -681,7 +681,7 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Lichtleck").performSemanticsAction(SemanticsActions.SetProgress) { it(0.7f) }
         next("9_effekte")
 
-        rule.onNodeWithText("Schnitt").performClick()
+        rule.onNodeWithText("Zuschnitt").performClick()
         rule.onNodeWithText("Linien senkrecht").performClick()
         assertEquals(8f, edit.upright)
         next("10_aufrichten")
@@ -704,7 +704,7 @@ class ScreenshotTest {
         next("11_rahmen")
         rule.onNodeWithText("Story 9:16").performSemanticsAction(SemanticsActions.OnClick)
         next("12_story")
-        rule.onNodeWithText("Schnitt").performClick()
+        rule.onNodeWithText("Zuschnitt").performClick()
         next("12_story_schnitt")
         assertEquals(1080 to 1920, shown.width to shown.height)
         assertEquals(edit, Edit.decode(edit.encode()))
@@ -987,7 +987,7 @@ class ScreenshotTest {
         for (i in listOf(2, 4)) photo(i).performClick()
         rule.onNodeWithText("Collage").assertIsNotEnabled()
         rule.onNodeWithText("Eine Collage geht bis 4 Fotos.").assertExists()
-        rule.onNodeWithText("Beitrag").performClick()
+        rule.onNodeWithText("Karussell").performClick()
         assertEquals(listOf(Together.COLLAGE to listOf(shots[3], shots[0], shots[1]), Together.POST to listOf(shots[3], shots[0], shots[1], shots[2], shots[4])), done)
         // Solange etwas läuft, bleibt die Auswahl, wie sie ist
         busy = "Speichert 1 von 5"
@@ -1129,7 +1129,7 @@ class ScreenshotTest {
             }
         }
         shot("25_einstellungen")
-        rule.onNodeWithText("Selbst suchen").performClick()
+        rule.onNodeWithText("Von selbst suchen").performClick()
         assertFalse(auto)
         rule.onNodeWithText("So geht’s").performClick()
         shot("26_erklaerung")
@@ -1271,8 +1271,8 @@ class ScreenshotTest {
         val h = 400
         val plain = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         for (y in 176 until 184) for (x in 116 until 124) plain.setPixel(x, y, Color.WHITE)
-        for (e in listOf(Edit(), Edit(turns = 1), Edit(turns = 3, flip = true), Edit(format = Format.POST, cropZoom = 1.4f, cropX = -0.5f, cropY = 0.2f), Edit(turns = 1, flip = true, cropZoom = 1.3f, cropX = 0.3f))) {
-            val b = PhotoStore.cut(plain, e)
+        for (e in listOf(Edit(), Edit(tilt = 6f), Edit(tilt = -4f, turns = 1, flip = true, cropZoom = 1.3f), Edit(upright = 9f), Edit(turns = 1), Edit(turns = 3, flip = true), Edit(format = Format.POST, cropZoom = 1.4f, cropX = -0.5f, cropY = 0.2f), Edit(turns = 1, flip = true, cropZoom = 1.3f, cropX = 0.3f))) {
+            val b = PhotoStore.cut(PhotoStore.level(plain, null, e), e)
             val hits = (0 until b.width * b.height).filter { Color.red(b.getPixel(it % b.width, it / b.width)) > 128 }
             assertTrue("$e", hits.isNotEmpty())
             val (u, v) = e.original((hits.map { it % b.width }.average().toFloat() + 0.5f) / b.width, (hits.map { it / b.width }.average().toFloat() + 0.5f) / b.height, w, h)

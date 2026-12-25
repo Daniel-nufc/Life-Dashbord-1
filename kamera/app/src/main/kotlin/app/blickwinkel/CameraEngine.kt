@@ -42,51 +42,51 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import app.blickwinkel.composer.Act
+import app.blickwinkel.composer.Body
+import app.blickwinkel.composer.BodyFinder
+import app.blickwinkel.composer.Coach
 import app.blickwinkel.composer.Collage
 import app.blickwinkel.composer.Composer
+import app.blickwinkel.composer.Director
+import app.blickwinkel.composer.Eraser
 import app.blickwinkel.composer.FaceReader
 import app.blickwinkel.composer.Format
-import app.blickwinkel.composer.varied
-import app.blickwinkel.composer.Motion
-import app.blickwinkel.composer.Director
-import app.blickwinkel.composer.Stroke
-import app.blickwinkel.composer.Patch
-import app.blickwinkel.composer.Eraser
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
 import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Lens
 import app.blickwinkel.composer.LightGuard
 import app.blickwinkel.composer.LightLevel
-import app.blickwinkel.composer.Act
-import app.blickwinkel.composer.Body
-import app.blickwinkel.composer.BodyFinder
-import app.blickwinkel.composer.Coach
-import app.blickwinkel.composer.ModelFiles
-import app.blickwinkel.composer.Session
-import app.blickwinkel.composer.align
-import app.blickwinkel.composer.coach
-import app.blickwinkel.composer.rank
-import app.blickwinkel.composer.Motif
-import app.blickwinkel.composer.looksFor
-import app.blickwinkel.composer.withAuto
-import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.ModelFiles
+import app.blickwinkel.composer.Motif
+import app.blickwinkel.composer.Motion
 import app.blickwinkel.composer.Palette
+import app.blickwinkel.composer.Patch
 import app.blickwinkel.composer.PeopleFinder
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Session
+import app.blickwinkel.composer.Stroke
 import app.blickwinkel.composer.Suggestion
-import app.blickwinkel.composer.Tour
 import app.blickwinkel.composer.Tilt
 import app.blickwinkel.composer.Tip
+import app.blickwinkel.composer.Tour
+import app.blickwinkel.composer.align
 import app.blickwinkel.composer.bestShot
+import app.blickwinkel.composer.coach
+import app.blickwinkel.composer.looksFor
+import app.blickwinkel.composer.rank
 import app.blickwinkel.composer.tipFor
 import app.blickwinkel.composer.turnBetween
+import app.blickwinkel.composer.varied
+import app.blickwinkel.composer.withAuto
 import java.io.File
 import java.io.FileInputStream
 import java.nio.channels.FileChannel
@@ -264,6 +264,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht oder herangezoomt. */
     var holding = false
+        private set
+
+    fun hold(on: Boolean) {
+        holding = on
+        if (!on) return
+        // Auch was gerade läuft, darf nichts mehr verstellen: Sonst zoomt ein spätes Ergebnis noch während des Zählens
+        searchId++
+        wantFrame.set(false)
+        early = -1
+        if (guide.phase == Phase.SEARCHING || guide.phase == Phase.STEADY) restart()
+    }
 
     /** Nur solange die Kamera zu sehen ist, wird die Haltung verfolgt. */
     @Volatile
@@ -676,11 +687,20 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         begin { Motion() }
     }
 
+    private var starting: Job? = null
+
+    /** Nach einer Pause ruht die Kamera und wacht gerade erst auf: kurz warten statt absagen. */
     private fun begin(make: () -> Director) {
-        if (capture == null) {
-            message = "Die Kamera startet noch. Versuch es gleich noch mal."
-            return
+        if (capture != null) return start(make)
+        if (starting?.isActive == true) return
+        starting = scope.launch(Dispatchers.Main) {
+            withTimeoutOrNull(WAKE_MS) { while (capture == null) delay(50) }
+            if (capture == null) message = "Die Kamera startet noch. Versuch es gleich noch mal."
+            else if (watching && session == null && !capturing) start(make)
         }
+    }
+
+    private fun start(make: () -> Director) {
         if (pro.raw) {
             message = "Allein geht nicht mit RAW. Schalte es unter Werkzeuge, Profi aus."
             return
@@ -1342,9 +1362,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         return turns
     }
 
-    fun shoot(onSaved: (Uri) -> Unit) {
-        val cap = capture ?: return
-        if (capturing || session != null) return
+    /** false = es entsteht kein Foto. */
+    fun shoot(onSaved: (Uri) -> Unit): Boolean {
+        if (capturing || session != null) return false
+        val cap = capture
+        if (cap == null) {
+            message = "Die Kamera startet noch. Drück gleich noch mal ab."
+            return false
+        }
         capturing = true
         // Eine laufende Suche darf Schärfe und Belichtung jetzt nicht mehr verstellen
         searchId++
@@ -1416,6 +1441,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 failed(e)
             }
         }
+        return true
     }
 
     private class Take(val file: File, val pose: FloatArray?) {
@@ -1628,6 +1654,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val SHOT_TIMEOUT_MS = 8000L
 
         /** So lange bleibt die Kamera nach dem Verlassen des Suchers noch wach. */
+        /** So lange darf die Kamera zum Aufwachen brauchen. */
+        const val WAKE_MS = 5000L
         const val REST_MS = 12_000L
         const val CHECK_MS = 700L
         const val SERIES = 3

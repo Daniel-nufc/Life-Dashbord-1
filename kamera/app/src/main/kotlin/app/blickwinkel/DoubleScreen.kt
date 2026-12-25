@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -102,14 +103,15 @@ internal fun DoubleRoute(
     uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?,
     open: suspend (Context, Uri, Int) -> Darkroom = { c, u, side -> Darkroom.open(c, u, side) },
     load: suspend (Context, Uri) -> Bitmap = { c, u -> PhotoStore.load(c, u, 2000) },
-    save: suspend (Context, Bitmap) -> Unit = { c, b -> PhotoStore.save(c, b) },
+    save: suspend (Context, Bitmap) -> Uri = { c, b -> PhotoStore.save(c, b) },
     toast: (Context, String) -> Unit = { c, text -> Toast.makeText(c, text, Toast.LENGTH_LONG).show() },
     first: Uri? = null, onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     fun say(text: String) = toast(context, text)
     var style by remember { mutableStateOf(DoubleExposure.Style()) }
-    val out = rememberDelivery(uri, toast)
+    val scope = rememberCoroutineScope()
+    val out = rememberDelivery(listOf("Doppelt", uri, edit.encode()), toast)
     var from by remember { mutableStateOf(first) }
     var second by remember { mutableStateOf<RgbImage?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
@@ -162,11 +164,11 @@ internal fun DoubleRoute(
     }
     fun share(app: String?) {
         val make = work(app != null) ?: return
-        out.share { sendPhoto(context, PhotoStore.share(context, make()), app) }
+        out.share(scope) { sendPhoto(context, PhotoStore.share(context, make()), app) }
     }
     fun keep() {
         val make = work(false) ?: return
-        out.save(style to second) { save(context, make()); Errands.SAVED }
+        out.save(style to from) { save(context, make()) }
     }
     DoubleScreen(
         shown, second != null, style,

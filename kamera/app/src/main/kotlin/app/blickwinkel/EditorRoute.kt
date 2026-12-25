@@ -40,6 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private enum class Extra { VIDEO, CAPTION, CAROUSEL, DOUBLE }
@@ -132,8 +134,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
         if (isNew) {
             if (found.isNotEmpty()) {
-                val e = steps.now
-                if (e.look == Look.AUTO && e.palette == null && e.amount == 1f) steps = steps.quiet(e.lookOf(found.first()))
+                steps = steps.quiet { e -> if (e.look == Look.AUTO && e.palette == null && e.amount == 1f) e.lookOf(found.first()) else e }
                 Library.saveEdit(context, uri, steps.now)
                 Library.chosen(context, uri)
             }
@@ -145,7 +146,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     // „Auto“ richtet sich nach dem Erkannten. Fotos, die schon mit dem alten „Auto“ bearbeitet sind, ändern sich nicht von selbst
     LaunchedEffect(ready, edit.look, edit.palette) {
         val seen = ready?.firstNotNullOfOrNull { it.first.mood }
-        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) steps = steps.quiet(edit.copy(mood = seen))
+        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) steps = steps.quiet { if (it.mood == null) it.copy(mood = seen) else it }
     }
     // Auf Knopfdruck: Was steckt noch in diesem Foto?
     var finds by remember(pic, placed) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
@@ -280,8 +281,10 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var making by remember(uri) { mutableStateOf<Extra?>(null) }
     fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
     ResultScreen(
-        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten, doing != null || shown == null,
-        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
+        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
+        // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier
+        busy = doing != null || shown == null || wiping || isNew,
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Filter passt zu: ${it.title}" } },
         onEdit = ::change,
         actions = ResultActions(
             back = onBack,
@@ -296,11 +299,12 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
                 { x, y ->
                     val i = inside
                     val at = ((x - i.left) / i.width).coerceIn(0f, 1f) to ((y - i.top) / i.height).coerceIn(0f, 1f)
-                    steps.now.let { e -> e.original(at.first, at.second, r.width, r.height).let { (u, v) -> change(e.copy(focusX = u, focusY = v, blur = if (e.blur > 0f) e.blur else 0.6f)) } }
+                    steps.now.let { e -> e.original(at.first, at.second, r.width, r.height, tilt).let { (u, v) -> change(e.copy(focusX = u, focusY = v, blur = if (e.blur > 0f) e.blur else 0.6f)) } }
                 }
             },
-            splash = layers?.let(Splash::useful) == true,
-            zones = remember(layers) { layers?.let(ZoneRetoucher::of).orEmpty() },
+            // Was eingeschaltet ist, muss sich auch ausschalten lassen, selbst wenn es zu diesem Foto nicht (mehr) passt
+            splash = layers?.let(Splash::useful) == true || edit.splash > 0f,
+            zones = remember(layers, edit.zones.keys) { (layers?.let(ZoneRetoucher::of).orEmpty() + edit.zones.keys).distinct() },
             lean = tilt?.lean,
             own = OwnFilters(
                 own.map { it to ownPreviews[it] }, learning,
@@ -339,7 +343,11 @@ internal suspend fun export(context: Context, uri: Uri, e: Edit, insta: Boolean,
     val crooked = crooked(PhotoStore.tiltOf(context, uri))
     if (!insta && e.copy(straight = e.straight && crooked, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
     if (share) return PhotoStore.share(context, Darkroom.open(context, uri, 6000, insta).render(e))
-    // Zweimal auf Speichern getippt: eine Kopie genügt
-    if (Library.isSaved(context, uri, e)) return uri
-    return PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e)).also { Library.saved(context, uri, e, it) }
+    // Zweimal auf Speichern getippt, vielleicht nach „Zurück“ und noch mal öffnen: eine Kopie genügt. Der zweite wartet, bis der erste fertig ist
+    return saving.withLock {
+        if (Library.isSaved(context, uri, e)) uri
+        else PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e)).also { Library.saved(context, uri, e, it) }
+    }
 }
+
+private val saving = Mutex()

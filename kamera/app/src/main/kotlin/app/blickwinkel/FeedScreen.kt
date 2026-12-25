@@ -89,8 +89,8 @@ fun FeedScreen(
             looks.forEach { (l, _) -> Option(l.title, l == look) { onLook(l) } }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-            ActionButton("Teilen", Modifier.weight(1f), enabled = ready, onClick = onShare)
             ActionButton(busy ?: "Alle speichern", Modifier.weight(2f), strong = true, enabled = ready, onClick = onSave)
+            ActionButton("Teilen", Modifier.weight(1f), enabled = ready, onClick = onShare)
         }
     }
 }
@@ -98,7 +98,7 @@ fun FeedScreen(
 @Composable
 internal fun FeedRoute(shots: List<Shot>, tools: SeriesTools = SeriesTools(), onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val series = rememberSeries(shots, 520, tools, onBack)
+    val series = rememberSeries(shots, 520, tools, onBack = onBack)
     var order by remember { mutableStateOf(shots.indices.toList()) }
     FeedScreen(
         order.map { series.images[it] }, series.looks, series.look, series.even, series.busy, onLook = series::change, onEven = series::change,

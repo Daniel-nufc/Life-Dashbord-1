@@ -173,14 +173,14 @@ class Composer(private val models: Models) {
     private fun inLight(img: RgbImage, clear: RgbImage, segments: IntArray, found: List<Suggestion>): List<Suggestion> {
         if (clear === img || found.isEmpty()) return found
         val real = plain(img, segments)
-        return found.map { it.copy(exposure = real.exposureFor(it.frame)) }
+        return found.map {
+            // Aufgehellt sieht angeleuchteter Nachthimmel aus wie Abendrot
+            it.copy(exposure = real.exposureFor(it.frame), motif = if (it.motif == Motif.SUNSET) real.motifOf(it.frame) else it.motif)
+        }
     }
 
     /** Nur Licht und Himmel, ohne Motive. */
     private fun plain(img: RgbImage, segments: IntArray) = Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), segments, emptyList())
-
-    /** Leuchtet der Himmel wirklich? Im aufgehellten Bild leuchtet auch ein Nachthimmel. */
-    private fun glow(img: RgbImage, clear: RgbImage, segments: IntArray, scene: Scene) = scene.skyWorth && (clear === img || plain(img, segments).skyWorth)
 
     /** [signs]: Schilder als Motiv. Nur für die Kamera: In der Galerie wären sonst Bildschirmfotos und Zettel lauter Schilder. */
     private fun understand(img: RgbImage, segments: IntArray = models.segment(img), signs: Boolean = false): Scene {
@@ -443,10 +443,8 @@ class Composer(private val models: Models) {
      * Filter passend zu Licht und Motiv. Das Foto kann hochkant oder quer sein.
      */
     fun propose(img: RgbImage, format: Format = Format.POST): List<Proposal> {
-        // Bei wenig Licht sehen die Netze im aufgehellten Bild mehr, siehe [RgbImage.lit]. Der Filter richtet sich nach dem echten
-        val clear = img.lit()
-        val segments = models.segment(clear)
-        val scene = understand(clear, segments)
+        val segments = models.segment(img)
+        val scene = understand(img, segments)
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         class Cut(val x: Float, val y: Float, val zoom: Float) {
             val frame = format.cut(img.width, img.height, x, y, zoom)
@@ -456,13 +454,13 @@ class Composer(private val models: Models) {
         }
         val steps = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
         val all = floatArrayOf(1f, 1.12f, 1.25f, 1.4f, 1.6f, 1.85f).flatMap { z -> steps.flatMap { x -> steps.map { y -> Cut(x, y, z) } } }.distinctBy { it.frame }
-        val marks = models.crops(clear, Frame.FULL, all.map { it.frame })
+        val marks = models.crops(img, Frame.FULL, all.map { it.frame })
         val scores = all.indices.associate { all[it] to CROP_WEIGHT * marks[it] + RULE_WEIGHT * all[it].rule - all[it].broken }
         val wide = all.filter { it.zoom < 1.3f }.maxBy(scores::getValue)
         // Näher dran nur, wenn das Bild dabei nicht schlechter wird
         val close = all.filter { it.zoom > 1.3f && it.frame.overlap(wide.frame) < 0.8f }.maxByOrNull(scores::getValue)?.takeIf { scores.getValue(it) > scores.getValue(wide) - 1.8f } ?: wide
         val traits = traitsOf(img)
-        val mood = moodOf(traits, segments, scene, glow(img, clear, segments, scene))
+        val mood = moodOf(traits, segments, scene)
         return withAuto(looksFor(mood, traits)).mapIndexed { i, (look, amount) ->
             val c = if (i % 2 == 0) wide else close
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
@@ -499,8 +497,8 @@ class Composer(private val models: Models) {
         val all = windows.flatMap { w ->
             val h = min(1440, img.height)
             val view = if (w == Frame.FULL) img else img.resample(w, h * 3 / 4, h)
-            search(view, maxZoom, 3, format, signs = false).list.filter { it.score > FIND_SCORE && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
-                val f = format.crop(s.frame)
+            search(view, maxZoom, 3, Format.CLASSIC, signs = false).list.filter { it.score > FIND_SCORE && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
+                val f = s.frame
                 s to Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height)
             }
         }.sortedByDescending { it.first.score }
@@ -510,10 +508,21 @@ class Composer(private val models: Models) {
             val zoom = max(1f, min(base.width / f.width, base.height / f.height))
             val whole = format.cut(img.width, img.height, 0f, 0f, zoom)
             fun place(center: Float, size: Float) = if (size > 0.999f) 0f else ((center - size / 2) / (1 - size) * 2 - 1).coerceIn(-1f, 1f)
-            val x = place(f.centerX, whole.width)
             val y = place(f.centerY, whole.height)
-            val cut = format.cut(img.width, img.height, x, y, zoom)
+            var x = place(f.centerX, whole.width)
+            var cut = format.cut(img.width, img.height, x, y, zoom)
             if (out.any { it.second.nested(cut) > SAME_PLACE }) continue
+            // Das Quadrat ist breiter als der hochkante Fund. Er bleibt ganz drin, die KIs entscheiden, auf welcher Seite die Luft dazukommt
+            val air = whole.width - f.width
+            if (air > 0.02f) {
+                val at = (0..SIDES).map { i -> place(f.centerX + air * (i / SIDES.toFloat() - 0.5f), whole.width) }.distinct()
+                val cuts = at.map { format.cut(img.width, img.height, it, y, zoom) }
+                val taste = models.taste(img, cuts)
+                val beauty = models.beauty(img, cuts)
+                val best = at.indices.maxBy { TASTE_WEIGHT * taste[it] + BEAUTY_WEIGHT * beauty[it] }
+                x = at[best]
+                cut = cuts[best]
+            }
             val t = traitsOf(img.resample(cut, 300, 400))
             val mood = when (s.motif) {
                 Motif.FOOD -> Mood.FOOD
@@ -548,12 +557,11 @@ class Composer(private val models: Models) {
      * im selben Seitenverhältnis. Das Original kann danach gelöscht werden, darum lieber keinen Vorschlag als einen falschen.
      */
     fun freshen(img: RgbImage): Fresh {
-        val clear = img.lit()
-        val segments = models.segment(clear)
-        val scene = understand(clear, segments)
+        val segments = models.segment(img)
+        val scene = understand(img, segments)
         val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
         val traits = traitsOf(img)
-        val mood = moodOf(traits, segments, scene, glow(img, clear, segments, scene))
+        val mood = moodOf(traits, segments, scene)
 
         val rule0 = rate(Frame.FULL, scene, subject)
         // Was im ganzen Bild noch zu lesen oder ganz zu sehen war, darf der Zuschnitt nicht zerschneiden
@@ -565,11 +573,11 @@ class Composer(private val models: Models) {
             steps.flatMap { x -> steps.map { y -> Fresh.Crop(x, y, z, Frame((1 - size) * (x + 1) / 2, (1 - size) * (y + 1) / 2, size, size)) } }
         }.filter { c -> scene.subjects.all { safe(c.frame, it) } }
             .map { it to rate(it.frame, scene, subject) }.filter { (c, rule) -> rule > rule0 && torn(c.frame, scene.writing) <= torn0 && halved(c.frame, scene.people) <= half0 }
-        val marks = if (best.isEmpty()) FloatArray(1) else models.crops(clear, Frame.FULL, listOf(Frame.FULL) + best.map { it.first.frame })
+        val marks = if (best.isEmpty()) FloatArray(1) else models.crops(img, Frame.FULL, listOf(Frame.FULL) + best.map { it.first.frame })
         // Drei Meinungen müssen passen: die Fotoregeln, das Ausschnitt-Netz und die Gestaltungsnote
         val crop = best.mapIndexed { i, (c, rule) -> c to CROP_WEIGHT * (marks[i + 1] - marks[0]) + RULE_WEIGHT * (rule - rule0) }
             .filterIndexed { i, (_, gain) -> marks[i + 1] > marks[0] && gain > SURE_GAIN }.maxByOrNull { it.second }?.first
-            ?.takeIf { models.beauty(clear, it.frame) > models.beauty(clear, Frame.FULL) - 0.01f }
+            ?.takeIf { models.beauty(img, it.frame) > models.beauty(img, Frame.FULL) - 0.01f }
         return Fresh(withAuto(looksFor(mood, traits)), crop, mood)
     }
 
@@ -601,7 +609,7 @@ class Composer(private val models: Models) {
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))
 
     /** Um welche Art Foto geht es? Hier zählt, was die KI sieht: Ort, Motiv und Licht zusammen. Danach richten sich die Filter. */
-    internal fun moodOf(t: Traits, segments: IntArray, scene: Scene, glow: Boolean = scene.skyWorth): Mood {
+    internal fun moodOf(t: Traits, segments: IntArray, scene: Scene): Mood {
         fun share(classes: Set<Int>) = segments.count { it in classes } / segments.size.toFloat()
         val sky = share(setOf(2))
         val plants = share(PLANTS)
@@ -617,7 +625,7 @@ class Composer(private val models: Models) {
             main?.motif == Motif.FOOD && main.box.area > 0.06f || main?.motif != Motif.DECOR && max(food, share(MEAL)) > 0.12f -> Mood.FOOD
             main?.motif == Motif.FLOWER && main.box.area > 0.04f -> Mood.FLOWER
             inside -> Mood.INDOOR
-            glow && sky > 0.1f -> Mood.GOLDEN
+            scene.skyWorth && sky > 0.1f -> Mood.GOLDEN
             t.mood == Mood.NIGHT -> Mood.NIGHT
             t.mood == Mood.GOLDEN -> Mood.GOLDEN
             plants > 0.25f && t.orange > 0.10f && t.orange > t.plants * 0.28f && sky < 0.45f -> Mood.AUTUMN
@@ -825,6 +833,9 @@ class Composer(private val models: Models) {
 
         /** So viele Lagen, eine weniger als probiert werden, siehe [fit]. */
         const val FIT_STEPS = 10
+
+        /** Ebenso für die Seitenluft in [finds]. */
+        const val SIDES = 4
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */
         const val HALF = 1.5f

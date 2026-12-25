@@ -25,6 +25,12 @@ class CaptionTest {
     }
 
     @Test
+    fun einKurzesWortSprengtKeinPanorama() {
+        val flat = Caption(900, 300, FloatArray(270_000), FloatArray(270_000), FloatArray(270_000) { 0.3f }).place(0.3f, 1)
+        assertTrue(flat.width * 900 / 0.3f <= 0.42f * 300, "so hoch: ${flat.width * 900 / 0.3f}")
+    }
+
+    @Test
     fun farbeHebtSichAb() {
         assertTrue(scene(0.3f, figure).place(4f, 7).white)
         assertFalse(scene(0.95f, figure).place(4f, 7).white)

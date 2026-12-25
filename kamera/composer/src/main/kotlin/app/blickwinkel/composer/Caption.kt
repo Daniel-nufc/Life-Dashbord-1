@@ -22,7 +22,8 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
      */
     fun place(aspect: Float, letters: Int): Spot {
         val n = max(1, letters)
-        var best = Spot(0.5f, 0.2f, 0.9f, true, 0f)
+        // Passt nirgends etwas, etwa ein ganz kurzes Wort auf einem Panorama: so groß, dass es noch ins Bild passt
+        var best = Spot(0.5f, 0.26f, minOf(0.9f, 0.4f * h * aspect / w), true, 0f)
         var top = Float.NEGATIVE_INFINITY
         for (width in floatArrayOf(0.94f, 0.84f, 0.74f, 0.62f, 0.5f, 0.4f, 0.3f, 0.2f)) {
             // Die kleinen nur für kurze Wörter auf breiten Fotos, die sonst nirgends passen

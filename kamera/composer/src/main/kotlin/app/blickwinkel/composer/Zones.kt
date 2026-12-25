@@ -10,10 +10,12 @@ enum class Zone(val title: String) { SUBJECT("Motiv"), BACK("Hintergrund"), SKY(
  * danach entscheidet eine weiche Maske, wie viel davon zu sehen ist.
  * [small]: kleine Fassung des ganzen Fotos, [layers] passt genau dazu.
  */
-class ZoneRetoucher(tunes: Map<Zone, Tune>, small: RgbImage, layers: Layers, private val width: Int, private val height: Int) {
+class ZoneRetoucher(tunes: Map<Zone, Tune>, small: RgbImage, layers: Layers, private val width: Int, private val height: Int, side: Int = maxOf(width, height)) {
     private val sw = small.width
     private val sh = small.height
-    private val parts = tunes.filter { !it.value.neutral }.toSortedMap().mapNotNull { (z, t) -> mask(z, small, layers)?.let { it to Retoucher(t, small, width, height) } }
+    /** Für das Licht im Großen genügt wie beim ganzen Foto eine sehr kleine Fassung, nur die Maske braucht die genauen Kanten. */
+    private val tiny = (256f / maxOf(sw, sh)).let { k -> if (k >= 1f) small else small.resample(Frame.FULL, (sw * k).roundToInt().coerceAtLeast(8), (sh * k).roundToInt().coerceAtLeast(8)) }
+    private val parts = tunes.filter { !it.value.neutral }.toSortedMap().mapNotNull { (z, t) -> mask(z, small, layers)?.let { it to Retoucher(t, tiny, width, height, side) } }
 
     /** Bearbeitet die Zeilen ab [firstRow] direkt im Feld (0xAARRGGBB). */
     fun apply(px: IntArray, firstRow: Int) {

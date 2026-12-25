@@ -65,21 +65,21 @@ internal fun ReelRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?,
         (maker?.reel?.crop?.area ?: 0f) < 0.94f -> "Erst das ganze Bild, dann dein Ausschnitt."
         else -> "Mit einem Ausschnitt fährt die Kamera hinein."
     }
-    val work = rememberFilmWork()
+    val work = rememberFilmWork(uri to edit.encode())
     ReelScreen(
         film, kind, hint, work.part, onKind = { kind = it },
-        onSave = { film?.let { work.save(kind, it) } }, onShare = { film?.let { work.share(kind, it, null) } }, onInstagram = { film?.let { work.share(kind, it, "com.instagram.android") } },
+        onSave = { film?.let { work.save(kind, it) } }, onShare = { film?.let { work.share(scope, kind, it, null) } }, onInstagram = { film?.let { work.share(scope, kind, it, "com.instagram.android") } },
         onBack = onBack,
     )
 }
 
-/** Rechnet Videos und gibt sie weiter. Einmal gerechnet reicht für Speichern und Teilen; [key] sagt, welches gemeint ist. */
-class FilmWork(private val context: Context, private val scope: CoroutineScope) {
+/** Rechnet Videos und gibt sie weiter. Einmal gerechnet reicht für Speichern und Teilen; [key] sagt, welches gemeint ist. Bleibt wie [Delivery] über die Seite hinaus bestehen. */
+class FilmWork(private val context: Context) {
     /** Wie weit das Video ist, 0 bis 1; null = gerade keins. */
     var part by mutableStateOf<Float?>(null)
         private set
     private val files = mutableMapOf<Any, File>()
-    private val saved = mutableSetOf<Any>()
+    private val saved = mutableMapOf<Any, Uri>()
 
     private suspend fun file(key: Any, film: Film): File =
         files[key]?.takeIf { it.exists() } ?: PhotoStore.shareFile(context, "mp4").also { f -> film.write(f) { part = it } }.also { files[key] = it }
@@ -89,21 +89,20 @@ class FilmWork(private val context: Context, private val scope: CoroutineScope) 
         if (part != null) return
         part = 0f
         Errands.run(context, { part = null }) {
-            if (key in saved) Errands.KNOWN
+            if (saved[key]?.let { Gallery.where(context, listOf(it))[it] } == Gallery.Where.GALLERY) Errands.KNOWN
             else {
-                Film.save(context, file(key, film))
-                saved += key
+                saved[key] = Film.save(context, file(key, film))
                 Errands.SAVED
             }
         }
     }
 
-    fun share(key: Any, film: Film, app: String?) {
+    fun share(scope: CoroutineScope, key: Any, film: Film, app: String?) {
         if (part != null) return
         part = 0f
         scope.launch {
             try {
-                Errands.attempt {
+                Errands.attempt(Errands.NOT_SHARED) {
                     sendPhoto(context, PhotoStore.shareUri(context, file(key, film)), app, "video/mp4")
                     null
                 }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
@@ -115,23 +114,23 @@ class FilmWork(private val context: Context, private val scope: CoroutineScope) 
 }
 
 @Composable
-fun rememberFilmWork(): FilmWork {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    return remember { FilmWork(context, scope) }
+fun rememberFilmWork(key: Any): FilmWork {
+    val context = LocalContext.current.applicationContext
+    return remember(key) { Errands.page("Video" to key) { FilmWork(context) } }
 }
 
 /** Ein Video aus mehreren Fotos, jedes mit seiner Bearbeitung und dem Ausschnitt, der hochkant am besten passt. */
 @Composable
 internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, onBack: () -> Unit) {
     val context = LocalContext.current
-    val work = rememberFilmWork()
+    val scope = rememberCoroutineScope()
+    val work = rememberFilmWork(shots.map { it.uri to Library.edit(context, it.uri).encode() })
     var quick by remember { mutableStateOf(false) }
     var ready by remember { mutableIntStateOf(0) }
     val photos by produceState<List<Bitmap>?>(null) {
         val text = Errands.attempt {
             val all = shots.map { s ->
-                val b = Darkroom.open(context, s.uri, 2600).render(Library.edit(context, s.uri), border = false)
+                val b = Darkroom.open(context, s.uri, 2600).render(Library.edit(context, s.uri).copy(stamp = false), border = false)
                 val f = fit(b, Film.WIDTH / Film.HEIGHT.toFloat())
                 withContext(Dispatchers.Default) { PhotoStore.cutOut(b, f, ShowFilm.PHOTO_WIDTH) }.also { ready++ }
             }
@@ -146,7 +145,7 @@ internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame,
     val film = remember(photos, quick) { photos?.let { ShowFilm(it, if (quick) 1.1f else 2f) } }
     FilmScreen(
         "Video aus ${shots.size} Fotos", film, 0.5f, if (film == null) "Ich lege die Fotos zurecht, ${minOf(ready + 1, shots.size)} von ${shots.size}" else "${film.seconds.roundToInt()} Sekunden, hochkant für Story oder Reel", work.part,
-        onSave = { film?.let { work.save(quick, it) } }, onShare = { film?.let { work.share(quick, it, null) } }, onInstagram = { film?.let { work.share(quick, it, "com.instagram.android") } }, onBack = onBack,
+        onSave = { film?.let { work.save(quick, it) } }, onShare = { film?.let { work.share(scope, quick, it, null) } }, onInstagram = { film?.let { work.share(scope, quick, it, "com.instagram.android") } }, onBack = onBack,
     ) {
         Option("Ruhig", !quick) { if (work.part == null) quick = false }
         Option("Zügig", quick) { if (work.part == null) quick = true }

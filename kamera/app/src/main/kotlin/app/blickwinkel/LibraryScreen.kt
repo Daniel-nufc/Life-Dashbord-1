@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Collage
@@ -86,15 +90,15 @@ private fun DrawScope.gridMark() {
 
 /** Was sich mit ausgewählten Fotos machen lässt, und mit wie vielen. Oben entsteht etwas Neues, unten ändert sich etwas an ihnen. */
 enum class Together(val title: String, val count: IntRange) {
-    POST("Beitrag", 2..10), FILM("Video", 2..Show.MOST), COLLAGE("Collage", 2..Collage.MOST), FEED("Feed", 2..Feed.MOST),
+    POST("Karussell", 2..10), FILM("Video", 2..Show.MOST), COLLAGE("Collage", 2..Collage.MOST), FEED("Feed", 2..Feed.MOST),
     LOOK("Gleicher Look", 2..Int.MAX_VALUE), SAVE("Speichern", 1..Int.MAX_VALUE), SHARE("Teilen", 1..Int.MAX_VALUE), DELETE("Löschen", 1..Int.MAX_VALUE),
 }
 
 /** Der Satz über den Knöpfen: was gerade noch fehlt oder zu viel ist. */
 internal fun pickHint(n: Int) = when {
     n == 0 -> "Tippe die Fotos in der Reihenfolge an, in der sie stehen sollen."
-    n == 1 -> "Noch eins, dann geht auch Beitrag, Video, Collage und Feed."
-    n > Together.POST.count.last -> "Beitrag und Video gehen bis ${Together.POST.count.last} Fotos."
+    n == 1 -> "Noch eins, dann geht auch Karussell, Video, Collage und Feed."
+    n > Together.POST.count.last -> "Karussell und Video gehen bis ${Together.POST.count.last} Fotos."
     n > Together.FEED.count.last -> "Der Feed zeigt höchstens ${Together.FEED.count.last} Fotos."
     n > Together.COLLAGE.count.last -> "Eine Collage geht bis ${Together.COLLAGE.count.last} Fotos."
     else -> "Das erste gibt bei „Gleicher Look“ den Ton an."
@@ -127,6 +131,8 @@ fun LibraryScreen(
     onTogether: (Together) -> Unit,
     onTreasures: () -> Unit,
     go: (Place) -> Unit,
+    /** Ändert sich, wenn Vorschaubilder neu entstehen müssen. */
+    version: Int = 0,
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -140,7 +146,7 @@ fun LibraryScreen(
         if (picked == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
             // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
             Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
-            if ((shots?.size ?: 0) > 1) Way("Mehrere zusammen", "Als Beitrag, Video, Collage oder Feed", { gridMark() }) { onPicked(emptyList()) }
+            if ((shots?.size ?: 0) > 1) Way("Mehrere zusammen", "Als Karussell, Video, Collage oder Feed", { gridMark() }) { onPicked(emptyList()) }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(
@@ -160,13 +166,13 @@ fun LibraryScreen(
                     }
                 }
                 items(all, { it.uri.toString() }) { s ->
-                    val image by produceState<Bitmap?>(null, s) { value = thumb(s) }
+                    val image by produceState<Bitmap?>(null, s, version) { value = thumb(s) }
                     val at = picked?.indexOf(s) ?: -1
                     fun tap() { if (busy == null) onPicked(picked.orEmpty().let { p -> if (s in p) p - s else p + s }) }
                     Box(
                         Modifier.aspectRatio(3f / 4).background(Panel).combinedClickable(
                             onClickLabel = if (picked == null) "Öffnen" else "Auswählen", onLongClickLabel = "Auswählen", onLongClick = ::tap,
-                        ) { if (picked == null) onOpen(s) else tap() }.marked(at >= 0),
+                        ) { if (picked == null) onOpen(s) else tap() }.semantics { if (picked != null) { selected = at >= 0; if (at >= 0) stateDescription = "Nummer ${at + 1}" } }.marked(at >= 0),
                         Alignment.Center,
                     ) {
                         image?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -175,6 +181,7 @@ fun LibraryScreen(
                 }
             }
         }
+        if (picked == null && busy != null) Text(busy, Modifier.fillMaxWidth().background(Panel).padding(12.dp), style = Label, color = Yellow, textAlign = TextAlign.Center)
         if (picked == null) NavBar(Place.PHOTOS, go) else TogetherBar(picked.size, busy, onTogether)
     }
 }
@@ -183,7 +190,7 @@ fun LibraryScreen(
 @Composable
 internal fun DeleteDialog(own: Int, imported: Int, onClose: () -> Unit, onDelete: () -> Unit) {
     val what = if (own + imported == 1) "Foto" else "${own + imported} Fotos"
-    val gone = "In den Papierkorb, zusammen mit RAW-Dateien. 30 Tage lang kannst du sie unter „Aufräumen“ zurückholen."
+    val gone = "In den Papierkorb, auch eine RAW-Datei dazu. 30 Tage lang kannst du ${if (own == 1) "es" else "sie"} unter „Aufräumen“ zurückholen."
     val stays = "Aus der Galerie geholte Fotos bleiben dort, nur ihre Bearbeitung hier ist weg."
     AlertDialog(
         onClose,

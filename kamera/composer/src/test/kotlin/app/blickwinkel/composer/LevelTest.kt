@@ -109,10 +109,17 @@ class LevelTest {
     @Test
     fun `von Hand geneigt kommt obendrauf`() {
         val t = Tilt(4f, 9f, 0.5f, 0.7f)
-        assertEquals(6f, t.wanted(straight = true, upright = 0f, by = 2f).roll)
-        assertEquals(-3f, t.wanted(straight = false, upright = 0f, by = -3f).roll)
-        assertEquals(Leveling.MAX_ROLL, t.wanted(straight = true, upright = 0f, by = 90f).roll, "nie weiter als möglich")
-        assertEquals(2f, t.copy(roll = 40f).wanted(straight = true, upright = null, by = 2f).roll, "stark gekippt zählt als gewollt")
-        assertNotNull(Leveling.of(Tilt(0f, 0f, 0.5f, 0.7f).wanted(straight = false, upright = 0f, by = 5f)))
+        assertEquals(2f, t.wanted(straight = true, upright = 0f, by = 2f).roll)
+        assertEquals(3f, t.wanted(straight = false, upright = 0f, by = -3f).roll)
+        assertEquals(-Leveling.MAX_ROLL, t.wanted(straight = true, upright = 0f, by = 90f).roll, "nie weiter als möglich")
+        assertEquals(-2f, t.copy(roll = 40f).wanted(straight = true, upright = null, by = 2f).roll, "stark gekippt zählt als gewollt")
+        // „Im Uhrzeigersinn“ muss auch so aussehen: Die waagerechte Mitte des fertigen Bildes steigt im Original nach rechts an
+        val l = assertNotNull(Leveling.of(Tilt(0f, 0f, 0.5f, 0.7f).wanted(straight = false, upright = 0f, by = 5f)))
+        assertTrue(l.source(0.9f, 0.5f).second < l.source(0.1f, 0.5f).second - 0.03f)
+        for (i in 0..3) {
+            val (u, v) = l.source(if (i == 1 || i == 2) 1f else 0f, if (i > 1) 1f else 0f)
+            assertEquals(l.corners[2 * i], u, 0.001f)
+            assertEquals(l.corners[2 * i + 1], v, 0.001f)
+        }
     }
 }

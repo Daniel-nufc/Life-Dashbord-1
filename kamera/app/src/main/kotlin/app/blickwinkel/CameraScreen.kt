@@ -39,11 +39,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -55,10 +54,11 @@ import androidx.compose.material.icons.rounded.Grid3x3
 import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -94,8 +94,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -328,7 +331,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         ) { hint ->
             val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
             Text(
-                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                hint?.let { hintText(it, ui.tour != null) } ?: "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                 style = Heading, color = color, textAlign = TextAlign.Center,
             )
         }
@@ -343,7 +346,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
 
 @Composable
 private fun TopTool(icon: ImageVector, text: String, label: String, on: Boolean, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) = Column(
-    modifier.fillMaxHeight().clip(Corner).clickable(enabled, onClickLabel = label, onClick = onClick).semantics { contentDescription = label }.graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+    modifier.fillMaxHeight().clip(Corner).clickable(enabled, onClickLabel = label, onClick = onClick).semantics { contentDescription = label; stateDescription = text }.graphicsLayer { alpha = if (enabled) 1f else 0.35f },
     Arrangement.Center, Alignment.CenterHorizontally,
 ) {
     val color = if (on) Yellow else Paper
@@ -431,7 +434,7 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
 
 @Composable
 private fun BigTool(icon: ImageVector, title: String, state: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) = Column(
-    modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title }.padding(vertical = 9.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title; stateDescription = state }.padding(vertical = 9.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Icon(icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(26.dp))
     Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -488,7 +491,7 @@ private fun GhostBar(g: Ghost, adjust: () -> Unit, close: () -> Unit, modifier: 
 private fun GhostSheet(g: Ghost, onGhost: (Ghost?) -> Unit, onDone: () -> Unit, modifier: Modifier) = SheetBox("Vorbild", onDone, modifier) {
     OptionRow {
         GhostStyle.entries.filter { it == GhostStyle.PHOTO || g.person != null }.forEach { m -> Option(m.title, m == g.shown) { onGhost(g.copy(style = m)) } }
-        Option("Spiegeln", g.flip) { onGhost(g.copy(flip = !g.flip)) }
+        Switch("Spiegeln", g.flip) { onGhost(g.copy(flip = !g.flip)) }
     }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Text("Deckkraft", style = Label)
@@ -558,7 +561,7 @@ private fun ProSheet(ui: CameraUi, onPro: (Pro) -> Unit, onDone: () -> Unit, mod
             Option("Helligkeit " + (p.ev?.let { "%+.1f".format(java.util.Locale.GERMANY, it) } ?: "Auto"), knob == ProKnob.EV) { knob = ProKnob.EV }
             if (ui.limits.iso != null) Option("ISO " + (p.iso ?: "Auto"), knob == ProKnob.ISO) { knob = ProKnob.ISO }
             if (ui.limits.time != null) Option("Zeit " + (p.time?.let(::timeText) ?: "Auto"), knob == ProKnob.TIME) { knob = ProKnob.TIME }
-            if (ui.limits.raw) Option("RAW", p.raw) { onPro(p.copy(raw = !p.raw)) }
+            if (ui.limits.raw) Switch("RAW", p.raw) { onPro(p.copy(raw = !p.raw)) }
         }
         // ISO und Zeit verdoppeln sich von Stufe zu Stufe, darum läuft der Regler logarithmisch
         fun log(r: ClosedFloatingPointRange<Float>) = ln(r.start)..ln(r.endInclusive)

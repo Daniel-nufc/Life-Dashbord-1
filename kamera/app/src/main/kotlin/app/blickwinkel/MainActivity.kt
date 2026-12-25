@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -55,6 +56,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Phase
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,8 +67,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.Instant
-import java.time.ZoneId
 
 /** Aus einer anderen App geteilte Bilder: zum Bearbeiten, oder eins als Vorbild für eine Pose. */
 class Shared(val images: List<Uri>, val edit: Boolean)
@@ -92,7 +93,8 @@ class Keys {
 }
 
 class MainActivity : ComponentActivity() {
-    private var shared by mutableStateOf<Shared?>(null)
+    /** Was andere Apps geteilt haben, der Reihe nach: Ein zweites bricht das erste nicht ab. */
+    private val shared = mutableStateListOf<Shared>()
     private val keys = Keys()
 
     override fun onKeyDown(code: Int, event: KeyEvent) = keys.down(code, event.repeatCount) || super.onKeyDown(code, event)
@@ -113,7 +115,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_EDIT -> listOfNotNull(intent.data)
             else -> return
         }
-        if (images.isNotEmpty()) shared = Shared(images, edit = intent.action != Intent.ACTION_SEND || intent.component?.className?.endsWith(".Bearbeiten") == true)
+        if (images.isNotEmpty()) shared += Shared(images, edit = intent.action != Intent.ACTION_SEND || intent.component?.className?.endsWith(".Bearbeiten") == true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +127,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(black, black)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
-            BlickwinkelTheme { Root(shared, keys) { shared = null } }
+            BlickwinkelTheme { Root(shared.firstOrNull(), keys) { shared.removeAt(0) } }
         }
     }
 }
@@ -220,20 +222,20 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var count by remember { mutableIntStateOf(0) }
     var counting by remember { mutableStateOf<Job?>(null) }
     fun take() {
-        androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        engine.shoot { if (onward) engine.restart() else open = it }
+        // Die Bestätigung in der Hand nur, wenn wirklich eins entsteht
+        if (engine.shoot { if (onward) engine.restart() else open = it }) androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
     fun stopCounting() {
         counting?.cancel()
         counting = null
         count = 0
-        engine.holding = false
+        engine.hold(false)
     }
     /** Auslöser gedrückt, auf dem Bildschirm oder mit der Lautstärketaste. Mit Timer startet er erst das Zählen, ein zweiter Druck bricht ab. */
     fun press() {
         if (counting != null) return stopCounting()
         if (timer == 0 || engine.capturing) return take()
-        engine.holding = true
+        engine.hold(true)
         counting = scope.launch {
             for (n in timer downTo 1) {
                 count = n
@@ -314,6 +316,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (s.edit) {
             page = null
             long = false
+            digging = false
             place = Place.PHOTOS
             val all = s.images.mapNotNull { uri ->
                 try {
@@ -340,6 +343,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     if (uri != null) {
         ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders) {
             open = null
+            // Vielleicht wurde das Foto gerade gelöscht
+            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
             engine.restart()
         }
         return
@@ -354,7 +359,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                     try {
                         // Das beste gleich zum Bearbeiten öffnen, die anderen liegen unter „Fotos“
                         open = engine.keepPicks(chosen).firstOrNull()
-                        if (chosen.size > 1) Toast.makeText(context, "Die anderen findest du unter „Fotos“", Toast.LENGTH_LONG).show()
+                        if (chosen.size > 1) Toast.makeText(context, if (chosen.size == 2) "Das andere findest du unter „Fotos“" else "Die anderen findest du unter „Fotos“", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) {
                         Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
                     } finally {
@@ -417,7 +422,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     if (place == Place.PHOTOS) {
         if (digging) TreasuresRoute(engine::treasure, { open = it }) { digging = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, { open = it }, { digging = true }, ::go) }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, ::go) }
         return
     }
 

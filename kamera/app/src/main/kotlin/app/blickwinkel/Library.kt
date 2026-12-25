@@ -4,11 +4,15 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
+import android.util.Log
+import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Palette
-import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -19,8 +23,8 @@ data class Shot(val uri: Uri, val time: Long, val imported: Boolean)
 
 /** Alle Fotos dieser App samt Bearbeitung. Die Bilder selbst liegen in der Galerie, hier stehen nur Adresse und Einstellungen. */
 object Library {
-    /** Aufnahmen heißen nach Datum und Uhrzeit; gespeicherte Bearbeitungen haben einen anderen Namen. */
-    private val ORIGINAL = Regex("""Blickwinkel_\d{8}_\d{6}.*\.jpe?g""", RegexOption.IGNORE_CASE)
+    /** Aufnahmen heißen nach Datum und Uhrzeit, auch beim Aufräumen überarbeitete; gespeicherte Bearbeitungen haben einen anderen Namen. */
+    private val ORIGINAL = Regex("""Blickwinkel_\d{8}_\d{6}.*\.(jpe?g|heic)""", RegexOption.IGNORE_CASE)
 
     private fun prefs(context: Context) = context.getSharedPreferences("library", Context.MODE_PRIVATE)
 
@@ -68,14 +72,18 @@ object Library {
 
     fun chosen(context: Context, uri: Uri) = prefs(context).edit().putBoolean(CHOSEN + uri, true).apply()
 
-    /** Diese Fassung liegt jetzt als fertiges Foto in der Galerie. */
-    fun saved(context: Context, uri: Uri, edit: Edit, file: Uri) = prefs(context).edit().putString(SAVED + uri, "$file\n${edit.encode()}").apply()
+    /** Diese Fassung liegt jetzt als fertiges Foto in der Galerie. Abwechselnd Adresse und Bearbeitung, die neueste zuerst. */
+    fun saved(context: Context, uri: Uri, edit: Edit, file: Uri) =
+        prefs(context).edit().putString(SAVED + uri, (listOf(file.toString(), edit.encode()) + versions(context, uri).take(VERSIONS - 1).flatMap { (f, e) -> listOf(f, e) }).joinToString("\n")).apply()
+
+    private fun versions(context: Context, uri: Uri): List<Pair<String, String>> = prefs(context).getString(SAVED + uri, null).orEmpty().lines().chunked(2).filter { it.size == 2 }.map { (f, e) -> f to e }
 
     /** Liegt genau diese Fassung schon in der Galerie? */
     suspend fun isSaved(context: Context, uri: Uri, edit: Edit): Boolean = withContext(Dispatchers.IO) {
-        val (file, old) = prefs(context).getString(SAVED + uri, null)?.split("\n", limit = 2)?.takeIf { it.size == 2 } ?: return@withContext false
+        val now = Edit.decode(edit.encode())!!
+        val files = versions(context, uri).filter { (_, e) -> Edit.decode(e)?.same(now) == true }.map { Uri.parse(it.first) }
         // In den Papierkorb geschoben oder gelöscht zählt nicht mehr
-        Edit.decode(old)?.same(Edit.decode(edit.encode())!!) == true && Uri.parse(file).let { Gallery.where(context, listOf(it))[it] == Gallery.Where.GALLERY }
+        files.isNotEmpty() && Gallery.where(context, files).containsValue(Gallery.Where.GALLERY)
     }
 
     /** Foto aus der Galerie dazunehmen; die Leseerlaubnis bleibt auch nach einem Neustart. */
@@ -96,18 +104,44 @@ object Library {
      * die aus der Galerie, wenn die App sie lesen darf, sonst eine Kopie, denn die Leseerlaubnis der anderen App ist nur geliehen.
      */
     suspend fun adopt(context: Context, uri: Uri): Uri {
-        val known = uri.authority == MediaStore.AUTHORITY && uri.lastPathSegment?.toLongOrNull() != null && Gallery.access(context) == Gallery.Access.ALL
+        val number = uri.takeIf { it.authority == MediaStore.AUTHORITY }?.lastPathSegment?.toLongOrNull()
+        // Eine eigene Aufnahme steht schon in der Bibliothek, ist immer lesbar und behält ihre Bearbeitung
+        if (number != null) all(context).find { !it.imported && it.uri.lastPathSegment == number.toString() }?.let { return it.uri }
+        val known = number != null && Gallery.access(context) == Gallery.Access.ALL
         val kept = known || runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
-        val at = if (kept) uri else PhotoStore.adopt(context, uri)
-        // Eine eigene Aufnahme steht schon in der Bibliothek und behält ihre Bearbeitung
+        val at = if (kept) uri else copyOf(context, uri)
         if (kept && all(context).none { it.uri == at }) import(context, at)
         welcome(context, at)
         return at
     }
 
+    /** Dasselbe Bild noch einmal geteilt: Es gibt schon eine Kopie. Verglichen wird der Inhalt, denn manche Apps teilen alles unter derselben Adresse. */
+    private suspend fun copyOf(context: Context, uri: Uri): Uri {
+        val key = Print.whole(context, uri)?.let { COPY + it }
+        val old = key?.let { prefs(context).getString(it, null) }?.let(Uri::parse)
+        if (old != null && Gallery.where(context, listOf(old))[old] == Gallery.Where.GALLERY) return old
+        return PhotoStore.adopt(context, uri).also { if (key != null) prefs(context).edit().putString(key, it.toString()).apply() }
+    }
+
+    /** Rechnet die Karte (nah, fern, Motiv, Himmel) für ein Foto, das noch nie im Editor war, oder eine alte ohne Himmel. */
+    suspend fun learnLayers(context: Context, uri: Uri, depth: suspend (Bitmap) -> Layers?) {
+        try {
+            val spots = edit(context, uri).spots
+            withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) }?.let { if (it.subject != null && it.sky != null) return }
+            val raw = PhotoStore.load(context, uri, 1600)
+            depth(withContext(Dispatchers.IO) { PatchStore.apply(context, uri, raw, spots) })?.let { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // Dann bleibt der Effekt bei diesem Foto weg
+            Log.w("Blickwinkel", "Karte", e)
+        }
+    }
+
     /** Alle [to] sehen danach aus wie [from]. */
     fun copyLook(context: Context, from: Uri, to: List<Uri>) {
         val model = edit(context, from)
+        // Auch das Vorbild steht jetzt fest: Sonst bekäme es beim ersten Öffnen noch einen anderen Filter
+        chosen(context, from)
         for (uri in to) {
             saveEdit(context, uri, edit(context, uri).colorsOf(model))
             chosen(context, uri)
@@ -124,7 +158,8 @@ object Library {
     suspend fun remove(context: Context, shots: List<Shot>): List<Gallery.Gone> = withContext(Dispatchers.IO) {
         for (s in shots.filter { it.imported }) {
             runCatching { context.contentResolver.releasePersistableUriPermission(s.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            forget(context, s.uri)
+            // Seine Schieflage bleibt gemerkt: Die Schätze richten es damit gerade
+            forget(context, s.uri, tilt = false)
         }
         val files = shots.filter { !it.imported }.flatMap { files(context, it.uri) }
         val asked = files.filter { f ->
@@ -148,9 +183,9 @@ object Library {
         return listOf(photo) + raw.orEmpty()
     }
 
-    private fun forget(context: Context, uri: Uri) {
+    private fun forget(context: Context, uri: Uri, tilt: Boolean = true) {
         prefs(context).edit().apply { for (k in listOf(IMPORT, EDIT, CHOSEN, SAVED, MODEL)) remove(k + uri) }.apply()
-        PhotoStore.forgetTilt(context, uri)
+        if (tilt) PhotoStore.forgetTilt(context, uri)
         DepthStore.forget(context, uri)
         PatchStore.forget(context, uri)
     }
@@ -175,6 +210,8 @@ object Library {
     private const val EDIT = "edit:"
     private const val CHOSEN = "chosen:"
     private const val SAVED = "saved:"
+    private const val VERSIONS = 8
+    private const val COPY = "copy:"
     private const val MODEL = "model:"
     private const val IMPORT = "import:"
 }

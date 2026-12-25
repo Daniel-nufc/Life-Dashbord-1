@@ -134,7 +134,7 @@ class CleanupTest {
         val decided = mutableListOf<Boolean>()
         rule.show { ReviseScreen(ui, ReviseActions(edit = { ui = ui.copy(edit = it) }, decide = { decided += it })) }
         shot("41_vergleich")
-        rule.onNodeWithText("Passend für: Himmel").assertExists()
+        rule.onNodeWithText("Filter passt zu: Himmel").assertExists()
         fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.left
         assertTrue("Auto steht vorne", left("Auto") < left("Herbst"))
         rule.onNodeWithText("Noir").performScrollTo().performClick()
@@ -162,12 +162,12 @@ class CleanupTest {
         shot("42_papierkorb")
         rule.onNodeWithText("Alles endgültig löschen, 100 MB frei").performClick()
         assertEquals(1, emptied)
-        rule.onNodeWithText("Alles wiederherstellen").performClick()
+        rule.onNodeWithText("Alles zurückholen").performClick()
         // Nur ein Foto antippen: Solange etwas gewählt ist, lässt sich nicht alles löschen
         rule.onNodeWithContentDescription("Im Papierkorb, 96 MB").performClick()
         rule.onNodeWithText("Alles endgültig löschen, 100 MB frei").assertIsNotEnabled()
         shot("42_papierkorb_wahl")
-        rule.onNodeWithText("1 wiederherstellen").performClick()
+        rule.onNodeWithText("1 zurückholen").performClick()
         assertEquals(listOf(all, listOf(all[1])), back)
     }
 

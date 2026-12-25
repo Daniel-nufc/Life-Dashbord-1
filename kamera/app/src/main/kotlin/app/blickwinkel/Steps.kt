@@ -12,8 +12,8 @@ data class Steps(val now: Edit, val past: List<Edit> = emptyList(), val future: 
         else -> Steps(e, (past + now).takeLast(MOST), at = time)
     }
 
-    /** Änderung der App selbst, etwa der erste Filter: Dafür gibt es keinen eigenen Schritt. */
-    fun quiet(e: Edit) = copy(now = e)
+    /** Änderung der App selbst, etwa der erste Filter: Dafür gibt es keinen eigenen Schritt, sie gilt für alle. „Rückgängig“ nähme sie sonst mit weg. */
+    fun quiet(change: (Edit) -> Edit) = copy(now = change(now), past = past.map(change), future = future.map(change))
 
     fun back() = if (past.isEmpty()) this else Steps(past.last(), past.dropLast(1), listOf(now) + future)
     fun forth() = if (future.isEmpty()) this else Steps(future.first(), past + now, future.drop(1))

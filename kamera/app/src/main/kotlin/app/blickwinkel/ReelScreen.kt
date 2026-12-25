@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,7 +75,7 @@ fun FilmScreen(
         }
         Text(
             if (part != null) "Ich rechne das Video … ${(100 * part).roundToInt()} %" else hint,
-            Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 16.dp), style = Label, color = Soft, maxLines = 1,
+            Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(horizontal = 16.dp), style = Label, color = Soft,
         )
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
             val m = Modifier.weight(1f)

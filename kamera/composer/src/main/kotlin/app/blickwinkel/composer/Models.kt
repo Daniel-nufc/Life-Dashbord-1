@@ -264,17 +264,17 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      */
     fun believe(img: RgbImage, found: List<Detection>, words: List<Detection>): List<Detection> {
         val doubted = found.filter { it.motif in DOUBTED && words.none { w -> w.motif == it.motif } }
-        // Die größten vier zeigen genug: Ist keins davon echt, sind es die kleineren auch nicht
-        val real = doubted.sortedByDescending { it.box.area }.take(4).firstOrNull { d ->
+        // Jede Art für sich: Falsches Essen sagt nichts über den Vogel daneben. Die größten vier zeigen genug, ist keins davon echt, sind es die kleineren auch nicht
+        val real = doubted.groupBy { it.motif }.filterValues { all -> all.sortedByDescending { it.box.area }.take(4).any { d ->
             floatArrayOf(1.6f, 3f).any { k ->
                 val f = Frame.centered(d.box.centerX, d.box.centerY, (k * maxOf(d.box.width, d.box.height)).coerceIn(0.12f, 1f))
                 spotOnce(img.resample(f, SPOT_SIZE, SPOT_SIZE)).any { w ->
                     w.motif == d.motif && w.score >= BELIEVE && abs(f.left + w.box.centerX * f.width - d.box.centerX) < 0.3f * f.width && abs(f.top + w.box.centerY * f.height - d.box.centerY) < 0.3f * f.height
                 }
             }
-        }
+        } }.keys
         // Ist eines echt, sind es die anderen daneben wohl auch: eine Herde
-        return found.filter { it !in doubted || it.motif == real?.motif }
+        return found.filter { it !in doubted || it.motif in real }
     }
 
     private fun confirm(img: RgbImage, h: Detection): Detection? {

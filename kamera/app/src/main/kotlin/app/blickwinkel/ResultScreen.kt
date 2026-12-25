@@ -58,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -103,7 +104,7 @@ import app.blickwinkel.composer.Zone
 import kotlinx.coroutines.delay
 
 private enum class Tab(val title: String, val icon: ImageVector) {
-    READY("Ideen", Icons.Rounded.Lightbulb), LOOK("Filter", Icons.Rounded.FilterBAndW), TUNE("Regler", Icons.Rounded.Tune), CROP("Schnitt", Icons.Rounded.Crop),
+    READY("Ideen", Icons.Rounded.Lightbulb), LOOK("Filter", Icons.Rounded.FilterBAndW), TUNE("Regler", Icons.Rounded.Tune), CROP("Zuschnitt", Icons.Rounded.Crop),
     CLEAN("Putzen", Icons.Rounded.AutoFixHigh), EFFECT("Effekte", Icons.Rounded.Grain), BORDER("Rahmen", Icons.Rounded.FilterFrames)
 }
 
@@ -176,6 +177,7 @@ fun ResultScreen(
     var more by remember { mutableStateOf(false) }
     var lens by remember { mutableStateOf(true) }
     var brush by remember { mutableFloatStateOf(0.35f) }
+    val wiper = remember { Wiper() }
     val focusing = tab == Tab.EFFECT && lens && actions.focus != null
     val done = !busy && photo != null
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -189,14 +191,14 @@ fun ResultScreen(
         }
         val hint = when {
             tab == Tab.CROP && edit.format == Format.STORY && edit.border == Border.NONE -> "Oben und unten liegt bei Instagram Text darüber"
-            tab == Tab.CROP -> "Ziehen und zoomen"
+            tab == Tab.CROP -> if (edit.format == null && edit.cropZoom == 1f) "Mit zwei Fingern näher ran" else "Ziehen und zoomen"
             tab == Tab.CLEAN -> "Mit zwei Fingern näher ran"
             focusing -> "Tipp an, was scharf sein soll"
             else -> note
         }
         Box(Modifier.weight(1f)) {
             if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.fillMaxSize())
-            else PhotoArea(photo, before, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
+            else PhotoArea(photo, before, wiper, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
             Hint(hint, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.fillMaxWidth().height(176.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.15f)), Arrangement.Center) {
@@ -277,24 +279,21 @@ private fun MoreDialog(actions: ResultActions, onClose: () -> Unit) = AlertDialo
     },
 )
 
+/** Der Vorher-Nachher-Wischer: zeigt beim Öffnen einmal kurz, was sich getan hat, und wartet dann links am Rand. */
+@Stable
+private class Wiper {
+    var split by mutableFloatStateOf(0f)
+    var shown by mutableStateOf(false)
+}
+
 @Composable
-private fun PhotoArea(photo: Bitmap?, before: Bitmap?, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
-    // Zeigt beim Öffnen einmal kurz, was sich getan hat, und wartet dann links am Rand
-    var split by remember { mutableFloatStateOf(0f) }
-    var shown by remember { mutableStateOf(false) }
+private fun PhotoArea(photo: Bitmap?, before: Bitmap?, wiper: Wiper, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
     val now by rememberUpdatedState(edit)
     val change by rememberUpdatedState(onEdit)
     Box(
         modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(cropping) {
             if (cropping) detectTransformGestures { _, pan, zoom, _ ->
-                val e = now
-                change(
-                    e.copy(
-                        cropZoom = (e.cropZoom * zoom).coerceIn(1f, Edit.MAX_CROP_ZOOM),
-                        cropX = (e.cropX - 2.5f * pan.x / size.width).coerceIn(-1f, 1f),
-                        cropY = (e.cropY - 2.5f * pan.y / size.height).coerceIn(-1f, 1f),
-                    ),
-                )
+                change(now.moved(-2.5f * pan.x / size.width, -2.5f * pan.y / size.height, zoom, before?.width ?: 3, before?.height ?: 4))
             }
         },
         contentAlignment = Alignment.Center,
@@ -302,13 +301,18 @@ private fun PhotoArea(photo: Bitmap?, before: Bitmap?, edit: Edit, cropping: Boo
         // Ohne Filter und Regler gibt es nichts zu vergleichen
         val changed = !edit.plain || !edit.tune.neutral || edit.zones.isNotEmpty() || edit.blur > 0f || edit.air != null || edit.splash > 0f
         LaunchedEffect(photo != null && before != null && changed && !cropping) {
-            if (photo == null || before == null || !changed || cropping || shown) return@LaunchedEffect
-            shown = true
-            animate(1f, 0f, animationSpec = tween(1100, delayMillis = 350)) { v, _ -> split = v }
+            if (photo == null || before == null || !changed || cropping || wiper.shown) return@LaunchedEffect
+            wiper.shown = true
+            try {
+                animate(1f, 0f, animationSpec = tween(1100, delayMillis = 350)) { v, _ -> wiper.split = v }
+            } finally {
+                // Unterbrochen, etwa durch einen anderen Reiter: „Vorher“ darf nicht liegen bleiben
+                wiper.split = 0f
+            }
         }
         if (photo == null) CircularProgressIndicator(color = Yellow)
         else if (focus != null) FocusPicker(photo, focus)
-        else if (before != null && changed && !cropping) Compare(before, photo, split) { split = it }
+        else if (before != null && changed && !cropping) Compare(before, photo, wiper.split) { wiper.split = it }
         else Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize().then(if (cropping && edit.format == Format.STORY && edit.border == Border.NONE) Modifier.storyEdges(photo) else Modifier), contentScale = ContentScale.Fit)
     }
 }

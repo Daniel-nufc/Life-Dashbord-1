@@ -128,20 +128,20 @@ object PhotoStore {
     }
 
     /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
-    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null, mood: Mood? = null): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette, mood) }
+    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null, mood: Mood? = null, side: Int = max(src.width, src.height)): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette, mood, side) }
 
     suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = striped(src) { px, y -> dev.apply(px, y, amount) }
 
     /** Eigene Regler: Licht, Farbe und Effekte. */
-    suspend fun retouch(src: Bitmap, tune: Tune): Bitmap {
+    suspend fun retouch(src: Bitmap, tune: Tune, side: Int = max(src.width, src.height)): Bitmap {
         if (tune.neutral) return src
-        val r = withContext(Dispatchers.Default) { Retoucher(tune, small(src), src.width, src.height) }
+        val r = withContext(Dispatchers.Default) { Retoucher(tune, small(src), src.width, src.height, side) }
         return striped(src) { px, y -> r.apply(px, y) }
     }
 
     /** Eigene Regler für Motiv, Hintergrund und Himmel; [layers] passt schon genau zu [src]. */
-    suspend fun zones(src: Bitmap, layers: Layers, zones: Map<Zone, Tune>): Bitmap {
-        val r = withContext(Dispatchers.Default) { ZoneRetoucher(zones, small(src, 1280), layers, src.width, src.height) }
+    suspend fun zones(src: Bitmap, layers: Layers, zones: Map<Zone, Tune>, side: Int = max(src.width, src.height)): Bitmap {
+        val r = withContext(Dispatchers.Default) { ZoneRetoucher(zones, small(src, 1280), layers, src.width, src.height, side) }
         return striped(src) { px, y -> r.apply(px, y) }
     }
 
@@ -258,7 +258,10 @@ object PhotoStore {
         if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood), amount)
 
     /** Stellt das Foto so gerade, wie es in der Bearbeitung steht. */
-    suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, (tilt ?: Tilt.unknown(src.width, src.height)).wanted(e.straight, e.upright, if (e.flip) -e.tilt else e.tilt))
+    suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, lying(src.width, src.height, tilt, e))
+
+    /** Was an der Lage auszugleichen ist, für ein unbearbeitetes Foto dieser Größe. */
+    fun lying(width: Int, height: Int, tilt: Tilt?, e: Edit): Tilt = (tilt ?: Tilt.unknown(width, height)).wanted(e.straight, e.upright, if (e.flip) -e.tilt else e.tilt)
 
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
     suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {
@@ -473,10 +476,7 @@ object PhotoStore {
         }
     }
 
-    suspend fun saveAll(context: Context, pages: List<Bitmap>) {
-        val name = "Blickwinkel_Karussell_${System.currentTimeMillis()}"
-        pages.forEachIndexed { i, b -> insert(context, "${name}_${i + 1}") { check(b.compress(Bitmap.CompressFormat.JPEG, 95, it)) } }
-    }
+    suspend fun savePage(context: Context, b: Bitmap, name: String): Uri = insert(context, name) { check(b.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
 
     /** Neue Datei zum Weiterreichen. Eine Stunde aufheben, denn die andere App liest vielleicht noch. */
     fun shareFile(context: Context, ending: String): File {

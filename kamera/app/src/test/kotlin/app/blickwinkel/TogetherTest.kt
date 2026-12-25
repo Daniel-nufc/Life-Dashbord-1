@@ -96,7 +96,7 @@ class TogetherTest {
                 asked += r
                 val own = b.width / b.height.toFloat()
                 if (own > r) Frame((1 - r / own) / 2, 0f, r / own, 1f) else Frame(0f, (1 - own / r) / 2, 1f, own / r)
-            }, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, info) }, { _, b -> saved += b }, { _, t -> said = t })) {}
+            }, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, info) }, { _, b -> saved += b; Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t })) {}
         }
         ready()
         shot("90_beitrag")
@@ -181,7 +181,7 @@ class TogetherTest {
         var picked by mutableStateOf<List<Shot>?>(null)
         rule.show {
             when (page) {
-                0 -> ResultScreen(photo, photo, emptyMap(), proposals, Edit(), true, false, "Erkannt: Himmel", {}, ResultActions(lean = 8f, delete = {}, zones = Zone.entries))
+                0 -> ResultScreen(photo, photo, emptyMap(), proposals, Edit(), true, false, "Filter passt zu: Himmel", {}, ResultActions(lean = 8f, delete = {}, zones = Zone.entries))
                 1 -> LibraryScreen(shots, { small }, picked, { picked = it }, null, {}, {}, {}, {}, {})
                 2 -> CameraScreen(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f), CameraActions(gold = { "In 2 Std 10 Min, ab 14:43" })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 3 -> SortScreen(SortUi(Gallery.Access.ALL, rest = List(5) { media }, total = 4210), { photo }, { false }, SortActions())
@@ -191,7 +191,7 @@ class TogetherTest {
             }
         }
         shot("g0_editor")
-        for (t in listOf("Regler", "Schnitt", "Putzen", "Effekte", "Rahmen")) {
+        for (t in listOf("Regler", "Zuschnitt", "Putzen", "Effekte", "Rahmen")) {
             rule.onNodeWithText(t).performClick()
             shot("g0_${t.lowercase()}")
         }

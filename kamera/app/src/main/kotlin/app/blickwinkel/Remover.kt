@@ -28,6 +28,8 @@ fun rememberRemover(onDone: () -> Unit): Remover {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         val all = waiting
         waiting = emptyList()
+        // Wurde die App dazwischen beendet, bleibt es notiert, und „Aufräumen“ sieht beim nächsten Öffnen nach
+        if (all.isNotEmpty() || r.resultCode != Activity.RESULT_OK) Gallery.pending(context, emptyList())
         if (r.resultCode == Activity.RESULT_OK) scope.launch {
             val stuck = Gallery.stuck(context, all)
             Gallery.trashed(context, all.filter { it.uri !in stuck })
@@ -41,9 +43,11 @@ fun rememberRemover(onDone: () -> Unit): Remover {
                 if (shots.any { s -> rest.none { it.uri == s.uri } }) done()
                 if (rest.isNotEmpty()) try {
                     waiting = rest
+                    Gallery.pending(context, rest)
                     ask.launch(IntentSenderRequest.Builder(Gallery.askTrash(context, rest).intentSender).build())
                 } catch (e: Exception) {
                     waiting = emptyList()
+                    Gallery.pending(context, emptyList())
                     Toast.makeText(context, "Das ließ sich nicht löschen.", Toast.LENGTH_LONG).show()
                 }
             }

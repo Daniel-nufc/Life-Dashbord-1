@@ -65,7 +65,11 @@ class LogicTest {
         assertTrue(t.to(a, 10_000L + 16 * 101).past.isEmpty())
         // Direkt nach „Rückgängig“ zählt die nächste Änderung als eigener Schritt
         assertEquals(2, Steps(a).to(b, 0).to(c, 5_000).back().to(d, 5_100).past.size)
-        assertTrue("Der erste Filter der App ist kein Schritt", Steps(a).quiet(b).past.isEmpty())
+        assertTrue("Der erste Filter der App ist kein Schritt", Steps(a).quiet { b }.past.isEmpty())
+        // Kommt er erst nach dem ersten Schritt von Hand, darf „Rückgängig“ ihn nicht mitnehmen
+        val late = Steps(a).to(a.copy(tilt = 2f), 0).quiet { it.copy(look = Look.GOLD) }
+        assertEquals(Look.GOLD to 2f, late.now.look to late.now.tilt)
+        assertEquals(b, late.back().now)
         var many = Steps(a)
         for (i in 1..200) many = many.to(a.copy(amount = i / 300f), i * 1000L)
         assertTrue(many.past.size in 40..80)
@@ -135,7 +139,7 @@ class LogicTest {
     @Test
     fun auswahlHinweise() {
         assertTrue("Noch eins" in pickHint(1))
-        assertTrue("Collage" in pickHint(5) && "Feed" in pickHint(10) && "Beitrag" in pickHint(11))
+        assertTrue("Collage" in pickHint(5) && "Feed" in pickHint(10) && "Karussell" in pickHint(11))
         assertTrue(Together.entries.all { it.count.first in 1..2 && it.count.last >= 4 })
     }
 
@@ -153,7 +157,7 @@ class LogicTest {
         Library.copyLook(context, uri(1), listOf(uri(2), uri(3)))
         assertEquals(Edit(look = Look.KINO, amount = 0.7f, format = Format.SQUARE), Library.edit(context, uri(2)))
         assertEquals(Look.KINO, Library.edit(context, uri(3)).look)
-        assertFalse("Die App sucht sich keinen anderen Filter mehr aus", Library.isNew(context, uri(3)))
+        assertFalse("Die App sucht sich keinen anderen Filter mehr aus", Library.isNew(context, uri(3)) || Library.isNew(context, uri(1)))
         // Aus der Galerie geholt: Beim Entfernen verschwindet nur die Bearbeitung, das Foto bleibt liegen
         val shot = Shot(uri(2), 0L, true)
         assertTrue(runBlocking { Library.remove(context, listOf(shot)) }.isEmpty())
@@ -165,13 +169,104 @@ class LogicTest {
     }
 
     @Test
+    fun geteiltesUndGespeichertesWirdWiedererkannt() = runBlocking {
+        val dir = File(context.cacheDir, "teil").apply { mkdirs() }
+        val gallery = FakeGallery()
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        shadowOf(activity.application).grantPermissions(*Gallery.permissions)
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, gallery.apply { attachInfo(activity, ProviderInfo().apply { authority = MediaStore.AUTHORITY }) })
+        fun uri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        for (i in 1L..3L) gallery.items += FakeGallery.Item(i, File(dir, "Blickwinkel_2026122${i}_101500.jpg").apply { writeText("x$i") }, "Pictures/Blickwinkel/", 1_790_000_000_000 + i)
+        // Eine eigene Aufnahme, geteilt aus der Samsung-Galerie: keine Kopie, nichts wird verändert
+        assertEquals(uri(1), Library.adopt(context, Uri.parse("content://media/external_primary/images/media/1")))
+        assertEquals(Edit(), Library.edit(context, uri(1)))
+        assertEquals(3, Library.all(context).size)
+        // Jede gespeicherte Fassung zählt, nicht nur die letzte
+        val gold = Edit(look = Look.GOLD)
+        val noir = Edit(look = Look.NOIR)
+        Library.saved(context, uri(1), gold, uri(2))
+        Library.saved(context, uri(1), noir, uri(3))
+        assertTrue(Library.isSaved(context, uri(1), gold) && Library.isSaved(context, uri(1), noir))
+        assertFalse(Library.isSaved(context, uri(1), Edit(look = Look.KINO)))
+        gallery.items.first { it.id == 2L }.trashed = true
+        assertFalse("im Papierkorb zählt nicht", Library.isSaved(context, uri(1), gold))
+        assertTrue(Library.isSaved(context, uri(1), noir))
+    }
+
+    @Test
+    fun drehenUndSpiegelnBehaltenDenAusschnitt() = runBlocking {
+        // Ein buntes Bild: Jede Stelle hat ihre eigene Farbe
+        val b = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 160) for (x in 0 until 120) b.setPixel(x, y, Color.rgb(2 * x, y, 90))
+        val e = Edit(cropZoom = 2f, cropX = 0.6f, cropY = -0.4f)
+        val cut = PhotoStore.cut(b, e)
+        fun same(a: Bitmap, c: Bitmap) = a.width == c.width && a.height == c.height && (0 until 25).all { i ->
+            val x = (i % 5) * (a.width - 1) / 4
+            val y = i / 5 * (a.height - 1) / 4
+            listOf<(Int) -> Int>(Color::red, Color::green).all { kotlin.math.abs(it(a.getPixel(x, y)) - it(c.getPixel(x, y))) <= 5 }
+        }
+        fun with(m: android.graphics.Matrix, s: Bitmap) = Bitmap.createBitmap(s, 0, 0, s.width, s.height, m, true)
+        val mirror = android.graphics.Matrix().apply { postScale(-1f, 1f) }
+        val right = android.graphics.Matrix().apply { postRotate(90f) }
+        assertTrue("gespiegelt", same(with(mirror, cut), PhotoStore.cut(b, e.mirrored())))
+        assertTrue("gedreht", same(with(right, cut), PhotoStore.cut(b, e.turned())))
+        assertTrue("erst gespiegelt, dann gedreht", same(with(right, with(mirror, cut)), PhotoStore.cut(b, e.mirrored().turned())))
+        assertEquals(e, e.mirrored().mirrored())
+        assertEquals(e, e.turned().turned().turned().turned())
+    }
+
+    @Test
+    fun ausschnittWandertNurWoPlatzIst() {
+        val e = Edit()
+        assertEquals("Ganz und ohne Zoom gibt es nichts zu schieben", e, e.moved(0.5f, 0.5f, 1f, 300, 400))
+        val sq = Edit(format = Format.SQUARE).moved(0.5f, 0.3f, 1f, 300, 400)
+        assertEquals("beim Quadrat aus 3:4 nur hoch und runter", 0f to 0.3f, sq.cropX to sq.cropY)
+        assertEquals(0.5f, e.moved(0f, 0f, 2f, 300, 400).moved(0.5f, 0f, 1f, 300, 400).cropX, 0f)
+        assertEquals("War der Filter ganz weggedreht, wirkt der nächste wieder", 1f, Edit(amount = 0f).use(Look.GOLD).amount, 0f)
+        assertEquals(0.6f, Edit(amount = 0.6f).use(Look.GOLD).amount, 0f)
+    }
+
+    @Test
+    fun zeitzoneAusDemFoto() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply { timeZone = utc }.parse("2026-07-14 10:00:30")!!.time
+        assertEquals("+02:00", Refresher.zone("2026:07:14 12:00:30", time))
+        assertEquals("-03:30", Refresher.zone("2026:07:14 06:30:10", time))
+        assertEquals("+00:00", Refresher.zone("2026:07:14 10:00:30", time))
+        // Die Galerie kennt eine ganz andere Zeit, etwa die vom Kopieren: dann die Zone von hier, im Sommer die vom Sommer
+        val old = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Berlin"))
+            assertEquals("+02:00", Refresher.zone("2019:07:14 12:00:30", time))
+            assertEquals("+01:00", Refresher.zone("2019:01:14 12:00:30", time))
+        } finally {
+            java.util.TimeZone.setDefault(old)
+        }
+    }
+
+    @Test
+    fun kornWieGezeigt() = runBlocking {
+        // Halb so groß ausgeschnitten und viermal so groß gespeichert: Das Korn ist im Verhältnis zum Bild dasselbe
+        val e = Edit(look = Look.ORIGINAL, cropZoom = 2f, tune = Tune().with(Knob.GRAIN, 1f))
+        fun rough(side: Int): Double {
+            val gray = Bitmap.createBitmap(side * 3 / 4, side, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+            val b = runBlocking { Darkroom(gray, null, PhotoStore.Info("", Date(0))).render(e) }
+            fun at(x: Int, y: Int) = Color.green(b.getPixel(x, y))
+            return (0 until 4000).map { i -> val x = i % 200 + 3; val y = i / 200 + 3; kotlin.math.abs(at(x + 1, y) - at(x, y)) }.average() / (0 until 4000).map { i -> kotlin.math.abs(at(i % 200 + 3, i / 200 + 3) - 128) }.average()
+        }
+        assertTrue("groß gespeichert liegt ein Korn über mehreren Punkten: ${rough(4800)} ${rough(1600)}", rough(4800) < 0.7 * rough(1600))
+    }
+
+    @Test
     fun nurEinAuftragUndNieZweimalDasselbe() {
         val said = mutableListOf<String>()
         var made = 0
-        val out = Delivery(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), { _, t -> said += t })
+        val file = Uri.parse("content://t/1")
+        val gone = mutableSetOf<Uri>()
+        val out = Delivery(context, { _, t -> said += t }) { it !in gone }
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         fun save(what: String, wait: Boolean = false) {
-            out.save(what) { if (wait) gate.await(); made++; Errands.SAVED }
+            out.save(what) { if (wait) gate.await(); made++; file }
             shadowOf(android.os.Looper.getMainLooper()).idle()
         }
         save("a", wait = true)
@@ -192,8 +287,30 @@ class LogicTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         save("c")
         assertEquals(Errands.FAILED to Errands.SAVED, said[4] to said[5])
-        out.share { throw OutOfMemoryError() }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        out.share(scope) { throw OutOfMemoryError() }
         assertEquals(Errands.NO_MEMORY, said.last())
+        out.share(scope) { throw java.io.IOException("weg") }
+        assertEquals(Errands.NOT_SHARED, said.last())
+        // Inzwischen aus der Galerie gelöscht: Dann noch einmal
+        gone += file
+        save("a")
+        assertEquals(4 to Errands.SAVED, made to said.last())
+        gone.clear()
+        // Bricht es mitten in einer Reihe ab, macht der nächste Versuch dort weiter
+        val steps = mutableListOf<Int>()
+        var full = true
+        fun row() {
+            out.saveAll(listOf("x", "y", "z"), "Seiten") { i -> if (i == 1 && full) throw java.io.IOException("voll"); steps += i; file }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        row()
+        assertEquals(Errands.FAILED, said.last())
+        full = false
+        row()
+        assertEquals(listOf(0, 1, 2) to "3 Seiten in der Galerie gespeichert", steps to said.last())
+        row()
+        assertEquals(3 to Errands.KNOWN, steps.size to said.last())
         assertFalse(out.busy)
     }
 

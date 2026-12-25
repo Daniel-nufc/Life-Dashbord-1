@@ -82,7 +82,7 @@ internal fun Clean(w: Wiping, brush: Float, onBrush: (Float) -> Unit) {
         if (w.busy) "Ich male die Stelle neu …" else if (w.people.isNotEmpty()) "Tipp an, wer weg soll. Alles andere übermalst du." else if (w.spots == 0) "Mal über das, was stört. Beim Loslassen ist es weg." else "Weg ist es. Den Filter siehst du in den anderen Werkzeugen.",
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), style = Label, color = Soft,
     )
-    KnobSlider("Pinsel", brush, false, onChange = onBrush)
+    KnobSlider("Pinsel", brush, false, reset = 0.35f, onChange = onBrush)
     // Der Platz bleibt frei, damit nichts springt
     Row(Modifier.height(48.dp).padding(horizontal = 4.dp)) {
         if (w.busy) return@Row
@@ -132,14 +132,17 @@ internal fun Effects(canBlur: Boolean, canSplash: Boolean, lens: Boolean, onLens
 private fun Chips(modifier: Modifier = Modifier, content: @Composable () -> Unit) = OptionRow(modifier.padding(vertical = 1.dp), content)
 
 @Composable
-private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, flat: Boolean = false, text: (Float) -> String = { percentText(it, signed) }, onChange: (Float) -> Unit) {
+private fun KnobSlider(label: String, value: Float, signed: Boolean, enabled: Boolean = true, flat: Boolean = false, reset: Float = 0f, text: (Float) -> String = { percentText(it, signed) }, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth().height(if (flat) 36.dp else 48.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Tight(1.15f) { Text(label, Modifier.width(80.dp), style = Label, maxLines = 1, softWrap = false) }
         Scale(value, onChange, label, Modifier.weight(1f), if (signed) -1f..1f else 0f..1f, if (signed) 0.5f else 0f, enabled)
         // Antippen setzt zurück
-        Text(
-            text(value), Modifier.width(44.dp).clip(Corner).clickable(onClickLabel = "Zurücksetzen") { onChange(0f) }.padding(vertical = if (flat) 8.dp else 14.dp, horizontal = 4.dp), style = Label, textAlign = TextAlign.End,
-        )
+        Tight(1.1f) {
+            Text(
+                text(value), Modifier.width(48.dp).clip(Corner).clickable(enabled, onClickLabel = "Zurücksetzen") { onChange(reset) }.padding(vertical = if (flat) 8.dp else 14.dp, horizontal = 4.dp),
+                style = Label, textAlign = TextAlign.End, maxLines = 1, softWrap = false,
+            )
+        }
     }
 }
 
@@ -212,7 +215,7 @@ internal fun Looks(previews: Map<Look, Bitmap>, own: OwnFilters, edit: Edit, onE
         }
         Look.entries.forEach { if (it != Look.AUTO) one(it) }
     }
-    KnobSlider("Stärke", edit.amount, false, !edit.plain) { onEdit(edit.copy(amount = it)) }
+    KnobSlider("Stärke", edit.amount, false, !edit.plain, reset = 1f) { onEdit(edit.copy(amount = it)) }
     asked?.let { f ->
         AlertDialog(
             { asked = null }, confirmButton = { QuietButton("Löschen", color = Red) { asked = null; own.remove(f) } }, dismissButton = { QuietButton("Behalten") { asked = null } },
@@ -385,9 +388,8 @@ internal fun Crop(edit: Edit, canStraighten: Boolean, lean: Float?, onEdit: (Edi
     Chips {
         if (canStraighten) Switch("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }
         if (lean != null) Switch("Linien senkrecht", edit.lifted(lean) == lean) { onEdit(edit.copy(upright = if (edit.lifted(lean) == lean) 0f else lean)) }
-        // Nach dem Spiegeln läuft die Drehung andersherum
-        Option("Drehen", false, edit.turns != 0) { onEdit(edit.copy(turns = Math.floorMod(edit.turns + (if (edit.flip) -1 else 1), 4))) }
-        Switch("Spiegeln", edit.flip) { onEdit(edit.copy(flip = !edit.flip, tilt = -edit.tilt)) }
+        Option("Drehen", false, edit.turns != 0) { onEdit(edit.turned()) }
+        Switch("Spiegeln", edit.flip) { onEdit(edit.mirrored()) }
     }
     KnobSlider("Neigen", edit.tilt / Edit.MAX_TILT, true, flat = true, text = { degrees(it * Edit.MAX_TILT) }) { onEdit(edit.copy(tilt = it * Edit.MAX_TILT)) }
     KnobSlider("Aufrichten", edit.lifted(lean) / Leveling.MAX_PITCH, true, flat = true) { onEdit(edit.copy(upright = it * Leveling.MAX_PITCH)) }

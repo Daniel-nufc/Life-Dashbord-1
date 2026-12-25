@@ -23,7 +23,7 @@ data class Tilt(val roll: Float, val pitch: Float, val tanX: Float, val tanY: Fl
     fun wanted(straight: Boolean, upright: Float?, by: Float = 0f): Tilt = when {
         upright == null -> if (straight) this else copy(roll = 0f, pitch = 0f)
         else -> copy(roll = if (straight && abs(roll) <= Leveling.MAX_ROLL) roll else 0f, pitch = upright)
-    }.let { if (by == 0f) it else it.copy(roll = ((if (abs(it.roll) <= Leveling.MAX_ROLL) it.roll else 0f) + by).coerceIn(-Leveling.MAX_ROLL, Leveling.MAX_ROLL)) }
+    }.let { if (by == 0f) it else it.copy(roll = ((if (abs(it.roll) <= Leveling.MAX_ROLL) it.roll else 0f) - by).coerceIn(-Leveling.MAX_ROLL, Leveling.MAX_ROLL)) }
 
     /** Um wie viel Grad man aufrichten müsste, damit Hauswände senkrecht stehen; null, wenn es sich nicht lohnt oder der Blick zu steil ist. */
     val lean: Float? get() = if (abs(pitch) !in 2f..35f) null else pitch.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH)
@@ -72,6 +72,23 @@ data class Tilt(val roll: Float, val pitch: Float, val tanX: Float, val tanY: Fl
  * [scale]: wie viel von der Kantenlänge übrig bleibt.
  */
 class Leveling(val corners: FloatArray, val scale: Float) {
+    /** Welche Stelle im Originalfoto liegt an dieser Stelle des geraden Bildes? Alles 0..1. */
+    fun source(u: Float, v: Float): Pair<Float, Float> {
+        val (x0, y0, x1, y1) = corners
+        val (x2, y2, x3, y3) = corners.drop(4)
+        val dx1 = x1 - x2
+        val dx2 = x3 - x2
+        val dy1 = y1 - y2
+        val dy2 = y3 - y2
+        val sx = x0 - x1 + x2 - x3
+        val sy = y0 - y1 + y2 - y3
+        val det = dx1 * dy2 - dx2 * dy1
+        val g = (sx * dy2 - dx2 * sy) / det
+        val h = (dx1 * sy - sx * dy1) / det
+        val w = g * u + h * v + 1
+        return ((x1 - x0 + g * x1) * u + (x3 - x0 + h * x3) * v + x0) / w to ((y1 - y0 + g * y1) * u + (y3 - y0 + h * y3) * v + y0) / w
+    }
+
     companion object {
         const val MAX_ROLL = 25f
         const val MAX_PITCH = 14f

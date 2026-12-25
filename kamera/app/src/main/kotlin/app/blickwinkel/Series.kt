@@ -32,7 +32,7 @@ internal fun Edit.inSeries(look: Pair<Look, Float>?, light: Float): Edit {
 /** Öffnen, speichern, melden. In Tests ausgetauscht. */
 class SeriesTools(
     val open: suspend (Context, Uri, Int) -> Darkroom = { c, uri, side -> Darkroom.open(c, uri, side) },
-    val save: suspend (Context, Bitmap) -> Unit = { c, b -> PhotoStore.save(c, b) },
+    val save: suspend (Context, Bitmap) -> Uri = { c, b -> PhotoStore.save(c, b) },
     val say: (Context, String) -> Unit = { c, text -> Toast.makeText(c, text, Toast.LENGTH_LONG).show() },
 )
 
@@ -40,13 +40,13 @@ class SeriesTools(
  * Mehrere Fotos, die zusammen gezeigt werden, im Feed oder in einem Beitrag: ein Look für alle und auf Wunsch gleich hell.
  * Ihre Bearbeitung unter „Fotos“ bleibt unberührt, nur die gespeicherten Kopien tragen den gemeinsamen Look.
  */
-class Series(private val context: Context, private val scope: CoroutineScope, val shots: List<Shot>, private val tools: SeriesTools) {
-    private val edits = shots.map { Library.edit(context, it.uri) }
+class Series(private val context: Context, private val scope: CoroutineScope, val shots: List<Shot>, private val tools: SeriesTools, private val out: Delivery, stamp: Boolean = true) {
+    // Wo zugeschnitten wird, bliebe vom Datum in der Ecke nur ein halbes
+    private val edits = shots.map { s -> Library.edit(context, s.uri).let { if (stamp) it else it.copy(stamp = false) } }
     private var rooms by mutableStateOf<List<Darkroom>?>(null)
     private var light = shots.map { 0f }
     /** Wofür [images] und [light] schon stimmen: Solange noch entwickelt wird, lässt sich nichts speichern. */
     private var shown by mutableStateOf<Any?>(null)
-    private var working by mutableStateOf<String?>(null)
 
     var look by mutableStateOf<Look?>(null)
         private set
@@ -59,14 +59,14 @@ class Series(private val context: Context, private val scope: CoroutineScope, va
     var images by mutableStateOf<List<Bitmap?>>(shots.map { null })
         private set
     /** Was gerade läuft; null = alles steht bereit. */
-    val busy get() = working ?: if (shown == wanted) null else "Einen Moment"
+    val busy get() = out.working ?: if (shown == wanted) null else "Einen Moment"
 
     private val chosen get() = look?.let { l -> looks.find { it.first == l } ?: (l to 0.9f) }
     internal val wanted get() = chosen to even
     internal val loaded get() = rooms != null
 
-    fun change(look: Look?) { if (working == null) this.look = look }
-    fun change(even: Boolean) { if (working == null) this.even = even }
+    fun change(look: Look?) { if (!out.busy) this.look = look }
+    fun change(even: Boolean) { if (!out.busy) this.even = even }
 
     /** false = eins der Fotos gibt es nicht mehr. */
     internal suspend fun load(side: Int): Boolean {
@@ -101,50 +101,40 @@ class Series(private val context: Context, private val scope: CoroutineScope, va
     /** Das Foto mit seiner eigenen Bearbeitung, klein, ohne den Look für alle. */
     internal suspend fun own(i: Int): Bitmap? = rooms?.get(i)?.render(edits[i], border = false)
 
-    /** Entwickelt alle nacheinander in voller Größe: Zusammen passen sie nicht in den Speicher. */
-    private suspend fun each(order: List<Int>, what: String, then: suspend (Int, Bitmap) -> Unit) {
-        val now = chosen
-        val add = light
-        order.forEachIndexed { n, i ->
-            working = "$what ${n + 1} von ${order.size}"
-            then(i, tools.open(context, shots[i].uri, 6000).render(edits[i].inSeries(now, add[i]), border = false))
-        }
+    /** Entwickelt eins in voller Größe, eins nach dem anderen: Zusammen passen sie nicht in den Speicher. Festgehalten wird, was beim Antippen galt. */
+    private fun maker(make: suspend (Int, Bitmap) -> Bitmap): suspend (Int) -> Bitmap {
+        val all = edits.mapIndexed { i, e -> e.inSeries(chosen, light[i]) }
+        return { i -> make(i, tools.open(context, shots[i].uri, 6000).render(all[i], border = false)) }
     }
 
-    /** Läuft weiter, auch wenn man die Seite verlässt. [make] macht aus dem ganzen Foto, was gespeichert wird. */
-    fun save(order: List<Int>, make: suspend (Int, Bitmap) -> Bitmap = { _, b -> b }) {
+    /** Läuft weiter, auch wenn man die Seite verlässt. [make] macht aus dem ganzen Foto, was gespeichert wird; [how] beschreibt es. */
+    fun save(order: List<Int>, how: Any = Unit, make: suspend (Int, Bitmap) -> Bitmap = { _, b -> b }) {
         if (busy != null) return
-        working = "Speichert"
-        Errands.run(context, { working = null }, tools.say) {
-            each(order, "Speichert") { i, b -> tools.save(context, make(i, b)) }
-            "${order.size} Fotos in der Galerie gespeichert"
-        }
+        val one = maker(make)
+        val state = listOf(order, how, chosen, light)
+        out.saveAll(order.map { state to it }) { n -> tools.save(context, one(order[n])) }
     }
 
     fun share(order: List<Int>, app: String?, make: suspend (Int, Bitmap) -> Bitmap = { _, b -> b }) {
         if (busy != null) return
-        working = "Bereitet vor"
-        scope.launch {
-            try {
-                val out = mutableListOf<Uri>()
-                Errands.attempt {
-                    each(order, "Bereitet vor") { i, b -> out += PhotoStore.share(context, make(i, b)) }
-                    sendPhotos(context, out, app)
-                    null
-                }?.let { tools.say(context, it) }
-            } finally {
-                working = null
+        val one = maker(make)
+        out.share(scope) { step ->
+            val files = order.mapIndexed { n, i ->
+                step("Bereitet vor ${n + 1} von ${order.size}")
+                PhotoStore.share(context, one(i))
             }
+            sendPhotos(context, files, app)
         }
     }
 }
 
 /** [side]: so groß werden die Vorschaubilder. */
 @Composable
-fun rememberSeries(shots: List<Shot>, side: Int, tools: SeriesTools, onBack: () -> Unit): Series {
+fun rememberSeries(shots: List<Shot>, side: Int, tools: SeriesTools, stamp: Boolean = true, onBack: () -> Unit): Series {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val s = remember { Series(context, scope, shots, tools) }
+    val out = rememberDelivery(listOf(side, shots.map { it.uri to Library.edit(context, it.uri).encode() }), tools.say)
+    val s = remember { Series(context, scope, shots, tools, out, stamp) }
     LaunchedEffect(s) { if (!s.load(side)) onBack() }
     LaunchedEffect(s.loaded, s.wanted) { s.develop() }
     return s

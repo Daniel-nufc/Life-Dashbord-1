@@ -156,7 +156,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
     val scope = rememberCoroutineScope()
     var done by remember { mutableStateOf<Bitmap?>(null) }
     var small by remember { mutableStateOf<Bitmap?>(null) }
-    val out = rememberDelivery(uri)
+    val out = rememberDelivery(listOf("Schrift", uri, edit.encode()))
     var style by remember { mutableStateOf<CaptionStyle?>(null) }
     /** Selbst verschoben: Dann bleibt die Schrift, wo sie ist, auch wenn sich das Wort ändert. */
     var moved by remember { mutableStateOf(false) }
@@ -192,7 +192,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
         if (s.text.isBlank()) return s
         val face = s.font.face(context)
         val spot = withContext(Dispatchers.Default) { captionPath(s.text, face).second.let { b -> c.place(b.width() / b.height().coerceAtLeast(1f), s.text.length) } }
-        return s.copy(x = spot.x, y = spot.y, width = spot.width, ink = if (!ink) s.ink else if (spot.white) CaptionInk.WHITE else CaptionInk.BLACK)
+        return s.copy(x = spot.x, y = spot.y, width = spot.width, ink = if (!ink || s.ink == CaptionInk.YELLOW) s.ink else if (spot.white) CaptionInk.WHITE else CaptionInk.BLACK)
     }
     LaunchedEffect(caption) {
         if (caption == null || style != null) return@LaunchedEffect
@@ -213,11 +213,11 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
     }
     fun share(app: String?) {
         val make = made(app != null) ?: return
-        out.share { sendPhoto(context, PhotoStore.share(context, make()), app) }
+        out.share(scope) { sendPhoto(context, PhotoStore.share(context, make()), app) }
     }
     fun save() {
         val make = made(false) ?: return
-        out.save(style ?: return) { PhotoStore.save(context, make()); Errands.SAVED }
+        out.save(style ?: return) { PhotoStore.save(context, make()) }
     }
     CaptionScreen(
         small, cover, style,

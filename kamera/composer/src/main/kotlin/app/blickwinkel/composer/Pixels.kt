@@ -115,7 +115,7 @@ internal fun grain(x: Int, y: Int, size: Float): Float {
     return (top * (1 - fy) + low * fy) * 1.5f
 }
 
-/** Korngröße für ein Bild mit dieser langen Seite: Die Vorschau hat 1600 Punkte, dort ist ein Korn genau einer. */
+/** Korngröße für ein Bild, das ohne Zuschnitt diese lange Seite hätte: Die Vorschau hat 1600 Punkte, dort ist ein Korn genau einer. */
 internal fun grainSize(side: Int) = max(1f, side / 1600f)
 
 /** Gleichmäßiges Pseudo-Rauschen -1..1, für jeden Bildpunkt fest. */
