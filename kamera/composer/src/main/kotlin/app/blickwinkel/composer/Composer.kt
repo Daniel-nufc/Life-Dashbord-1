@@ -306,6 +306,18 @@ class Composer(private val models: Models) {
             seen += impression!!
             if (out.size == count) break
         }
+        val symmetry = Symmetry(img)
+        for ((i, o) in out.withIndex()) {
+            val f = o.first.frame
+            val g = symmetry.centered(f, format)?.takeIf { g ->
+                val old = format.crop(f)
+                val new = format.crop(g)
+                fits(g) && g.width >= 1f / maxZoom && crowned(g, scene, format) == null && sliced(new, scene).let { it == null || it === sliced(old, scene) } &&
+                    torn(new, scene.writing) <= max(torn(old, scene.writing), 0.02f) && halved(new, scene.people) <= max(halved(old, scene.people), 0.02f)
+            } ?: continue
+            val moved = o.copy(first = o.first.copy(frame = g))
+            if (out.withIndex().none { (j, other) -> j != i && same(other, moved) }) out[i] = moved
+        }
         return out.map { (s, subject) -> finished(img, s, subject, format) }
     }
 
@@ -582,6 +594,9 @@ class Composer(private val models: Models) {
     /** Das ganze Bild im Überblick: wie schön, und wie es wirkt. */
     class Whole internal constructor(val worth: Float, private val impression: Impression) {
         fun like(o: Whole) = impression.like(o.impression) > TWIN
+
+        /** 1 = wirkt gleich, zwei beliebige Fotos liegen um 0,6. */
+        fun near(o: Whole) = impression.like(o.impression)
     }
 
     /** Beide KIs zusammen erkennen ein starkes Foto besser als jede allein. */

@@ -83,6 +83,25 @@ private fun RowScope.Way(title: String, text: String, mark: DrawScope.() -> Unit
     Text(text, Modifier.padding(top = 4.dp), style = Small, color = Soft)
 }
 
+/** Dasselbe in einer schmalen Zeile. */
+@Composable
+private fun FlatWay(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+    Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    Canvas(Modifier.size(22.dp), mark)
+    Text(title, style = Label, fontSize = 16.sp, maxLines = 1)
+    Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+}
+
+/** Ein Stapel Abzüge, der oberste gelb. */
+private fun DrawScope.stackMark() {
+    val s = size.width
+    drawRect(Soft, Offset(s * 0.3f, 0f), Size(s * 0.7f, s * 0.7f))
+    drawRect(Panel, Offset(s * 0.1f, s * 0.12f), Size(s * 0.78f, s * 0.78f))
+    drawRect(Yellow, Offset(0f, s * 0.24f), Size(s * 0.76f, s * 0.76f))
+}
+
 /** Drei mal drei Felder, eins davon gelb. */
 private fun DrawScope.gridMark() {
     val gap = size.width * 0.08f
@@ -142,6 +161,7 @@ fun LibraryScreen(
     onTogether: (Together) -> Unit,
     onTreasures: () -> Unit,
     onMoments: () -> Unit,
+    onOutings: () -> Unit,
     go: (Place) -> Unit,
     /** Ändert sich, wenn Vorschaubilder neu entstehen müssen. */
     version: Int = 0,
@@ -161,13 +181,9 @@ fun LibraryScreen(
             Way("Beste Momente", "Die stärksten Bilder aus einem Video", { filmMark() }, onMoments)
         }
         // Flach gehalten, damit darunter noch viele Fotos Platz haben
-        if (picked == null && (shots?.size ?: 0) > 1) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp).clip(Corner).background(Panel).clickable(role = Role.Button) { onPicked(emptyList()) }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-        ) {
-            Canvas(Modifier.size(22.dp)) { gridMark() }
-            Text("Mehrere zusammen", style = Label, fontSize = 16.sp, maxLines = 1)
-            Text("Karussell, Video, Collage", Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+        if (picked == null) {
+            FlatWay("Ausflüge", "Das Beste aus einem Tag", { stackMark() }, onOutings)
+            if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Video, Collage", { gridMark() }) { onPicked(emptyList()) }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(

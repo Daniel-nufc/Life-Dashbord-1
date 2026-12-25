@@ -355,6 +355,46 @@ class ScreenshotTest {
     }
 
     @Test
+    fun ausfluege() {
+        val looks = runBlocking { listOf(Look.AUTO, Look.GOLD, Look.KINO, Look.NOIR, Look.DIA, Look.NACHTFILM, Look.PORTRAET).map { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 240, 320, true), it) } }
+        val day = 86_400_000L
+        val trips = listOf(86 to 0L, 214 to 3L, 23 to 0L).mapIndexed { n, (count, days) ->
+            Outing(List(count) { i -> Media(android.net.Uri.parse("content://t$n/$i"), "$i.jpg", "DCIM/Camera/", 1, 1_781_430_000_000L - n * 30 * day + i * (days * day + 7_200_000L) / count, false) })
+        }
+        fun thumb(m: Media) = looks[m.uri.lastPathSegment!!.toInt() % looks.size]
+        var access by mutableStateOf(Gallery.Access.NONE)
+        var list by mutableStateOf<List<Outing>?>(null)
+        var open by mutableStateOf<Outing?>(null)
+        var progress by mutableStateOf(0.42f)
+        var picks by mutableStateOf<OutingPicks?>(null)
+        var busy by mutableStateOf<String?>(null)
+        val done = mutableListOf<String>()
+        rule.show {
+            val o = open
+            if (o == null) OutingsScreen(access, list, ::thumb, { open = it }, { done += "erlauben" }, {}, {})
+            else OutingScreen("Samstag, 14. Juni", o.photos.size, progress, picks, busy, ::thumb, { picks!!.toggle(it) }, { done += it.name }, {})
+        }
+        rule.onNodeWithText("Galerie erlauben").performClick()
+        access = Gallery.Access.ALL
+        list = emptyList()
+        rule.onNodeWithText("Noch kein Ausflug").assertExists()
+        list = trips
+        shot("78_ausfluege")
+        rule.onNodeWithText("86 Fotos").performClick()
+        rule.onNodeWithText("Ich suche die besten aus 86 Fotos, 42 %").assertExists()
+        picks = OutingPicks(List(9) { trips[0].photos[it * 9] to app.blickwinkel.composer.Highlight(it * 9, 0.9f - it * 0.02f, listOf(it * 9)) }, 6)
+        shot("79_ausflug_auswahl")
+        rule.onNodeWithText("Video").performClick()
+        rule.onNodeWithText("Karussell machen").performClick()
+        for (i in 0 until 5) rule.onAllNodesWithContentDescription("Foto")[0].performClick()
+        rule.onNodeWithText("Karussell machen").assertIsNotEnabled()
+        rule.onNodeWithText("Tippe mindestens zwei Fotos an.").assertExists()
+        busy = "Holt 3 von 6"
+        rule.onNodeWithText("Holt 3 von 6").assertIsNotEnabled()
+        assertEquals(listOf("erlauben", "FILM", "POST"), done)
+    }
+
+    @Test
     fun schaetze() {
         val found = listOf(Look.GOLD, Look.KINO, Look.AUTO, Look.DIA).mapIndexed { i, l ->
             Treasure(android.net.Uri.parse("content://x/$i"), 1_700_000_000_000L + i * 86_400_000L * 40, 0.8f - i * 0.02f, listOf("Laterne", "Weite Landschaft", "Starkes Detail", "Boot")[i], Edit(look = l, format = Format.CLASSIC, cropX = -0.5f + i * 0.3f, cropY = 0.3f, cropZoom = 1.8f + i * 0.3f))
@@ -993,7 +1033,7 @@ class ScreenshotTest {
         var picked by mutableStateOf<List<Shot>?>(null)
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<Pair<Together, List<Shot>>>()
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}) }
         shot("22_bibliothek")
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()

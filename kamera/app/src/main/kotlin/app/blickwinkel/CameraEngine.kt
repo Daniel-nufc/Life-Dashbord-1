@@ -55,6 +55,8 @@ import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
+import app.blickwinkel.composer.Highlight
+import app.blickwinkel.composer.Highlights
 import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
@@ -1261,6 +1263,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val composer = checkNotNull(ai()) { "Die KI fehlt" }
         // Die Sperre nur je Bild: Fotografieren geht auch, während ein Video durchsucht wird
         Moments(composer) { img -> runBlocking { looking.withLock { faces()?.read(img).orEmpty() } } }.find(film, step = step)
+    }
+
+    /** Die besten Fotos eines Ausflugs, die zusammen etwas hermachen, und wie viele davon gleich vorgeschlagen werden. Aus einer Serie das Bild mit offenen Augen. */
+    suspend fun highlights(photos: List<Media>, step: (Float) -> Unit): Pair<List<Pair<Media, Highlight>>, Int> = withContext(Dispatchers.Default) {
+        val composer = checkNotNull(ai()) { "Die KI fehlt" }
+        val found = Highlights.find(composer, photos.map { it.time }, { i -> runCatching { PhotoStore.rgb(with(Gallery) { Print.thumbnail(context, photos[i].uri).soft() }) }.getOrNull() }) { p ->
+            ensureActive()
+            step(0.85f * p)
+        }
+        found.all.mapIndexed { i, h ->
+            ensureActive()
+            step(0.85f + 0.15f * i / found.all.size)
+            // Von einer langen Reihe genügen die Bilder rund um das schärfste
+            val near = h.twins.sortedBy { abs(it - h.index) }.take(5)
+            val at = if (near.size < 2) h.index else near[best(near.map { photos[it] })]
+            photos[at] to h
+        } to found.suggested
     }
 
     /** Welcher Teil eines Fotos in dieses Seitenverhältnis passt; ohne KI die Mitte. */

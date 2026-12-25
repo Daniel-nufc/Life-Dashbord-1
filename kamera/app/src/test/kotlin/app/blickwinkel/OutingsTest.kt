@@ -1,0 +1,62 @@
+package app.blickwinkel
+
+import android.net.Uri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.blickwinkel.composer.Highlight
+import app.blickwinkel.composer.Highlights
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class OutingsTest {
+    private val berlin = ZoneId.of("Europe/Berlin")
+    private fun at(y: Int, m: Int, d: Int, h: Int, min: Int = 0) = LocalDateTime.of(y, m, d, h, min).atZone(berlin).toInstant().toEpochMilli()
+    private fun photo(i: Int, time: Long, folder: String = "DCIM/Camera/", video: Boolean = false, dated: Boolean = true) =
+        Media(Uri.parse("content://m/$folder$i"), "$i.jpg", folder, 1, time, video, dated = dated)
+
+    @Test
+    fun `nur echte Kamerafotos zaehlen, das Neueste steht oben`() {
+        val day = List(12) { photo(it, at(2026, 6, 14, 10, it)) }
+        val later = List(14) { photo(100 + it, at(2026, 7, 12, 15, it)) }
+        val noise = List(20) { photo(200 + it, at(2026, 6, 14, 10, it), "Pictures/WhatsApp/") } + List(20) { photo(300 + it, at(2026, 6, 14, 11, it), video = true) } +
+            List(20) { photo(400 + it, at(2026, 6, 14, 12, it), dated = false) }
+        val all = Outings.of((day + noise + later).shuffled(kotlin.random.Random(1)))
+        assertEquals(listOf(later, day), all.map { it.photos })
+        assertEquals(4, all[0].cover.size)
+        assertTrue(Outings.of(noise).isEmpty())
+    }
+
+    @Test
+    fun `der Titel sagt, wann es war`() {
+        val today = LocalDate.of(2026, 7, 20)
+        fun text(a: Long, b: Long) = outingText(a, b, today, berlin)
+        assertEquals("Sonntag, 14. Juni", text(at(2026, 6, 14, 10), at(2026, 6, 14, 18)))
+        assertEquals("nach Mitternacht ist noch derselbe Abend", "Sonntag, 14. Juni", text(at(2026, 6, 14, 20), at(2026, 6, 15, 2)))
+        assertEquals("12. bis 15. Juli", text(at(2026, 7, 12, 10), at(2026, 7, 15, 10)))
+        assertEquals("30. Juni bis 2. Juli", text(at(2026, 6, 30, 10), at(2026, 7, 2, 10)))
+        assertEquals("12. bis 15. Juli 2025", text(at(2025, 7, 12, 10), at(2025, 7, 15, 10)))
+        assertEquals("30. Dezember 2025 bis 2. Januar 2026", text(at(2025, 12, 30, 10), at(2026, 1, 2, 10)))
+        assertEquals("Heute", text(at(2026, 7, 20, 10), at(2026, 7, 20, 12)))
+        assertEquals("Gestern", text(at(2026, 7, 19, 10), at(2026, 7, 19, 12)))
+    }
+
+    @Test
+    fun `die Auswahl laesst sich tauschen und bleibt in der richtigen Reihenfolge`() {
+        val all = List(14) { photo(it, 1000L * (20 - it)) to Highlight(it, 1f - it * 0.01f, listOf(it)) }
+        val p = OutingPicks(all, 4)
+        assertEquals("das Beste vorn, dann nach der Uhrzeit", listOf(0, 3, 2, 1).map { all[it].first }, p.order)
+        p.toggle(all[0].first)
+        assertEquals(listOf(1, 3, 2).map { all[it].first }, p.order)
+        all.forEach { if (it.first !in p.on) p.toggle(it.first) }
+        assertEquals(Highlights.MOST, p.order.size)
+        for (m in p.order) p.toggle(m)
+        assertTrue(p.order.isEmpty())
+    }
+}
