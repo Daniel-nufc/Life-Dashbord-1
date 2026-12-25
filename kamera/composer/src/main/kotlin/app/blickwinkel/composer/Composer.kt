@@ -139,6 +139,12 @@ class Composer(private val models: Models) {
             if (shown.any { it.frame.overlap(f) > SAME_PLACE } || crowned(f, scene, format) != null) return null
             c = Candidate(f, null, rate(format.crop(f), scene, null), c.impression)
         }
+        // Ein zerschnittenes Wort: lieber so verschieben, dass man es lesen kann, sonst gar nicht
+        if (torn(format.crop(c.frame), scene.writing) >= TEAR) {
+            val f = readable(c.frame, scene.writing, format)
+            if (torn(format.crop(f), scene.writing) >= TEAR || crowned(f, scene, format) != null || shown.any { it.frame.overlap(f) > SAME_PLACE }) return null
+            c = Candidate(f, null, rate(format.crop(f), scene, null), c.impression)
+        }
         val s = Suggestion(c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = beauty, taste = c.taste, far = true)
         return finished(img, s, scene.subjects.firstOrNull { inside(c.frame, it.box) > 0.8f && it.box.area > 0.08f * c.frame.area }, format)
     }
@@ -248,7 +254,12 @@ class Composer(private val models: Models) {
             val up = crowned(next.first.frame, scene, format)?.let { next.first.copy(frame = it) to next.second }
             // Lieber ein Vorschlag weniger als einer ohne Kopf; der erste bleibt in jedem Fall
             if (up != null && out.isNotEmpty() && (crowned(up.first.frame, scene, format) != null || out.any { same(it, up) })) continue
-            out += up ?: next
+            val whole = (up ?: next).let { n ->
+                if (out.isEmpty() || torn(format.crop(n.first.frame), scene.writing) < TEAR) return@let n
+                val f = readable(n.first.frame, scene.writing, format)
+                n.copy(first = n.first.copy(frame = f)).takeIf { torn(format.crop(f), scene.writing) < TEAR && crowned(f, scene, format) == null && out.none { o -> same(o, it) } }
+            } ?: continue
+            out += whole
             seen += impression!!
             if (out.size == count) break
         }
@@ -341,6 +352,9 @@ class Composer(private val models: Models) {
         // Hohe, schmale Kästen sind meist Säulen oder Fenster, keine Schrift
         if (size < 0.02f || b.width < b.height || x < 0.08f || y < 0.15f || (x > 0.95f && y > 0.85f)) 0f else min(1f, 0.3f + size / 0.06f)
     } ?: 0f
+
+    /** [f] so verschoben, dass das Wort, das der Rand am stärksten zerschneidet, ganz darin steht. */
+    internal fun readable(f: Frame, writing: List<Frame>, format: Format): Frame = around(f, writing.maxBy { torn(format.crop(f), listOf(it)) }, format)
 
     /** Steht am linken oder rechten Rand von [f] ein halber Mensch? 0..1, je größer er im Rahmen ist, desto mehr stört es. */
     internal fun halved(f: Frame, people: List<Frame>): Float = people.maxOfOrNull { b ->
@@ -761,6 +775,9 @@ class Composer(private val models: Models) {
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */
         const val HALF = 1.5f
+
+        /** Ab hier ist ein zerschnittenes Wort ein Grund, einen weiteren Vorschlag zu verschieben oder wegzulassen. */
+        const val TEAR = 0.8f
         const val SLICED = 1f
 
         /** So viel zählt ein Schild als Motiv. */

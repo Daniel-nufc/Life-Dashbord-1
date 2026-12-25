@@ -31,6 +31,8 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Schätze: alte Fotos durchsuchen, Ergebnis merken | `app/…/Treasures.kt`, `TreasuresRoute.kt`, `TreasuresScreen.kt` |
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
 | Doppelbelichtung | `composer/…/DoubleExposure.kt`, `app/…/DoubleScreen.kt` |
+| Goldenes Licht: Sonnenstand und Seite dazu | `composer/…/Sun.kt`, `app/…/LightScreen.kt` |
+| Langzeit aus einem Video | `composer/…/LongShot.kt`, `app/…/Clip.kt`, `LongScreen.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
 
 `composer` ist reines Kotlin und wird auf echten Fotos geprüft:
@@ -267,6 +269,15 @@ Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gew
 - **Neigung aus dem Bild lesen (`Upright.tilt`):** an 225 Ansichten mit bekannter Lage 66-mal sicher genug (`lean` ab 0,3), davon 8-mal über 1,5° und einmal über 3° daneben. Ist die Neigung 2° oder mehr, bleiben im Mittel 0,72° statt 4,84° übrig.
 - **Verworfen – Reihenfolge der Vorschläge ändern:** Erster gegen zweiten Vorschlag, blind an 183 gewöhnlichen Fotos: Der erste ist 110-mal besser, der zweite 40-mal, 33-mal gleich. Keine der Bewertungen verrät vorher, wann der zweite besser ist.
 
+### 3.7: Wörter auch im Fernblick
+
+Runde an Abend- und Innenbildern (114 dunkle Fotos aus allen Sammlungen): Der erste Vorschlag sitzt meist. Der zweite, der Fernblick, schnitt aber Schrift durch („trobús“ statt „Metrobús“). Die Strafe `TORN` aus 3.0 galt nur im Feinschliff, und den bekommt der Fernblick nicht.
+
+- **Neu:** Steckt in einem weiteren Vorschlag ein zerschnittenes, lesbares Wort (`torn` ≥ `TEAR`), rückt der Rahmen so weit, dass es ganz darin steht (`readable`). Geht das nicht, entfällt der Vorschlag. Der erste bleibt immer.
+- **Blind, 130 Fotos mit Schildern: 42 anders. Ersetzt: 16 besser, 1 schlechter, 3 gleich** (Note der alten 4,2, der neuen 5,9). Bei den übrigen 22 entfiel ein Vorschlag, meist einer mit Note 3 bis 5.
+- **214 Alltagsfotos:** 6 anders, 2 besser, 0 schlechter, 4 schwache Vorschläge entfallen (4, 4, 4, 5). Bewertet von einer Person.
+- **Verworfen – halbe Dinge am Seitenrand:** die Regel für halbe Leute (3.5) auch für Autos, Boote, Tiere und Statuen. Nur 12 von rund 510 Fotos änderten sich: 3 besser, 4 schlechter, 5 gleich.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -384,6 +395,9 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 - **Karussell (seit 2.2, „Mehr daraus“):** `Carousel` schneidet das ganze Foto in 2 bis 4 Seiten im Format 4:5. „Nahtlos“ legt keine Naht durch ein Motiv, „Näher ran“ fährt in drei Seiten auf den besten Fund zu. Gespeichert als einzelne Bilder, geteilt alle zusammen in der richtigen Reihenfolge.
 - **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
 - **Feed planen (seit 3.5, Fotos → „Feed planen“):** Zwei bis neun Fotos wie im Profil, drei pro Reihe, 3:4 aus der Mitte. `Feed.looks` stimmt ab, welche Filter zu den meisten passen (Auto steht vorn), „Gleich hell“ zieht die Helligkeit halb zur Mitte (nach oben höchstens 0,15, damit nichts ausbrennt), „Mischen“ (`Feed.mix`) legt Ähnliches auseinander. Zwei antippen = tauschen. Gespeichert wird das letzte zuerst, denn in dieser Reihenfolge muss man posten. Die Bearbeitungen in der Bibliothek bleiben unberührt.
+- **Langzeit (seit 3.7, Fotos → „Langzeit“):** Aus höchstens zehn Sekunden Video wird ein Foto, aus der Hand. `LongShot.of` legt bis zu 120 kleine Bilder aufeinander (Lucas-Kanade: Größe, Drehung, Verschiebung, Helligkeit; was sich bewegt, zählt dabei kaum), `Stack` rechnet dann in voller Größe, ein Bild nach dem anderen. „Seidig“ = Mittel im Licht, nicht in den Bildzahlen. „Lichtspuren“ = das Hellste, aber nur, wo es deutlich über dem Mittel liegt; nimmt auch die ausgelassenen Bilder, sonst werden es Punkte. „Ohne Leute“ = nur, was an der Stelle meistens zu sehen war. Filmt über die Kamera-App des Handys, das Video wird danach gelöscht. Das Ergebnis liegt wie eine Aufnahme unter „Fotos“ und öffnet sich im Editor.
+  - Geprüft mit gemalten Szenen und mit zwei freien Videos (Platz mit Leuten, Raum) samt künstlichem Handwackeln: 100 von 100 und 96 von 96 Bildern passten, durchlaufende Leute sind weg, wer lange steht, bleibt als Schatten. Leerer Asphalt lässt sich nicht ausrichten, dann sagt die App Bescheid. **Nicht geprüft:** echtes Wasser, echte Autolichter, das Lesen der Videos auf dem Handy und wie lange es dort dauert.
+- **Goldenes Licht (seit 3.7, Kamera → Werkzeuge):** Wann es heute und in den nächsten Tagen golden und blau wird, wo die Sonne dann steht, als Bahn gezeichnet. `Sun` rechnet nach den Formeln der NOAA, ohne Internet; Grenzen wie üblich: golden von −4° bis 6°, blau von −6° bis −4°. Der Ort ist eine Stadt aus einer Liste (vorgewählt nach der Zeitzone), damit die App nicht nach dem Standort fragt.
 - **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).
 
 ## Aussehen (seit 1.3)
@@ -400,6 +414,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.5: „Feed planen“ (bis zu neun Fotos wie im Profil, ein Look für alle) und weniger halbe Leute am Bildrand. Alle 232 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.4: vier Filter neu abgestimmt, abgeschnittene Köpfe kommen zurück ins Bild. Alle 226 Tests grün. Auf dem Gerät noch nicht geprüft.

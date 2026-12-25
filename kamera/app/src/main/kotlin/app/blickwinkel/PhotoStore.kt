@@ -439,6 +439,13 @@ object PhotoStore {
 
     fun shareUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".teilen", file)
 
+    /** Wohin „Langzeit“ filmt; das Video wird gleich danach wieder gelöscht. */
+    fun filmFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "langzeit.mp4")
+
+    /** Wie eine eigene Aufnahme: steht unter „Fotos“ und lässt sich dort bearbeiten. */
+    suspend fun saveShot(context: Context, bitmap: Bitmap): Uri =
+        insert(context, "Blickwinkel_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())}_Langzeit") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+
     suspend fun save(context: Context, bitmap: Bitmap): Uri =
         insert(context, "Blickwinkel_Edit_${System.currentTimeMillis()}") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
 

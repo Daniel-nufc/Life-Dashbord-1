@@ -16,6 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -802,7 +804,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -841,6 +843,9 @@ class ScreenshotTest {
         tools.tap()
         rule.onNodeWithContentDescription("Einstellungen").tap()
         assertEquals(listOf("rundum", "bewegung", "einstellungen"), log.takeLast(3))
+        tools.tap()
+        rule.onNodeWithText("Goldenes Licht").tap()
+        assertEquals("licht", log.last())
         tools.tap()
         rule.onNodeWithContentDescription("Profi").tap()
         rule.onNodeWithText("ISO Auto").tap()
@@ -929,7 +934,7 @@ class ScreenshotTest {
         var deleted: Shot? = null
         var laid: List<Shot>? = null
         var feed: List<Shot>? = null
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, { feed = it }, {}, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, { feed = it }, {}, {}, {}) }
         shot("22_bibliothek")
         // Collage: in der Reihenfolge des Antippens, höchstens vier
         rule.onNodeWithText("Collage").performClick()
@@ -957,6 +962,93 @@ class ScreenshotTest {
         list = emptyList()
         shot("24_leer")
         rule.onNodeWithText("Aus der Galerie holen").assertExists()
+    }
+
+    @Test
+    fun langzeit() {
+        assertEquals("ganz, jedes zweite", (0 until 240 step 2).toList(), VideoClip.pick(240, 8_000))
+        VideoClip.pick(1800, 60_000).let { assertEquals("zehn Sekunden aus der Mitte", listOf(750, 753, 1047), listOf(it[0], it[1], it.last())) }
+        assertEquals((0 until 30).toList(), VideoClip.pick(30, 1_000))
+        // Das Foto als Film: Die Kamera wackelt, ein heller Fleck wandert durch
+        class Fake(val bad: Boolean = false) : Clip {
+            override val count = 24
+            var closed = false
+            override fun each(side: Int, all: Boolean, step: (Float, app.blickwinkel.composer.RgbImage) -> Unit) = repeat(count) { i ->
+                val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(b)
+                val dx = 4 * kotlin.math.sin(i * 0.8f)
+                if (bad) c.drawColor(if (i % 2 == 0) Color.RED else Color.BLUE)
+                else c.drawBitmap(photo, null, android.graphics.RectF(-20 + dx, -20f, 320 + dx, 420f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                c.drawCircle(14f * i + dx, 250f, 7f, android.graphics.Paint().apply { color = Color.WHITE })
+                step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
+            }
+            override fun close() { closed = true }
+        }
+        val said = mutableListOf<String>()
+        val done = mutableListOf<android.net.Uri>()
+        var kept: Bitmap? = null
+        var clip = Fake(bad = true)
+        var key by mutableStateOf(0)
+        rule.setContent {
+            BlickwinkelTheme {
+                androidx.compose.runtime.key(key) {
+                    LongRoute({ _, _ -> clip }, { _, b -> kept = b; android.net.Uri.parse("content://fertig") }, { _, t -> said += t }, if (key < 2) android.net.Uri.parse("content://film") else null, { done += it }) {}
+                }
+            }
+        }
+        rule.waitUntil(30_000) { said.isNotEmpty() }
+        assertTrue("Handy stiller" in said.single())
+        rule.waitUntil(5_000) { clip.closed }
+        shot("83_langzeit_start")
+        clip = Fake()
+        key = 1
+        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und bearbeiten") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        rule.onNodeWithText("Lichtspuren").performClick()
+        ready()
+        shot("84_langzeit")
+        rule.onNodeWithText("Ohne Leute").performClick()
+        ready()
+        rule.onNodeWithText("Speichern und bearbeiten").performClick()
+        rule.waitUntil(5_000) { done.isNotEmpty() }
+        assertEquals(300, kept!!.width)
+        assertEquals(1, said.size)
+        rule.onNodeWithText("Anderes Video").performClick()
+        rule.onNodeWithText("Video aufnehmen").assertExists()
+        rule.waitUntil(5_000) { clip.closed }
+    }
+
+    @Test
+    fun goldenesLicht() {
+        val berlin = City.pick(null, java.time.ZoneId.of("Europe/Berlin"))
+        assertEquals("Berlin", berlin.name)
+        assertEquals("New York", City.pick("New York", berlin.zone).name)
+        assertEquals("Berlin", City.pick("Atlantis", java.time.ZoneId.of("Asia/Tokyo")).name)
+        assertEquals(listOf("1 Min", "59 Min", "1 Std", "2 Std 5 Min"), listOf(20L, 3540L, 3600L, 7500L).map { waitText(java.time.Duration.ofSeconds(it)) })
+        val day = java.time.LocalDate.of(2026, 12, 25)
+        fun at(h: Int, m: Int) = day.atTime(h, m).atZone(berlin.zone).toInstant()
+        val gold = nextGold(at(12, 0), berlin)!!
+        assertTrue(goldText(at(12, 0), berlin).startsWith("In 2 Std"))
+        assertTrue(goldText(gold.from, berlin).startsWith("Jetzt, noch 1 Std"))
+        // Abends zählt schon der nächste Morgen
+        assertEquals(day.plusDays(1), nextGold(at(20, 0), berlin)!!.from.atZone(berlin.zone).toLocalDate())
+        var now by mutableStateOf(at(12, 34))
+        var city by mutableStateOf(berlin)
+        rule.setContent { BlickwinkelTheme { LightScreen(city, { city = it }, now) {} } }
+        shot("80_licht")
+        rule.onNodeWithText("Tiefe Sonne, lange Schatten den ganzen Tag.").assertExists()
+        now = gold.from.plusSeconds(1800)
+        rule.waitForIdle()
+        rule.onNodeWithText("Jetzt raus", substring = true).assertExists()
+        shot("81_licht_jetzt")
+        now = java.time.LocalDate.of(2026, 7, 1).atTime(12, 0).atZone(berlin.zone).toInstant()
+        rule.waitForIdle()
+        rule.onNodeWithText("Morgen").performClick()
+        rule.onNodeWithText("Abends ab", substring = true).assertExists()
+        rule.onNodeWithText("Such Schatten", substring = true).assertExists()
+        rule.onNodeWithText("Hamburg").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("Hamburg", city.name)
+        shot("82_licht_sommer")
     }
 
     @Test

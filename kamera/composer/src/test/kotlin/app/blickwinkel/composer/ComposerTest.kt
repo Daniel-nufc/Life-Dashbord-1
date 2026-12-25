@@ -287,6 +287,23 @@ class ComposerTest {
     }
 
     @Test
+    fun `ein zerschnittenes Wort rückt ganz ins Bild`() = loadModels().use { m ->
+        val c = Composer(m)
+        val word = Frame(0.04f, 0.39f, 0.27f, 0.053f)
+        val f = Frame(0.124f, 0.293f, 0.31f, 0.31f)
+        for (format in Format.entries) {
+            assertTrue(c.torn(format.crop(f), listOf(word)) >= 0.8f, "vorher zerschnitten")
+            val fine = c.readable(f, listOf(word, Frame(0.6f, 0.8f, 0.2f, 0.05f)), format)
+            // Für 9:16 steht dieses Wort zu nah am Bildrand; so ein Vorschlag fällt weg
+            if (format != Format.STORY) assertEquals(0f, c.torn(format.crop(fine), listOf(word)), "$format $fine")
+            assertTrue(fine.width < 0.5f, "nicht viel weiter: $fine")
+        }
+        // Quer durchs ganze Bild geht es nie ganz hinein, dann gibt es den Vorschlag nicht
+        val banner = Frame(0f, 0.4f, 1f, 0.12f)
+        assertTrue(c.torn(Format.CLASSIC.crop(Frame(0.3f, 0.3f, 0.3f, 0.3f)), listOf(banner)) >= 0.8f)
+    }
+
+    @Test
     fun `ein halber Schmetterling wird zurechtgerückt, ein langes Schiff darf angeschnitten sein`() {
         val s = scene(Detection(Motif.ANIMAL, 0.8f, Frame(0.5f, 0.5f, 0.15f, 0.12f))) { _, _ -> 9 }
         loadModels().use { m ->

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Grid3x3
 import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -187,6 +188,9 @@ class CameraActions(
     /** Von selbst suchen, sobald das Handy ruhig ist. */
     val auto: (Boolean) -> Unit = {},
     val settings: () -> Unit = {},
+    /** Wann es golden wird: kurz als Text, und die ganze Seite dazu. */
+    val gold: () -> String = { "" },
+    val light: () -> Unit = {},
     val go: (Place) -> Unit = {},
     /** Vorbild anders zeigen; null = weglegen. */
     val ghost: (Ghost?) -> Unit = {},
@@ -287,7 +291,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                         Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
                         Sheet.TOOLS -> ToolSheet(
                             ui, bottom, { sheet = it },
-                            { sheet = Sheet.NONE; actions.tour() }, { sheet = Sheet.NONE; actions.motion() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() },
+                            { sheet = Sheet.NONE; actions.tour() }, { sheet = Sheet.NONE; actions.motion() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() }, actions.gold, { sheet = Sheet.NONE; actions.light() },
                         )
                         Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, actions.ghost, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
@@ -367,7 +371,7 @@ fun DrawScope.searchMark(part: Float) {
 }
 
 @Composable
-private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, motion: () -> Unit, auto: () -> Unit, settings: () -> Unit) = Column(
+private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, motion: () -> Unit, auto: () -> Unit, settings: () -> Unit, gold: () -> String, light: () -> Unit) = Column(
     modifier.fillMaxWidth().background(Ink.copy(alpha = 0.9f)).pointerInput(Unit) { detectTapGestures { } }.padding(8.dp),
 ) {
     Row {
@@ -381,6 +385,14 @@ private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, t
         BigTool(Icons.Rounded.CenterFocusStrong, "Selbst suchen", if (ui.auto) "An" else "Aus", ui.auto, m, auto)
         BigTool(Icons.Rounded.Settings, "Einstellungen", "und Hilfe", false, m, settings)
         BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Allein, mit Ansage", false, m, motion)
+    }
+    Row(
+        Modifier.padding(horizontal = 6.dp).fillMaxWidth().clip(Corner).background(Panel).clickable(onClick = light).padding(horizontal = 14.dp, vertical = 12.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.WbTwilight, null, tint = Yellow, modifier = Modifier.size(24.dp))
+        Text("Goldenes Licht", Modifier.weight(1f), style = Label)
+        Text(remember { gold() }, style = Small, maxLines = 1)
     }
 }
 

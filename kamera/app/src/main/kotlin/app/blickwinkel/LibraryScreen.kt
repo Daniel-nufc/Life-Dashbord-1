@@ -43,6 +43,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -85,6 +88,19 @@ private fun DrawScope.gridMark() {
     for (i in 0 until 9) drawRect(if (i == 4) Yellow else Soft, Offset((i % 3) * (w + gap), (i / 3) * (w + gap)), Size(w, w))
 }
 
+private const val LONG_TEXT = "Weiches Wasser, Lichtspuren, Plätze ohne Leute"
+
+/** Lichtspuren: drei Bögen, der unterste gelb. */
+private fun DrawScope.trailMark() {
+    for (i in 0..2) drawPath(
+        Path().apply {
+            moveTo(0f, size.height * (0.3f + 0.25f * i))
+            cubicTo(size.width * 0.4f, size.height * (0.1f + 0.25f * i), size.width * 0.6f, size.height * (0.55f + 0.2f * i), size.width, size.height * (0.25f + 0.25f * i))
+        },
+        if (i == 2) Yellow else Soft, style = Stroke(size.width * 0.09f, cap = StrokeCap.Round),
+    )
+}
+
 /** Kontaktbogen: alle Fotos mit ihrer Bearbeitung, dicht nebeneinander und nach Tagen geordnet. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -97,6 +113,7 @@ fun LibraryScreen(
     onCollage: (List<Shot>) -> Unit,
     onFeed: (List<Shot>) -> Unit,
     onTreasures: () -> Unit,
+    onLong: () -> Unit,
     go: (Place) -> Unit,
 ) {
     // Auswahl für Collage oder Feed, in der Reihenfolge des Antippens; null = normal öffnen
@@ -117,7 +134,9 @@ fun LibraryScreen(
             // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
             Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
             if ((shots?.size ?: 0) > 1) Way("Feed planen", "Neun Fotos, ein Look, wie im Profil", { gridMark() }) { feed = true; picked = emptyList() }
+            else Way("Langzeit", LONG_TEXT, { trailMark() }, onLong)
         }
+        if (picked == null && (shots?.size ?: 0) > 1) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp).height(IntrinsicSize.Min)) { Way("Langzeit", LONG_TEXT, { trailMark() }, onLong) }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(
             "Noch ist hier nichts", "Mach dein erstes Foto, oder hol eins aus der Galerie und bearbeite es hier. Das Original bleibt dabei, wie es ist.", Modifier.weight(1f),

@@ -1,0 +1,251 @@
+package app.blickwinkel
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.blickwinkel.composer.LongShot
+import app.blickwinkel.composer.RgbImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+val LongShot.Kind.title get() = when (this) {
+    LongShot.Kind.SOFT -> "Seidig"
+    LongShot.Kind.LIGHTS -> "Lichtspuren"
+    LongShot.Kind.EMPTY -> "Ohne Leute"
+}
+
+private val LongShot.Kind.hint get() = when (this) {
+    LongShot.Kind.SOFT -> "Wasser und Wolken werden weich, alles Feste bleibt scharf."
+    LongShot.Kind.LIGHTS -> "Lichter von Autos und Fahrrädern ziehen Linien. Am besten abends."
+    LongShot.Kind.EMPTY -> "Wer durchs Bild läuft, verschwindet. Wer stehen bleibt, bleibt drauf."
+}
+
+/** Erst wählen: ein Video aufnehmen oder aus der Galerie holen. */
+@Composable
+fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+    BackHead("Langzeit", onBack)
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(18.dp)) {
+        Text("Zehn Sekunden Video, ein Foto. Ein Stativ brauchst du nicht.", Modifier.padding(top = 8.dp), style = Title)
+        LongShot.Kind.entries.forEach { k ->
+            Column {
+                Text(k.title, style = Heading)
+                Text(k.hint, Modifier.padding(top = 2.dp))
+            }
+        }
+        Text("Halt das Handy möglichst still und lass Häuser, Steine oder Bäume mit drauf. Daran richte ich die Bilder aus.", style = Small)
+    }
+    Column(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp)) {
+        ActionButton("Video aufnehmen", Modifier.fillMaxWidth(), strong = true, onClick = onRecord)
+        ActionButton("Video aus der Galerie", Modifier.fillMaxWidth(), onClick = onPick)
+    }
+}
+
+/** [state]: was gerade läuft, null = fertig. */
+@Composable
+fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
+    Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+        BackHead("Langzeit", onBack) { if (photo != null) QuietButton("Anderes Video", onClick = onOther) }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
+            if (photo == null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircularProgressIndicator(color = Yellow)
+                Text(state.orEmpty(), style = Heading)
+            }
+            else Image(photo.asImageBitmap(), "Langzeitfoto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        if (photo != null && kind != null) {
+            Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
+            OptionRow { LongShot.Kind.entries.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
+            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton("Speichern und bearbeiten", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onSave) }
+        }
+    }
+
+/** Lässt die Kamera-App filmen, höchstens zwölf Sekunden, und erlaubt ihr ausdrücklich, in unsere Datei zu schreiben. */
+private object FilmShort : ActivityResultContracts.CaptureVideo() {
+    override fun createIntent(context: Context, input: Uri): Intent = super.createIntent(context, input)
+        .putExtra(MediaStore.EXTRA_DURATION_LIMIT, 12)
+        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+/** Vom Video bis zum gespeicherten Foto; [onDone] öffnet es im Editor. */
+@Composable
+internal fun LongRoute(
+    read: (Context, Uri) -> Clip = ::VideoClip,
+    save: suspend (Context, Bitmap) -> Uri = { c, b -> PhotoStore.saveShot(c, b) },
+    toast: (Context, String) -> Unit = { c, text -> Toast.makeText(c, text, Toast.LENGTH_LONG).show() },
+    first: Uri? = null, onDone: suspend (Uri) -> Unit, onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val film = remember { PhotoStore.filmFile(context) }
+    var from by remember { mutableStateOf(first) }
+    // Zweimal dasselbe Video ist trotzdem ein neuer Anlauf
+    var turn by remember { mutableIntStateOf(0) }
+    var clip by remember { mutableStateOf<Clip?>(null) }
+    var shot by remember { mutableStateOf<LongShot?>(null) }
+    var kind by remember { mutableStateOf<LongShot.Kind?>(null) }
+    var state by remember { mutableStateOf<String?>("Ich lese das Video …") }
+    val made = remember { mutableMapOf<LongShot.Kind, Bitmap>() }
+    var shown by remember { mutableStateOf<Bitmap?>(null) }
+
+    fun use(uri: Uri?) {
+        if (uri == null) return
+        shot = null
+        kind = null
+        shown = null
+        made.clear()
+        from = uri
+        turn++
+    }
+    val record = rememberLauncherForActivityResult(FilmShort) { if (it || film.length() > 0) use(PhotoStore.shareUri(context, film)) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { use(it) }
+    fun start() = try {
+        film.delete()
+        record.launch(PhotoStore.shareUri(context, film))
+    } catch (e: ActivityNotFoundException) {
+        toast(context, "Keine App zum Filmen gefunden. Nimm ein Video aus der Galerie.")
+    }
+    fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+    // Das aufgenommene Video war nur Mittel zum Zweck und soll keinen Platz wegnehmen
+    DisposableEffect(Unit) { onDispose { film.delete() } }
+
+    fun failed(e: Throwable, text: String) {
+        if (e is CancellationException) throw e
+        toast(context, if (e is OutOfMemoryError) "Dafür reicht der Arbeitsspeicher gerade nicht." else text)
+    }
+    LaunchedEffect(from, turn) {
+        val uri = from ?: return@LaunchedEffect
+        state = "Ich lese das Video …"
+        var open: Clip? = null
+        try {
+            withContext(Dispatchers.Default) {
+                val c = withContext(Dispatchers.IO) { read(context, uri) }
+                open = c
+                val job = currentCoroutineContext()
+                val small = mutableListOf<RgbImage>()
+                if (c.count >= LongShot.LEAST) c.each(LongShot.SIDE) { i, b ->
+                    job.ensureActive()
+                    small += b
+                    state = "Ich lese das Video, ${percent((i + 1) / c.count)}"
+                }
+                shot = LongShot.of(small) { p ->
+                    job.ensureActive()
+                    state = "Ich lege die Bilder aufeinander, ${percent(p)}"
+                }
+                shot?.let { s -> kind = s.best }
+            }
+            clip = open
+            if (shot == null) {
+                toast(context, "Die Bilder passen nicht aufeinander. Halt das Handy stiller und nimm etwas Festes mit ins Bild.")
+                from = null
+            } else awaitCancellation()
+        } catch (e: Throwable) {
+            failed(e, "Das Video ließ sich nicht öffnen.")
+            from = null
+        } finally {
+            clip = null
+            open?.let { c -> withContext(NonCancellable + Dispatchers.IO) { synchronized(c) { c.close() } } }
+        }
+    }
+    LaunchedEffect(clip, kind) {
+        val c = clip ?: return@LaunchedEffect
+        val s = shot ?: return@LaunchedEffect
+        val k = kind ?: return@LaunchedEffect
+        made[k]?.let {
+            shown = it
+            state = null
+            return@LaunchedEffect
+        }
+        try {
+            state = "Ich rechne es in voller Größe …"
+            withContext(Dispatchers.Default) {
+                shown = s.preview(k).bitmap()
+                val job = currentCoroutineContext()
+                var stack: LongShot.Stack? = null
+                synchronized(c) {
+                    c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
+                        job.ensureActive()
+                        val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
+                        t.add(i, b.pixels)
+                        state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
+                    }
+                }
+                val t = stack!!
+                RgbImage(t.width, t.height, t.result()).bitmap().let { made[k] = it; shown = it }
+            }
+            state = null
+        } catch (e: Throwable) {
+            failed(e, "Das hat nicht geklappt. Versuch es mit einem kürzeren Video.")
+            state = null
+        }
+    }
+    if (from == null) LongStart(::start, ::choose, onBack)
+    else LongScreen(
+        shown, kind, state, { kind = it },
+        onSave = {
+            val k = kind
+            val b = made[k]
+            if (b != null) {
+                state = "Ich speichere …"
+                scope.launch {
+                    try {
+                        onDone(save(context, b))
+                    } catch (e: Throwable) {
+                        failed(e, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?")
+                    }
+                    state = null
+                }
+            }
+        },
+        onOther = { from = null; shot = null; kind = null; shown = null; made.clear() }, onBack = onBack,
+    )
+}
+
+private fun percent(p: Float) = "${(100 * p).roundToInt().coerceAtMost(100)} %"
+
+/** So groß wird das fertige Foto höchstens; ein 4K-Video wird dafür etwas verkleinert, das nimmt gleich Rauschen mit weg. */
+private const val FULL = 2880
+
+private fun RgbImage.bitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)

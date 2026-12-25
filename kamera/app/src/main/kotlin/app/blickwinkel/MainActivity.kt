@@ -79,6 +79,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.ZoneId
 
 class MainActivity : ComponentActivity() {
     /** Aus einer anderen App geteiltes Bild, das ein Vorbild werden soll. */
@@ -144,7 +146,7 @@ private fun Root(shared: Uri?, onShared: () -> Unit) {
 }
 
 /** Seiten, die über der Kamera aufgehen. */
-private enum class Page { SETTINGS, HELP, LICENSES }
+private enum class Page { SETTINGS, HELP, LICENSES, LIGHT }
 
 @Composable
 private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
@@ -156,6 +158,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     var open by remember { mutableStateOf<Uri?>(null) }
     // Hier gemerkt, damit man nach dem Ansehen eines Fundes wieder bei den Schätzen landet
     var digging by remember { mutableStateOf(false) }
+    var long by remember { mutableStateOf(false) }
 
     DisposableEffect(engine) { onDispose { engine.close() } }
     LaunchedEffect(engine, owner) {
@@ -193,6 +196,7 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     var grid by remember { mutableStateOf(Grid.entries.find { it.name == prefs.getString("grid", null) } ?: Grid.GOLDEN) }
     var place by remember { mutableStateOf(Place.CAMERA) }
     var page by remember { mutableStateOf<Page?>(null) }
+    var city by remember { mutableStateOf(City.pick(prefs.getString("city", null), ZoneId.systemDefault())) }
     fun changeGrid(g: Grid) {
         grid = g
         prefs.edit().putString("grid", g.name).apply()
@@ -320,6 +324,12 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
             TextScreen("Lizenzen", remember { context.assets.open("lizenzen.txt").bufferedReader().use { it.readText() } }) { page = Page.SETTINGS }
             return
         }
+        Page.LIGHT -> {
+            BackHandler { page = null }
+            val now by produceState(Instant.now()) { while (true) { delay(15_000); value = Instant.now() } }
+            LightScreen(city, { city = it; prefs.edit().putString("city", it.name).apply() }, now) { page = null }
+            return
+        }
         null -> Unit
     }
     if (place == Place.SORT) {
@@ -328,7 +338,16 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
     }
     if (place == Place.PHOTOS) {
         if (digging) TreasuresRoute(engine::treasure, { open = it }) { digging = false }
-        else LibraryRoute(engine::piece, { open = it }, { digging = true }, ::go)
+        else if (long) {
+            BackHandler { long = false }
+            LongRoute(onDone = {
+                // Aus dem Video kennt niemand die Lage des Handys
+                PhotoStore.learnTilt(context, it)
+                long = false
+                open = it
+            }) { long = false }
+        }
+        else LibraryRoute(engine::piece, { open = it }, { digging = true }, { long = true }, ::go)
         return
     }
 
@@ -381,6 +400,8 @@ private fun CameraRoute(shared: Uri?, onShared: () -> Unit) {
                 search = engine::searchNow,
                 auto = ::changeAuto,
                 settings = { page = Page.SETTINGS },
+                gold = { goldText(Instant.now(), city) },
+                light = { page = Page.LIGHT },
                 go = ::go,
                 ghost = ::changeGhost,
                 motion = { changeGhost(null); engine.startMotion() },
@@ -400,7 +421,7 @@ private fun versionOf(context: Context) = context.packageManager.getPackageInfo(
 private val thumbs = LruCache<String, Bitmap>(60)
 
 @Composable
-private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, go: (Place) -> Unit) {
+private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, onLong: () -> Unit, go: (Place) -> Unit) {
     BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -447,6 +468,7 @@ private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit
         onCollage = { laid = it },
         onFeed = { planned = it },
         onTreasures = onTreasures,
+        onLong = onLong,
         go = go,
     )
 }
