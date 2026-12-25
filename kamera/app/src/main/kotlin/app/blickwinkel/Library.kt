@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -74,7 +75,7 @@ object Library {
     suspend fun isSaved(context: Context, uri: Uri, edit: Edit): Boolean = withContext(Dispatchers.IO) {
         val (file, old) = prefs(context).getString(SAVED + uri, null)?.split("\n", limit = 2)?.takeIf { it.size == 2 } ?: return@withContext false
         // In den Papierkorb geschoben oder gelöscht zählt nicht mehr
-        Edit.decode(old)?.same(Edit.decode(edit.encode())!!) == true && runCatching { context.contentResolver.query(Uri.parse(file), arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } }.getOrNull() == true
+        Edit.decode(old)?.same(Edit.decode(edit.encode())!!) == true && Uri.parse(file).let { Gallery.where(context, listOf(it))[it] == Gallery.Where.GALLERY }
     }
 
     /** Foto aus der Galerie dazunehmen; die Leseerlaubnis bleibt auch nach einem Neustart. */
@@ -83,29 +84,82 @@ object Library {
         prefs(context).edit().putLong(IMPORT + uri, System.currentTimeMillis()).apply()
     }
 
-    fun isImported(context: Context, uri: Uri) = prefs(context).contains(IMPORT + uri)
-
-    /** Eigene Aufnahmen werden wirklich gelöscht, importierte Fotos nur aus der Bibliothek genommen. */
-    suspend fun remove(context: Context, shot: Shot) = withContext(Dispatchers.IO) {
-        if (shot.imported) runCatching { context.contentResolver.releasePersistableUriPermission(shot.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        else {
-            val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val name = context.contentResolver.query(shot.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-            context.contentResolver.delete(shot.uri, null, null)
-            // Die RAW-Datei derselben Aufnahme ist groß und in der Bibliothek nicht zu sehen
-            if (name != null && isOriginal(name)) context.contentResolver.delete(
-                images, "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(rawName(name), PhotoStore.FOLDER + "%"),
-            )
-        }
-        prefs(context).edit().remove(IMPORT + shot.uri).remove(EDIT + shot.uri).remove(CHOSEN + shot.uri).remove(SAVED + shot.uri).remove(MODEL + shot.uri).apply()
-        PhotoStore.forgetTilt(context, shot.uri)
-        DepthStore.forget(context, shot.uri)
-        PatchStore.forget(context, shot.uri)
+    /** Ein fremdes Foto kommt erst mal ohne Filter herein, nur gerade gerückt. */
+    suspend fun welcome(context: Context, uri: Uri) {
+        if (edit(context, uri) != Edit()) return
+        PhotoStore.learnTilt(context, uri)
+        saveEdit(context, uri, Edit(look = Look.ORIGINAL))
     }
 
-    /** Räumt geputzte Stücke von Fotos weg, die es nirgends mehr gibt, auch nicht im Papierkorb. */
+    /**
+     * Ein aus einer anderen App geteiltes Foto zum Bearbeiten. Liefert die Adresse, unter der es auch morgen noch da ist:
+     * die aus der Galerie, wenn die App sie lesen darf, sonst eine Kopie, denn die Leseerlaubnis der anderen App ist nur geliehen.
+     */
+    suspend fun adopt(context: Context, uri: Uri): Uri {
+        val known = uri.authority == MediaStore.AUTHORITY && uri.lastPathSegment?.toLongOrNull() != null && Gallery.access(context) == Gallery.Access.ALL
+        val kept = known || runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
+        val at = if (kept) uri else PhotoStore.adopt(context, uri)
+        // Eine eigene Aufnahme steht schon in der Bibliothek und behält ihre Bearbeitung
+        if (kept && all(context).none { it.uri == at }) import(context, at)
+        welcome(context, at)
+        return at
+    }
+
+    /** Alle [to] sehen danach aus wie [from]. */
+    fun copyLook(context: Context, from: Uri, to: List<Uri>) {
+        val model = edit(context, from)
+        for (uri in to) {
+            saveEdit(context, uri, edit(context, uri).colorsOf(model))
+            chosen(context, uri)
+        }
+    }
+
+    fun isImported(context: Context, uri: Uri) = prefs(context).contains(IMPORT + uri)
+
+    /**
+     * Eigene Aufnahmen kommen mit ihrer RAW-Datei in den Papierkorb, die Bearbeitung bleibt solange liegen.
+     * Fotos aus der Galerie werden nur hier vergessen. Liefert, was Android erst nach einer Rückfrage erlaubt,
+     * etwa Aufnahmen von vor einer Neuinstallation.
+     */
+    suspend fun remove(context: Context, shots: List<Shot>): List<Gallery.Gone> = withContext(Dispatchers.IO) {
+        for (s in shots.filter { it.imported }) {
+            runCatching { context.contentResolver.releasePersistableUriPermission(s.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            forget(context, s.uri)
+        }
+        val files = shots.filter { !it.imported }.flatMap { files(context, it.uri) }
+        val asked = files.filter { f ->
+            runCatching { context.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null) }
+            Gallery.where(context, listOf(f.uri))[f.uri] == Gallery.Where.GALLERY
+        }
+        // Unter „Aufräumen“, „Papierkorb“ lässt es sich zurückholen
+        Gallery.trashed(context, files - asked.toSet())
+        asked
+    }
+
+    /** Das Foto und die RAW-Datei derselben Aufnahme: Die ist groß und in der Bibliothek nicht zu sehen. */
+    private fun files(context: Context, uri: Uri): List<Gallery.Gone> {
+        val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns._ID)
+        var name = ""
+        val photo = Gallery.Gone(uri, context.contentResolver.query(uri, columns, null, null, null)?.use { if (it.moveToFirst()) { name = it.getString(1).orEmpty(); it.getLong(0) } else null } ?: 0, 0)
+        if (!isOriginal(name)) return listOf(photo)
+        val raw = context.contentResolver.query(images, columns, "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(rawName(name), PhotoStore.FOLDER + "%"), null)
+            ?.use { c -> buildList { while (c.moveToNext()) add(Gallery.Gone(ContentUris.withAppendedId(images, c.getLong(2)), c.getLong(0), 0)) } }
+        return listOf(photo) + raw.orEmpty()
+    }
+
+    private fun forget(context: Context, uri: Uri) {
+        prefs(context).edit().apply { for (k in listOf(IMPORT, EDIT, CHOSEN, SAVED, MODEL)) remove(k + uri) }.apply()
+        PhotoStore.forgetTilt(context, uri)
+        DepthStore.forget(context, uri)
+        PatchStore.forget(context, uri)
+    }
+
+    /** Vergisst Fotos, die es nirgends mehr gibt, auch nicht im Papierkorb: Bearbeitung, Tiefenkarte, geputzte Stücke. */
     suspend fun sweep(context: Context) = withContext(Dispatchers.IO) {
-        // Zeigt die Galerie gar kein Foto von uns, fehlt eher der Zugriff als das Foto
+        PhotoStore.tidyCache(context)
+        // Ohne vollen Zugriff zeigt Android ältere Aufnahmen vielleicht nur nicht an
+        if (Gallery.access(context) != Gallery.Access.ALL) return@withContext
         if (all(context).none { !it.imported }) return@withContext
         val withTrash = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
         val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()
@@ -113,10 +167,7 @@ object Library {
             val uri = Uri.parse(key.removePrefix(EDIT))
             // Nur wenn die Galerie sicher antwortet, dass das Foto weg ist
             val gone = runCatching { context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), withTrash, null)?.use { it.count == 0 } }.getOrNull() == true
-            if (gone) {
-                PatchStore.forget(context, uri)
-                DepthStore.forget(context, uri)
-            }
+            if (gone) forget(context, uri)
         }
     }
 

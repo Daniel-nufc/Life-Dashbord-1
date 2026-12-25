@@ -43,6 +43,24 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- Fotos aus einer anderen App teilen oder „Bearbeiten mit“ wählen: Sie öffnen sich im Editor -->
+        <activity-alias
+            android:name=".Bearbeiten"
+            android:exported="true"
+            android:label="Bearbeiten"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
         <!-- Reicht ein fertiges Foto an Instagram und Co. weiter, ohne dass eine Kopie in der Galerie landet -->
         <provider
             android:name="androidx.core.content.FileProvider"

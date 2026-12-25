@@ -257,7 +257,8 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
         // Ganz woanders hingeschaut: Ziel vergessen und neu suchen
         if (off < 1.2f) seen = true
-        val away = !atTarget && phase == Phase.GUIDING && off > 2.4f && seen
+        // Ein fast bildfüllender Rahmen ist sofort „am Ziel“ und lässt sich nicht mehr herauszoomen, auch den kann man verlassen
+        val away = (!atTarget || targetZoom <= baseZoom * 1.05f) && phase == Phase.GUIDING && off > 2.4f && seen
         awaySince = if (away) (if (awaySince < 0) nowMs else awaySince) else -1
         if (awaySince >= 0 && nowMs - awaySince > 1500) {
             awaySince = -1

@@ -29,6 +29,7 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     private val turn: Int
     private val rawWide: Boolean
     private val batch: Int
+    private val counted: Boolean
 
     init {
         try {
@@ -38,8 +39,10 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             val millis = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-            check(frames > 0 && millis > 0 && w > 0 && h > 0) { "kein Video" }
-            picked = pick(frames, millis)
+            check(millis > 0 && w > 0 && h > 0) { "kein Video" }
+            // Nicht jedes Video verrät, wie viele Bilder es hat; dann wird nach der Zeit gesucht
+            counted = frames > 0
+            picked = pick(if (counted) frames else (millis * GUESSED_FPS / 1000).toInt().coerceAtLeast(1), millis)
             every = if (picked.size > 1) picked[1] - picked[0] else 1
             turn = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt()
             rawWide = w > h
@@ -56,13 +59,17 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     override fun each(side: Int, all: Boolean, step: (Float, RgbImage) -> Unit) {
         val picked = if (all) (picked.first()..picked.last()).toList() else picked
         var size: Pair<Int, Int>? = null
+        var last: Bitmap? = null
         var i = 0
         while (i < picked.size) {
             val from = picked[i]
             val until = picked.indexOfLast { it < from + batch }
-            val some = video.getFramesAtIndex(from, picked[until] - from + 1)
+            val some = if (counted) video.getFramesAtIndex(from, picked[until] - from + 1) else null
             for (k in i..until) {
-                val b = upright(some[picked[k] - from])
+                // Manche Videos haben am Ende weniger Bilder, als sie angeben: Dann zählt das letzte noch einmal, damit die Nummern stimmen
+                val raw = if (some != null) some.getOrNull(picked[k] - from) else video.getFrameAtTime(picked[k] * 1_000_000L / GUESSED_FPS, MediaMetadataRetriever.OPTION_CLOSEST)
+                val b = raw?.let(::upright) ?: checkNotNull(last) { "keine Bilder" }
+                last = b
                 val f = min(1f, side / max(b.width, b.height).toFloat())
                 val (w, h) = size ?: ((b.width * f).roundToInt() to (b.height * f).roundToInt()).also { size = it }
                 val s = Bitmap.createScaledBitmap(half(b, w), w, h, true).let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }
@@ -74,7 +81,7 @@ class VideoClip(context: Context, uri: Uri) : Clip {
 
     /** Hochkant gefilmt, kommt aber quer heraus: dann von Hand drehen. */
     private fun upright(b: Bitmap): Bitmap =
-        if (turn % 180 != 0 && b.width > b.height == rawWide) Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true) else b
+        if (turn % 180 != 0 && b.width != b.height && b.width > b.height == rawWide) Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true) else b
 
     /** In Schritten halbieren, sonst flimmern feine Linien und das Ausrichten wird ungenau. */
     private fun half(b: Bitmap, width: Int): Bitmap {
@@ -86,6 +93,8 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     override fun close() = video.release()
 
     companion object {
+        private const val GUESSED_FPS = 30L
+
         /** Welche Bilder: höchstens zehn Sekunden aus der Mitte, höchstens [LongShot.MOST] Stück. */
         internal fun pick(frames: Int, millis: Long): List<Int> {
             val use = if (millis <= 10_000) frames else (frames * 10_000L / millis).toInt().coerceAtLeast(1)

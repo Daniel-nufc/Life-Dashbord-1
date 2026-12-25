@@ -40,21 +40,29 @@ enum class Motion(val title: String) { FRAME("Ausschnitt finden"), DEPTH("3D-Bew
 
 /** Das Foto als kurzes Video, läuft hier schon in Schleife. [film] = null: wird vorbereitet. [part]: wie weit das Video gerechnet ist, null = gerade nicht. */
 @Composable
-fun ReelScreen(film: Film?, kind: Motion, hint: String, part: Float?, onKind: (Motion) -> Unit, onSave: () -> Unit, onShare: () -> Unit, onInstagram: () -> Unit, onBack: () -> Unit, start: Float = 0f) {
+fun ReelScreen(film: Film?, kind: Motion, hint: String, part: Float?, onKind: (Motion) -> Unit, onSave: () -> Unit, onShare: () -> Unit, onInstagram: () -> Unit, onBack: () -> Unit, start: Float = 0f) =
+    // Die 3D-Bewegung geht nahtlos von vorn los, die andere braucht eine kleine Pause
+    FilmScreen("Als Video", film, if (kind == Motion.FRAME) 0.6f else 0f, hint, part, onSave, onShare, onInstagram, onBack, start) {
+        Motion.entries.forEach { m -> Option(m.title, m == kind) { if (part == null) onKind(m) } }
+    }
+
+/** Vorschau, die schon läuft, darunter [choices] und die Knöpfe. [pause]: so lange steht das Ende, bevor es von vorn losgeht. */
+@Composable
+fun FilmScreen(
+    title: String, film: Film?, pause: Float, hint: String, part: Float?, onSave: () -> Unit, onShare: () -> Unit, onInstagram: () -> Unit, onBack: () -> Unit, start: Float = 0f, choices: @Composable () -> Unit,
+) {
     BackHandler(onBack = onBack)
     var time by remember(film) { mutableFloatStateOf(start) }
     // Beim Rechnen steht die Vorschau, dann ist das Video schneller fertig
     val playing = film != null && part == null && start == 0f
     LaunchedEffect(film, playing) {
         if (film == null || !playing) return@LaunchedEffect
-        // Die 3D-Bewegung geht nahtlos von vorn los, die andere braucht eine kleine Pause
-        val pause = if (kind == Motion.FRAME) 0.6f else 0f
         val begin = withFrameNanos { it }
         while (true) withFrameNanos { time = ((it - begin) / 1e9f) % (film.seconds + pause) }
     }
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()) {
-        PageHead("Als Video") { QuietButton("Zurück", onClick = onBack) }
+        BackHead(title, onBack)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
             if (film == null) CircularProgressIndicator(color = Yellow)
             else Canvas(Modifier.aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).clipToBounds().semantics { contentDescription = "Vorschau des Videos" }) {
@@ -62,7 +70,7 @@ fun ReelScreen(film: Film?, kind: Motion, hint: String, part: Float?, onKind: (M
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            Motion.entries.forEach { m -> Option(m.title, m == kind) { if (part == null) onKind(m) } }
+            choices()
         }
         Text(
             if (part != null) "Ich rechne das Video … ${(100 * part).roundToInt()} %" else hint,

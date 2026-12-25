@@ -257,8 +257,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * schaut sie noch einmal aus der Nähe hin. Sieht sie auch dann nichts, war da nichts.
      */
     fun believe(img: RgbImage, found: List<Detection>, words: List<Detection>): List<Detection> {
-        val doubted = found.filter { it.motif in DOUBTED && words.none { w -> w.motif == it.motif } }.sortedByDescending { it.box.area }.take(4)
-        val real = doubted.firstOrNull { d ->
+        val doubted = found.filter { it.motif in DOUBTED && words.none { w -> w.motif == it.motif } }
+        // Die größten vier zeigen genug: Ist keins davon echt, sind es die kleineren auch nicht
+        val real = doubted.sortedByDescending { it.box.area }.take(4).firstOrNull { d ->
             floatArrayOf(1.6f, 3f).any { k ->
                 val f = Frame.centered(d.box.centerX, d.box.centerY, (k * maxOf(d.box.width, d.box.height)).coerceIn(0.12f, 1f))
                 spotOnce(img.resample(f, SPOT_SIZE, SPOT_SIZE)).any { w ->

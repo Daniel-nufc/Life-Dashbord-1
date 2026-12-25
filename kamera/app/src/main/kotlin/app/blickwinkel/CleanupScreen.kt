@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.systemGestureExclusion
@@ -48,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -69,6 +75,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,8 +107,8 @@ data class SortUi(
     val total: Int = 0,
     /** So viele genau gleiche Kopien des vordersten Fotos gibt es noch. */
     val copies: Int = 0,
-    /** Das vorderste Foto sieht aus wie ein aussortiertes, ist aber eine andere Datei. */
-    val similar: Boolean = false,
+    /** Das vorderste Foto sieht aus wie ein aussortiertes (false) oder behaltenes (true), ist aber eine andere Datei. */
+    val similar: Boolean? = null,
     /** Offen, wenn oben „Doppelte“ gewählt ist. */
     val doubles: DoublesUi? = null,
     /** Unter „Doppelte“ die fast gleichen statt der genau gleichen. */
@@ -208,7 +215,7 @@ private fun ColumnScope.SortBody(
         }
         if (now != null) {
             if (ui.copies > 0) Text("${ui.copies + 1}× auf dem Handy, gilt für alle", Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), color = Yellow, style = Label, textAlign = TextAlign.Center)
-            else if (ui.similar) Text("Sieht aus wie eins, das du aussortiert hast.", Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), color = Yellow, style = Label, textAlign = TextAlign.Center)
+            else if (ui.similar != null) Text("Sieht aus wie eins, das du ${if (ui.similar) "behalten" else "aussortiert"} hast.", Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), color = Yellow, style = Label, textAlign = TextAlign.Center)
             Text(
                 listOf(sizeText(now.size), SimpleDateFormat("d. MMMM yyyy", Locale.GERMANY).format(Date(now.time)), "noch ${rest.size}").joinToString("  ·  "),
                 style = Label, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -217,7 +224,7 @@ private fun ColumnScope.SortBody(
                 val m = Modifier.weight(1f)
                 Choice(Icons.Rounded.Close, "Weg", Red, m) { actions.discard(now) }
                 Choice(Icons.AutoMirrored.Rounded.Undo, "Zurück", Paper, m, ui.canUndo, actions.undo)
-                if (!now.video) Choice(Icons.Rounded.Edit, "Überarbeiten", Yellow, Modifier.weight(1.4f)) { actions.revise(now) }
+                if (now.still) Choice(Icons.Rounded.Edit, "Überarbeiten", Yellow, Modifier.weight(1.4f)) { actions.revise(now) }
                 Choice(Icons.Rounded.Check, "Behalten", Green, m) { actions.keep(now) }
             }
         }
@@ -404,7 +411,7 @@ fun ReviseScreen(ui: ReviseUi, actions: ReviseActions) {
         f?.crop?.let { c ->
             val on = ui.edit.cropZoom > 1.001f
             Row(Modifier.align(Alignment.Start).padding(start = 16.dp, top = 6.dp)) {
-                Option(if (on) "Zuschnitt an" else "Zuschnitt ausprobieren", on) { actions.edit(if (on) ui.edit.copy(cropX = 0f, cropY = 0f, cropZoom = 1f) else ui.edit.copy(cropX = c.x, cropY = c.y, cropZoom = c.zoom)) }
+                Switch("Zuschnitt", on) { actions.edit(if (on) ui.edit.copy(cropX = 0f, cropY = 0f, cropZoom = 1f) else ui.edit.copy(cropX = c.x, cropY = c.y, cropZoom = c.zoom)) }
             }
         }
         if (ui.motion) Text(
@@ -451,6 +458,8 @@ internal fun Compare(before: Bitmap, after: Bitmap, split: Float, onSplit: (Floa
             contentScale = ContentScale.FillBounds,
         )
         val tag = Modifier.padding(10.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp)
+        // Ruht der Strich am Rand, sagt das Wort daneben, was er tut
+        if (split == 0f) Text("Vorher", Modifier.align(Alignment.CenterStart).padding(start = 8.dp).then(tag), color = Paper, style = Label)
         if (split > 0.25f) Text("Vorher", Modifier.align(Alignment.BottomStart).then(tag), color = Paper, style = Label)
         if (split > 0f && split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, style = Label)
     }
@@ -469,6 +478,7 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, copie
                 Text(
                     "Original ${sizeText(m.size)}, neu ${sizeText(new.size)}." + (if (new.size < m.size) " Ohne das Original sparst du ${sizeText(m.size - new.size)}." else " Das neue ist nicht kleiner."),
                 )
+                new.loss?.let { Text("Das neue Foto hat $it. Zum Posten und für den Bildschirm reicht das.", Modifier.padding(top = 8.dp)) }
                 if (copies > 0) Text("Das Original liegt ${copies + 1}× auf dem Handy. Alle Kopien davon gehen mit weg.", Modifier.padding(top = 8.dp), color = Yellow)
                 if (motion) Text("Das Original ist ein Bewegungsfoto. Das kurze Video darin wäre weg.", Modifier.padding(top = 8.dp), color = Yellow)
                 Row(Modifier.padding(top = 12.dp).clip(Corner).clickable { sure = !sure }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -488,19 +498,43 @@ private fun ReplaceDialog(m: Media, new: Refresher.Saved, motion: Boolean, copie
     )
 }
 
-/** Was die App in den Papierkorb gelegt hat. Erst das Leeren macht Speicher frei. */
+/** Behaltenes noch einmal zeigen? [where]: nur aus diesem Album oder Stapel. */
 @Composable
-fun TrashScreen(all: List<Gallery.Gone>, onRestore: () -> Unit, onEmpty: () -> Unit, onBack: () -> Unit) {
+fun AgainDialog(count: Int, where: String, onClose: () -> Unit, onYes: () -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = { QuietButton("Noch mal zeigen", color = Yellow) { onClose(); onYes() } },
+    dismissButton = { QuietButton("Abbrechen", onClick = onClose) },
+    title = { Text(if (count == 1) "1 Behaltenes noch mal zeigen?" else "$count Behaltene noch mal zeigen?") },
+    text = { Text("Du entscheidest dann neu über alles, was du in „$where“ behalten hast. Gelöscht wird dadurch nichts.") },
+    containerColor = Panel, shape = Corner,
+)
+
+/** Was die App in den Papierkorb gelegt hat. Erst das Leeren macht Speicher frei. Angetipptes lässt sich einzeln zurückholen. */
+@Composable
+fun TrashScreen(all: List<Gallery.Gone>, picture: suspend (Uri) -> Bitmap?, onRestore: (List<Gallery.Gone>) -> Unit, onEmpty: () -> Unit, onBack: () -> Unit) {
+    var picked by remember { mutableStateOf(emptySet<Uri>()) }
+    val chosen = all.filter { it.uri in picked }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         BackHead("Papierkorb", onBack)
+        if (all.isEmpty()) return@Column Notice("Der Papierkorb ist leer", "Was du links wegwischst, landet nach deiner Bestätigung hier.") {}
         val size = sizeText(all.sumOf { it.size })
-        if (all.isEmpty()) Notice("Der Papierkorb ist leer", "Was du links wegwischst, landet nach deiner Bestätigung hier.") {}
-        else Notice(
-            if (all.size == 1) "1 Datei, $size" else "${all.size} Dateien, $size",
-            "Der Platz wird erst frei, wenn du den Papierkorb leerst. Sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.",
+        Text(if (all.size == 1) "1 Datei, $size" else "${all.size} Dateien, $size", Modifier.padding(horizontal = 16.dp), style = Heading)
+        Text("Der Platz wird erst frei, wenn du den Papierkorb leerst. Sonst löscht Android alles von selbst nach ${Gallery.TRASH_DAYS} Tagen.", Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp))
+        LazyVerticalGrid(
+            GridCells.Adaptive(84.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            ActionButton("Endgültig löschen, $size frei", Modifier.fillMaxWidth(), danger = true, onClick = onEmpty)
-            ActionButton("Alles wiederherstellen", Modifier.fillMaxWidth().padding(top = 10.dp), onClick = onRestore)
+            items(all, { it.uri.toString() }) { g ->
+                val image by produceState<Bitmap?>(null, g.uri) { value = picture(g.uri) }
+                val on = g.uri in picked
+                Box(
+                    Modifier.aspectRatio(1f).background(Panel).clickable(onClickLabel = "Zum Zurückholen wählen") { picked = if (on) picked - g.uri else picked + g.uri }
+                        .semantics { contentDescription = "Im Papierkorb, ${sizeText(g.size)}"; selected = on }.marked(on),
+                ) { image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+            }
+        }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            ActionButton(if (chosen.isEmpty()) "Alles wiederherstellen" else "${chosen.size} wiederherstellen", Modifier.fillMaxWidth(), strong = chosen.isNotEmpty()) { onRestore(chosen.ifEmpty { all }); picked = emptySet() }
+            ActionButton("Alles endgültig löschen, $size frei", Modifier.fillMaxWidth(), danger = true, enabled = chosen.isEmpty(), onClick = onEmpty)
         }
     }
 }

@@ -1,0 +1,345 @@
+package app.blickwinkel
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalContext
+import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.Splash
+import app.blickwinkel.composer.Leveling
+import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Palette
+import app.blickwinkel.composer.Patch
+import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Stroke
+import app.blickwinkel.composer.Tilt
+import app.blickwinkel.composer.ZoneRetoucher
+import java.util.Date
+import kotlin.math.max
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class Extra { VIDEO, CAPTION, CAROUSEL, DOUBLE }
+
+@Composable
+internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val remover = rememberRemover { onBack() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var steps by remember(uri) { mutableStateOf(Steps(Library.edit(context, uri))) }
+    val edit = steps.now
+    /** Jede Änderung von Hand ist ein Schritt, den man zurücknehmen kann. */
+    fun change(e: Edit) { steps = steps.to(e, SystemClock.uptimeMillis()) }
+    var doing by remember { mutableStateOf<Doing?>(null) }
+    val imported = remember(uri) { Library.isImported(context, uri) }
+    var isNew by remember(uri) { mutableStateOf(Library.isNew(context, uri)) }
+    val tilt = remember(uri) { PhotoStore.tiltOf(context, uri) }
+    val canStraighten = crooked(tilt)
+    // Wie das ganze Foto liegt. Am Regler ziehen soll nicht bei jedem Schritt alle Vorschläge neu rechnen
+    var placed by remember(uri) { mutableStateOf(edit.placed) }
+    LaunchedEffect(uri, edit.placed) {
+        val want = edit.placed
+        if (placed.upright != want.upright || placed.tilt != want.tilt) delay(500)
+        placed = want
+    }
+    val raw by produceState<Bitmap?>(null, uri) {
+        value = try {
+            PhotoStore.load(context, uri, 1600)
+        } catch (e: Exception) { // gelöscht oder Leseerlaubnis weg
+            Toast.makeText(context, "Das Foto ist nicht mehr da.", Toast.LENGTH_LONG).show()
+            onBack()
+            null
+        }
+    }
+    // Das ganze Foto ohne Filter, aber ohne das schon Weggeputzte. Darauf bauen alle Vorschläge auf
+    val cleaned by produceState<Pair<Bitmap, List<Spot>>?>(null, raw, edit.spots) {
+        val spots = edit.spots
+        value = raw?.let { r -> withContext(Dispatchers.IO) { PatchStore.apply(context, uri, r, spots) } to spots }
+    }
+    val pic = cleaned?.first
+    // Einmal gerechnet und gemerkt
+    val layers by produceState<Layers?>(null, pic) {
+        val (r, spots) = cleaned ?: return@produceState
+        val known = withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) }
+        // Karten von vor 2.3 wissen noch nicht, was das Motiv ist, die von vor 3.8 nichts vom Himmel
+        value = known?.takeIf { it.subject != null && it.sky != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
+    }
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.mood) {
+        val r = pic ?: return@produceState
+        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom))
+        val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
+        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood))
+    }
+    var own by remember { mutableStateOf(Library.filters(context)) }
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, placed, edit.format) {
+        val r = pic ?: return@produceState
+        if (own.isEmpty()) return@produceState
+        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom))
+        val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
+        for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette))
+    }
+    var learning by remember { mutableStateOf(false) }
+    val learn = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
+        if (from != null) scope.launch {
+            learning = true
+            try {
+                val f = Library.addFilter(context, withContext(Dispatchers.Default) { Palette.of(PhotoStore.rgb(PhotoStore.load(context, from, 700))) })
+                own = Library.filters(context)
+                change(steps.now.use(f.palette))
+                Toast.makeText(context, "Gespeichert als „${f.name}“. Halte ihn gedrückt, um ihn zu löschen.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Toast.makeText(context, "Das Bild ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+            } finally {
+                learning = false
+            }
+        }
+    }
+    // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
+    val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
+    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, placed) {
+        value = null
+        val r = pic ?: return@produceState
+        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed)
+        val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
+        // Mit Vorbild fotografiert: Zuschnitt und Farben von dort stehen ganz vorn
+        val model = Library.template(context, uri)?.let { (id, flip) -> withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { like(b, it, flip) } }
+        val found = listOfNotNull(model) + propose(b, target)
+        // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
+        if (isNew) {
+            if (found.isNotEmpty()) {
+                val e = steps.now
+                if (e.look == Look.AUTO && e.palette == null && e.amount == 1f) steps = steps.quiet(e.lookOf(found.first()))
+                Library.saveEdit(context, uri, steps.now)
+                Library.chosen(context, uri)
+            }
+            // Ohne Vorschlag, etwa wenn die KI fehlt, darf „Ich suche …“ nicht für immer stehen bleiben
+            isNew = false
+        }
+        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette, p.mood) }
+    }
+    // „Auto“ richtet sich nach dem Erkannten. Fotos, die schon mit dem alten „Auto“ bearbeitet sind, ändern sich nicht von selbst
+    LaunchedEffect(ready, edit.look, edit.palette) {
+        val seen = ready?.firstNotNullOfOrNull { it.first.mood }
+        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) steps = steps.quiet(edit.copy(mood = seen))
+    }
+    // Auf Knopfdruck: Was steckt noch in diesem Foto?
+    var finds by remember(pic, placed) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
+    var hunting by remember { mutableIntStateOf(0) }
+    var huntId by remember { mutableIntStateOf(0) }
+    // Gedreht, gespiegelt oder geputzt: Eine laufende Suche passt nicht mehr zum Bild
+    LaunchedEffect(pic, placed) { hunting = 0 }
+
+    fun startHunt() {
+        val r = pic ?: return
+        if (hunting != 0) return
+        val id = ++huntId
+        hunting = id
+        val lying = placed
+        scope.launch {
+            val b = PhotoStore.cut(PhotoStore.level(r, tilt, lying), lying)
+            val found = hunt(b, PhotoStore.longSide(context, uri))
+            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount, mood = p.mood) }
+            if (hunting != id) return@launch
+            hunting = 0
+            finds = shown
+            if (found == null) Toast.makeText(context, "Die Suche hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+            else if (found.isEmpty()) Toast.makeText(context, "Mehr steckt hier nicht drin. So wie es ist, ist es am stärksten.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Hebt sich das Motiv klar ab, gibt es die Empfehlung noch einmal mit unscharfem Hintergrund
+    val deep by produceState<Pair<Proposal, Bitmap>?>(null, ready, layers) {
+        value = null
+        val l = layers?.takeIf { it.clear } ?: return@produceState
+        val r = pic ?: return@produceState
+        val p = ready?.firstOrNull { !it.first.model }?.first?.copy(blur = 0.6f) ?: return@produceState
+        val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
+        value = p to Darkroom(small, tilt, PhotoStore.Info("", Date()), layers = l).render(placed.with(p))
+    }
+    var shown by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var before by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    /** Wo im gezeigten Bild das Foto selbst liegt, denn drumherum kann ein Rahmen sein. */
+    var inside by remember(uri) { mutableStateOf(Frame.FULL) }
+    LaunchedEffect(raw, layers) {
+        val r = raw ?: return@LaunchedEffect
+        val room = Darkroom(r, tilt, withContext(Dispatchers.IO) { PhotoStore.info(context, uri) }, layers = layers) { b, spots -> PatchStore.apply(context, uri, b, spots) }
+        // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
+        snapshotFlow { steps.now }.conflate().collect {
+            // Erst beide rechnen, dann zusammen zeigen, sonst passen die Hälften kurz nicht zueinander
+            val after = room.render(it)
+            val plain = room.before(it)
+            val inner = room.base(it).let { b -> PhotoStore.inside(it.border, b.width, b.height) }
+            shown = after
+            before = plain
+            inside = inner
+        }
+    }
+    // Jede Änderung merken; das Original bleibt unberührt
+    LaunchedEffect(uri) { snapshotFlow { steps.now }.drop(1).collect { Library.saveEdit(context, uri, it) } }
+
+    var wiping by remember { mutableStateOf(false) }
+    LaunchedEffect(uri) { withContext(Dispatchers.IO) { PatchStore.tidy(context, uri, edit.spots) } }
+
+    // Wer schon weg ist, wird nicht noch einmal markiert: gesucht wird im geputzten Foto
+    var cleaning by remember { mutableStateOf(false) }
+    // Die alten Markierungen bleiben, bis die neuen da sind: Wer gleich den Nächsten antippt, soll ihn auch treffen
+    var people by remember(uri) { mutableStateOf(emptyList<Frame>()) }
+    LaunchedEffect(pic, cleaning) { if (cleaning) pic?.let { people = bystanders(it) } }
+
+    fun wipe(strokes: List<Stroke>) {
+        if (wiping) return
+        wiping = true
+        scope.launch {
+            // Erst am Ende übernehmen, sonst rechnet nach jeder Stelle alles andere neu
+            val fresh = mutableListOf<Spot>()
+            try {
+                // Groß gerechnet, damit die Stelle auch im gespeicherten Foto scharf ist
+                // Ein Strich quer durchs ganze Bild braucht viel Umgebung, dafür reicht etwas weniger Auflösung
+                val long = strokes.maxOf { s -> s.points.let { p -> max(p.maxOf { it.first } - p.minOf { it.first }, p.maxOf { it.second } - p.minOf { it.second }) } }
+                val large = PhotoStore.load(context, uri, if (long > 0.3f) 2600 else 4000)
+                var clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, large, steps.now.spots) }
+                for ((i, stroke) in strokes.withIndex()) {
+                    val patch = erase(clean, stroke)
+                    if (patch == null) {
+                        Toast.makeText(context, "Das ist zu viel auf einmal. Mal nur über das, was stört.", Toast.LENGTH_LONG).show()
+                        break
+                    }
+                    val spot = withContext(Dispatchers.IO) { PatchStore.save(context, uri, patch) }
+                    // Der Nächste wird schon ohne den Vorigen gerechnet
+                    if (i < strokes.lastIndex) clean = withContext(Dispatchers.IO) { PatchStore.apply(context, uri, clean, listOf(spot)) }
+                    fresh += spot
+                    people = people.filter { p -> stroke.points.none { (x, y) -> x in p.left..p.right && y in p.top..p.bottom } }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Das hat nicht geklappt. Versuch es noch mal.", Toast.LENGTH_LONG).show()
+            } catch (e: OutOfMemoryError) {
+                Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
+            } finally {
+                if (fresh.isNotEmpty()) {
+                    val e = steps.now.let { it.copy(spots = it.spots + fresh) }
+                    change(e)
+                    // Wer mittendrin geht, behält trotzdem, was schon weg war
+                    Library.saveEdit(context, uri, e)
+                }
+                wiping = false
+            }
+        }
+    }
+
+    /** Speichern geht zu Ende, auch wenn man schon weiterfotografiert. */
+    fun save() {
+        if (doing != null) return
+        doing = Doing.SAVE
+        val e = steps.now
+        Errands.run(context, { doing = null }) { if (export(context, uri, e, insta = false, share = false) == uri) "Ist schon in deiner Galerie" else Errands.SAVED }
+    }
+
+    /** Teilen dagegen nur, solange man noch da ist: Sonst ginge später ungefragt ein Fenster auf. */
+    fun share(to: Doing, app: String?) {
+        if (doing != null) return
+        doing = to
+        scope.launch {
+            try {
+                Errands.attempt {
+                    sendPhoto(context, export(context, uri, steps.now, insta = app != null, share = true), app)
+                    null
+                }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            } finally {
+                doing = null
+            }
+        }
+    }
+
+    var making by remember(uri) { mutableStateOf<Extra?>(null) }
+    fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
+    ResultScreen(
+        shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten, doing != null || shown == null,
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Erkannt: ${it.title}" } },
+        onEdit = ::change,
+        actions = ResultActions(
+            back = onBack,
+            save = ::save,
+            share = { share(Doing.SHARE, null) },
+            doing = doing,
+            undo = { steps = steps.back() }.takeIf { steps.past.isNotEmpty() },
+            redo = { steps = steps.forth() }.takeIf { steps.future.isNotEmpty() },
+            delete = { remover.remove(listOf(Shot(uri, 0, imported))) },
+            imported = imported,
+            focus = raw?.takeIf { layers != null }?.let { r ->
+                { x, y ->
+                    val i = inside
+                    val at = ((x - i.left) / i.width).coerceIn(0f, 1f) to ((y - i.top) / i.height).coerceIn(0f, 1f)
+                    steps.now.let { e -> e.original(at.first, at.second, r.width, r.height).let { (u, v) -> change(e.copy(focusX = u, focusY = v, blur = if (e.blur > 0f) e.blur else 0.6f)) } }
+                }
+            },
+            splash = layers?.let(Splash::useful) == true,
+            zones = remember(layers) { layers?.let(ZoneRetoucher::of).orEmpty() },
+            lean = tilt?.lean,
+            own = OwnFilters(
+                own.map { it to ownPreviews[it] }, learning,
+                add = { learn.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                remove = { f ->
+                    Library.removeFilter(context, f)
+                    own = Library.filters(context)
+                },
+            ),
+            hunt = Hunt(hunting != 0, if (finds == null) ::startHunt else null),
+            wiping = Wiping(
+                pic, wiping, edit.spots.size, ::wipe, people = people, open = { cleaning = true },
+                // Das Stück bleibt liegen, falls man es doch zurückwill; aufgeräumt wird beim nächsten Öffnen
+                undo = { change(edit.copy(spots = edit.spots.dropLast(1))) },
+            ),
+            instagram = { share(Doing.INSTAGRAM, "com.instagram.android") },
+            // Erst, wenn alles feststeht, sonst zeigen sie noch den alten Stand
+            video = { extra(Extra.VIDEO) }, caption = { extra(Extra.CAPTION) }, carousel = { extra(Extra.CAROUSEL) }, double = { extra(Extra.DOUBLE) },
+        ),
+    )
+    // Liegt darüber, damit man danach im selben Werkzeug weitermacht
+    when (making) {
+        Extra.VIDEO -> ReelRoute(uri, edit, depth) { making = null }
+        Extra.CAPTION -> CaptionRoute(uri, edit, depth) { making = null }
+        Extra.CAROUSEL -> CarouselRoute(uri, edit, hunt) { making = null }
+        Extra.DOUBLE -> DoubleRoute(uri, edit, depth) { making = null }
+        null -> Unit
+    }
+}
+
+/** Gibt es etwas gerade zu rücken? */
+private fun crooked(tilt: Tilt?) = tilt?.let { Leveling.of(it.wanted(straight = true, upright = 0f)) } != null
+
+/** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
+internal suspend fun export(context: Context, uri: Uri, e: Edit, insta: Boolean, share: Boolean): Uri {
+    val crooked = crooked(PhotoStore.tiltOf(context, uri))
+    if (!insta && e.copy(straight = e.straight && crooked, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
+    if (share) return PhotoStore.share(context, Darkroom.open(context, uri, 6000, insta).render(e))
+    // Zweimal auf Speichern getippt: eine Kopie genügt
+    if (Library.isSaved(context, uri, e)) return uri
+    return PhotoStore.save(context, Darkroom.open(context, uri, 6000).render(e)).also { Library.saved(context, uri, e, it) }
+}

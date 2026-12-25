@@ -18,11 +18,12 @@ data class Tilt(val roll: Float, val pitch: Float, val tanX: Float, val tanY: Fl
     /**
      * Was davon ausgeglichen werden soll. [straight]: der Horizont. [upright]: stürzende Linien, in Grad; das kostet so viel
      * Rand, dass es nur auf Wunsch passiert. null: Neigung wie gehalten, so war es bei Fotos aus der Zeit vor 3.6.
+     * [by]: von Hand noch so viel Grad im Uhrzeigersinn dazu.
      */
-    fun wanted(straight: Boolean, upright: Float?): Tilt = when {
+    fun wanted(straight: Boolean, upright: Float?, by: Float = 0f): Tilt = when {
         upright == null -> if (straight) this else copy(roll = 0f, pitch = 0f)
         else -> copy(roll = if (straight && abs(roll) <= Leveling.MAX_ROLL) roll else 0f, pitch = upright)
-    }
+    }.let { if (by == 0f) it else it.copy(roll = ((if (abs(it.roll) <= Leveling.MAX_ROLL) it.roll else 0f) + by).coerceIn(-Leveling.MAX_ROLL, Leveling.MAX_ROLL)) }
 
     /** Um wie viel Grad man aufrichten müsste, damit Hauswände senkrecht stehen; null, wenn es sich nicht lohnt oder der Blick zu steil ist. */
     val lean: Float? get() = if (abs(pitch) !in 2f..35f) null else pitch.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH)

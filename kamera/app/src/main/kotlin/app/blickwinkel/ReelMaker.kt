@@ -11,6 +11,7 @@ import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Reel
 import app.blickwinkel.composer.Relief
+import app.blickwinkel.composer.Show
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -81,5 +82,28 @@ class ReliefFilm(done: Bitmap, layers: Layers) : Film() {
         c.clipRect(place)
         c.drawBitmapMesh(photo, Relief.COLS, Relief.ROWS, knots, 0, null, 0, smooth)
         c.restore()
+    }
+}
+
+/** Mehrere fertige Fotos hintereinander, siehe [Show]. Alle sind schon hochkant 9:16 zugeschnitten. */
+class ShowFilm(private val photos: List<Bitmap>, hold: Float) : Film() {
+    private val show = Show(photos.size, hold)
+    override val seconds get() = show.seconds
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    @Synchronized
+    override fun draw(c: Canvas, t: Float) {
+        c.drawColor(Ink.toArgb())
+        for (l in show.at(t)) {
+            paint.alpha = (255 * l.alpha).roundToInt()
+            val w = WIDTH * l.zoom / 2
+            val h = HEIGHT * l.zoom / 2
+            c.drawBitmap(photos[l.index], null, RectF(WIDTH / 2f - w, HEIGHT / 2f - h, WIDTH / 2f + w, HEIGHT / 2f + h), paint)
+        }
+    }
+
+    companion object {
+        /** So breit müssen die Fotos sein, damit sie auch ganz herangefahren scharf sind. */
+        val PHOTO_WIDTH = (WIDTH * (1 + Show.MOVE)).roundToInt()
     }
 }

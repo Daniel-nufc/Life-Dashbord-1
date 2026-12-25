@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Wie ein Bild gegenüber dem mittleren liegt: um [a] größer, um [b] gedreht, um [x] und [y] verschoben. Einheit ist die Bildbreite, Nullpunkt die Mitte. */
@@ -37,13 +38,37 @@ class LongShot private constructor(private val small: List<RgbImage>, private va
         if (dark && trails) Kind.LIGHTS else Kind.SOFT
     }
 
+    /**
+     * Der Teil des Bildes, den die allermeisten Aufnahmen zeigen. Am Rand fehlt durch das Wackeln immer etwas,
+     * dort bliebe es sonst schwarz oder unruhig.
+     */
+    val safe: Frame by lazy {
+        val seen = IntArray(width * height)
+        for (k in good) warp(small[k], drifts[k]!!).forEachIndexed { i, p -> if (p != 0) seen[i]++ }
+        val need = (0.8f * good.size).coerceAtLeast(1f)
+        var l = 0
+        var t = 0
+        var r = width - 1
+        var b = height - 1
+        fun column(x: Int) = (t..b).count { seen[it * width + x] < need } / (b - t + 1f)
+        fun row(y: Int) = (l..r).count { seen[y * width + it] < need } / (r - l + 1f)
+        while (r - l > width / 2 && b - t > height / 2) {
+            // Immer die Seite einrücken, an der am meisten fehlt
+            val bad = listOf(column(l), row(t), column(r), row(b))
+            val worst = bad.max()
+            if (worst == 0f) break
+            when (bad.indexOf(worst)) { 0 -> l++; 1 -> t++; 2 -> r--; else -> b-- }
+        }
+        Frame(l / width.toFloat(), t / height.toFloat(), (r + 1 - l) / width.toFloat(), (b + 1 - t) / height.toFloat())
+    }
+
     private val made = HashMap<Kind, RgbImage>()
 
     @Synchronized
     fun preview(kind: Kind): RgbImage = made.getOrPut(kind) {
         val s = Stack(kind, width, height)
         good.forEach { s.add(it, small[it].pixels) }
-        RgbImage(width, height, s.result())
+        s.image()
     }
 
     /** Sammelt die Bilder in voller Größe, eins nach dem anderen; es muss nie mehr als eins im Speicher sein. */
@@ -104,7 +129,18 @@ class LongShot private constructor(private val small: List<RgbImage>, private va
             }
         }
 
-        fun result(): IntArray {
+        /** Fertig, ohne den lückenhaften Rand. */
+        fun image(): RgbImage {
+            val px = result()
+            val x0 = (safe.left * width).roundToInt()
+            val y0 = (safe.top * height).roundToInt()
+            val w = (safe.width * width).roundToInt().coerceIn(1, width - x0)
+            val h = (safe.height * height).roundToInt().coerceIn(1, height - y0)
+            if (w == width && h == height) return RgbImage(width, height, px)
+            return RgbImage(w, h, IntArray(w * h).also { out -> for (y in 0 until h) px.copyInto(out, y * w, (y0 + y) * width + x0, (y0 + y) * width + x0 + w) })
+        }
+
+        internal fun result(): IntArray {
             val out = IntArray(width * height)
             IntStream.range(0, out.size).parallel().forEach { i ->
                 val n = max(1, count[i]).toFloat()

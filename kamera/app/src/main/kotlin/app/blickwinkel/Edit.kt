@@ -9,6 +9,7 @@ import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
+import app.blickwinkel.composer.Zone
 import org.json.JSONObject
 
 /** Alles, was man am fertigen Foto einstellen kann. Das Original wird nie verändert, nur diese Liste gespeichert. */
@@ -46,7 +47,20 @@ data class Edit(
     val mood: Mood? = null,
     /** Stürzende Linien aufrichten, in Grad (+ = nach oben fotografiert). null = automatisch, so sind Bearbeitungen von vor 3.6 gespeichert. */
     val upright: Float? = 0f,
+    /** Von Hand gedreht, in Grad im Uhrzeigersinn; kommt zum automatischen Geraderücken dazu. */
+    val tilt: Float = 0f,
+    /** Eigene Regler nur für Motiv, Hintergrund oder Himmel. */
+    val zones: Map<Zone, Tune> = emptyMap(),
 ) {
+    /** Nur die Lage des ganzen Fotos, noch ohne Zuschnitt und Farben. */
+    val placed get() = Edit(straight = straight, upright = upright, tilt = tilt, turns = turns, flip = flip)
+
+    fun with(z: Zone, t: Tune) = copy(zones = if (t.neutral) zones - z else zones + (z to t))
+
+    /** Regler für das ganze Foto (null) oder einen Bereich. */
+    fun tuneOf(z: Zone?): Tune = if (z == null) tune else zones[z] ?: Tune()
+    fun withTune(z: Zone?, t: Tune) = if (z == null) copy(tune = t) else with(z, t)
+
     /** Ein anderes Wetter löst das alte ab. */
     fun weather(a: Air, amount: Float) = if (amount <= 0f) copy(air = null, airAmount = 0f) else copy(air = a, airAmount = amount)
 
@@ -68,6 +82,13 @@ data class Edit(
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
     fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette, mood = p.mood ?: mood)
 
+    /** Farben wie auf einem anderen Foto: Filter und Regler, auch die für einzelne Bereiche. Zuschnitt, Lage und Geputztes bleiben. */
+    fun colorsOf(o: Edit) = copy(
+        look = o.look, amount = o.amount, palette = o.palette, tune = o.tune, zones = o.zones, air = o.air, airAmount = o.airAmount, splash = o.splash,
+        // „Auto“ soll auch hier nach der Stimmung des ersten entwickeln, sonst sehen sie wieder verschieden aus
+        mood = if (o.look == Look.AUTO && o.palette == null) o.mood else mood,
+    )
+
     fun matches(p: Proposal) = with(p).copy(mood = mood) == this
 
     /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? Alles 0..1. */
@@ -88,6 +109,7 @@ data class Edit(
         .put("turns", turns).put("flip", flip).put("border", border.name).put("stamp", stamp)
         .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
         .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble()).put("mood", mood?.name).put("upright", upright?.toDouble())
+        .put("tilt", tilt.toDouble()).put("zones", JSONObject().also { o -> zones.forEach { (z, t) -> o.put(z.name, t.encode()) } })
         .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
 
     companion object {
@@ -107,12 +129,16 @@ data class Edit(
                 o.optString("spots").split(';').mapNotNull(Spot::decode),
                 Air.entries.find { it.name == o.optString("air") }, num("airAmount", 0f).coerceIn(0f, 1f), num("splash", 0f).coerceIn(0f, 1f), Mood.entries.find { it.name == o.optString("mood") },
                 o.optDouble("upright").takeIf { !it.isNaN() }?.toFloat()?.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH),
+                num("tilt", 0f).coerceIn(-MAX_TILT, MAX_TILT),
+                o.optJSONObject("zones")?.let { m -> Zone.entries.associateWith { Tune.decode(m.optString(it.name)) }.filterValues { !it.neutral } }.orEmpty(),
             )
         }
 
         private fun place(k: String, o: JSONObject): Float? = o.optDouble(k).takeIf { !it.isNaN() }?.toFloat()?.coerceIn(0f, 1f)
 
         const val MAX_CROP_ZOOM = 6f
+        /** So weit lässt sich von Hand drehen, in Grad. */
+        const val MAX_TILT = 15f
         /** Etwas weniger als alles, dann bleibt es ein Foto und wird keine Kopie. */
         const val OWN_AMOUNT = 0.85f
     }

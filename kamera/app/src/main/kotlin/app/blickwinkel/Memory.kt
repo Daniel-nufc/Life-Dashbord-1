@@ -142,15 +142,20 @@ class Memory(context: Context) {
     /** true = behalten, false = aussortiert, null = darüber wurde noch nicht entschieden. */
     fun kept(print: Print): Boolean? = all[print.id]?.keep
 
-    /** Sieht aus wie etwas Aussortiertes, ist aber eine andere Datei. */
-    fun like(print: Print) = print.tiny != null && all.values.any { !it.keep && it.print.looksLike(print) }
+    /** Eine andere Datei, die aussieht wie etwas schon Entschiedenes: false = wie Aussortiertes, true = wie Behaltenes, null = neu. */
+    fun like(print: Print): Boolean? {
+        if (print.tiny == null) return null
+        val same = all.values.filter { it.print.id != print.id && it.print.looksLike(print) }
+        return if (same.isEmpty()) null else same.all { it.keep }
+    }
 
     fun drop(print: Print) = remove { it.print.id == print.id }
 
     /** Zurückgeholt: Diese Bilder gelten nicht mehr als aussortiert. */
     fun restored(uris: Collection<Uri>) = uris.mapTo(HashSet()) { it.toString() }.let { back -> remove { !it.keep && it.uri in back } }
 
-    fun dropKept() = remove { it.keep }
+    /** Behaltenes, über das noch einmal entschieden werden soll. */
+    fun dropKept(uris: Collection<Uri>) = uris.mapTo(HashSet()) { it.toString() }.let { these -> remove { it.keep && it.uri in these } }
 
     private fun remove(which: (Entry) -> Boolean) {
         val ids = all.values.filter(which).map { it.print.id }

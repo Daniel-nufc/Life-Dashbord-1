@@ -25,6 +25,8 @@ import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.LensBlur
 import app.blickwinkel.composer.Splash
 import app.blickwinkel.composer.Weather
+import app.blickwinkel.composer.Zone
+import app.blickwinkel.composer.ZoneRetoucher
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Palette
@@ -79,7 +81,17 @@ object PhotoStore {
                 val s = maxSide.toFloat() / side
                 d.setTargetSize((info.size.width * s).roundToInt(), (info.size.height * s).roundToInt())
             }
+        }.also {
+            // Die Leuchtkarte von Ultra-HDR-Fotos passt nach dem Putzen, Beschriften oder Zuschneiden nicht mehr zum Bild
+            if (Build.VERSION.SDK_INT >= 34) it.gainmap = null
         }
+    }
+
+    /** Bildpunkte insgesamt, 0 = lässt sich nicht lesen. */
+    suspend fun pixels(context: Context, uri: Uri): Long = withContext(Dispatchers.IO) {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) } }
+        if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toLong() * o.outHeight else 0
     }
 
     /** Lange Seite des Originals in Pixeln. */
@@ -127,6 +139,12 @@ object PhotoStore {
         return striped(src) { px, y -> r.apply(px, y) }
     }
 
+    /** Eigene Regler für Motiv, Hintergrund und Himmel; [layers] passt schon genau zu [src]. */
+    suspend fun zones(src: Bitmap, layers: Layers, zones: Map<Zone, Tune>): Bitmap {
+        val r = withContext(Dispatchers.Default) { ZoneRetoucher(zones, small(src, 1280), layers, src.width, src.height) }
+        return striped(src) { px, y -> r.apply(px, y) }
+    }
+
     /** Alles vor und hinter dem Motiv unscharf, wie mit einer großen Kamera. */
     suspend fun lensBlur(src: Bitmap, layers: Layers, e: Edit): Bitmap {
         val focus = if (e.focusX != null && e.focusY != null) layers.at(e.focusX, e.focusY) else layers.focus
@@ -150,19 +168,28 @@ object PhotoStore {
     /** Doppelbelichtung mit einem zweiten Foto. */
     suspend fun double(src: Bitmap, d: DoubleExposure, second: RgbImage, s: DoubleExposure.Style): Bitmap = striped(src) { px, y -> d.apply(px, y, src.width, src.height, second, s) }
 
-    /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv. */
+    /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv, blau = Himmel. */
     suspend fun place(l: Layers, move: suspend (Bitmap) -> Bitmap): Layers {
-        val px = IntArray(l.w * l.h) { i -> Color.rgb((l.near[i] * 255).roundToInt().coerceIn(0, 255), ((l.subject?.get(i) ?: 0f) * 255).roundToInt().coerceIn(0, 255), 0) }
+        fun byte(m: FloatArray?, i: Int) = ((m?.get(i) ?: 0f) * 255).roundToInt().coerceIn(0, 255)
+        val px = IntArray(l.w * l.h) { i -> Color.rgb(byte(l.near, i), byte(l.subject, i), byte(l.sky, i)) }
         // Dreifach so fein, damit beim Drehen und starken Zuschneiden nichts treppig wird
         val b = move(Bitmap.createScaledBitmap(Bitmap.createBitmap(px, l.w, l.h, Bitmap.Config.ARGB_8888), 3 * l.w, 3 * l.h, true))
         val out = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-        return Layers(b.width, b.height, FloatArray(out.size) { Color.red(out[it]) / 255f }, l.focus, l.clear, l.subject?.let { FloatArray(out.size) { Color.green(out[it]) / 255f } })
+        return Layers(b.width, b.height, FloatArray(out.size) { Color.red(out[it]) / 255f }, l.focus, l.clear, l.subject?.let { FloatArray(out.size) { Color.green(out[it]) / 255f } }, l.sky?.let { FloatArray(out.size) { Color.blue(out[it]) / 255f } })
     }
 
     /** Welcher Teil des gedrehten Fotos übrig bleibt; null = alles. Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt. */
     fun frameOf(width: Int, height: Int, e: Edit): Frame? =
         if (e.format == null && e.cropZoom <= 1.001f) null
         else e.format?.cut(width, height, e.cropX, e.cropY, e.cropZoom) ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
+
+    /** Nur den Teil [f], höchstens [width] Punkte breit. */
+    fun cutOut(src: Bitmap, f: Frame, width: Int = Int.MAX_VALUE): Bitmap {
+        val w = (f.width * src.width).roundToInt().coerceIn(1, src.width)
+        val h = (f.height * src.height).roundToInt().coerceIn(1, src.height)
+        val b = Bitmap.createBitmap(src, (f.left * src.width).roundToInt().coerceIn(0, src.width - w), (f.top * src.height).roundToInt().coerceIn(0, src.height - h), w, h)
+        return if (w <= width) b else Bitmap.createScaledBitmap(b, width, max(1, (h * width.toFloat() / w).roundToInt()), true)
+    }
 
     /** Drehen, spiegeln und auf das gewählte Format schneiden. */
     suspend fun cut(src: Bitmap, e: Edit): Bitmap = withContext(Dispatchers.Default) {
@@ -231,7 +258,7 @@ object PhotoStore {
         if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood), amount)
 
     /** Stellt das Foto so gerade, wie es in der Bearbeitung steht. */
-    suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, (tilt ?: Tilt.unknown(src.width, src.height)).wanted(e.straight, e.upright))
+    suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, (tilt ?: Tilt.unknown(src.width, src.height)).wanted(e.straight, e.upright, if (e.flip) -e.tilt else e.tilt))
 
     /** Horizont waagerecht, Häuser senkrecht. Schneidet nur so viel Rand weg wie nötig. */
     suspend fun straighten(src: Bitmap, tilt: Tilt?): Bitmap = withContext(Dispatchers.Default) {
@@ -359,6 +386,27 @@ object PhotoStore {
         }
     }
 
+    /** Wo nach [addBorder] das Foto im Bild liegt; [width] × [height] ist seine Größe vorher. */
+    fun inside(border: Border, width: Int, height: Int): Frame {
+        val u = min(width, height) / 100f
+        fun at(left: Float, top: Float, right: Float, bottom: Float): Frame {
+            val w = width + (left + right) * u
+            val h = height + (top + bottom) * u
+            return Frame(left * u / w, top * u / h, width / w, height / h)
+        }
+        return when (border) {
+            Border.NONE -> Frame.FULL
+            Border.WHITE, Border.BLACK -> at(5f, 5f, 5f, 5f)
+            Border.PAPER -> at(6f, 6f, 6f, 20f)
+            Border.NEGATIVE -> if (width < height) at(17f, 3f, 17f, 3f) else at(3f, 17f, 3f, 17f)
+            Border.SHOT_ON -> at(2.5f, 2.5f, 2.5f, 13.5f)
+            Border.STORY -> {
+                val s = min((1080 - 96f) / width, 1400f / height)
+                Frame((1080 - width * s) / 2 / 1080, ((1920 - height * s) / 2 - 40) / 1920, width * s / 1080, height * s / 1920)
+            }
+        }
+    }
+
     private fun mat(photo: Bitmap, side: Float, bottom: Float, color: Int): Bitmap {
         val u = min(photo.width, photo.height) / 100f
         val out = Bitmap.createBitmap((photo.width + 2 * side * u).roundToInt(), (photo.height + (side + bottom) * u).roundToInt(), Bitmap.Config.ARGB_8888)
@@ -439,12 +487,26 @@ object PhotoStore {
 
     fun shareUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".teilen", file)
 
+    /** Beim Start: Aufnahmereihen und alte Dateien zum Teilen braucht niemand mehr. */
+    suspend fun tidyCache(context: Context) = withContext(Dispatchers.IO) {
+        File(context.cacheDir, "serie").deleteRecursively()
+        File(context.cacheDir, "teilen").listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
+    }
+
     /** Wohin „Langzeit“ filmt; das Video wird gleich danach wieder gelöscht. */
     fun filmFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "langzeit.mp4")
 
     /** Wie eine eigene Aufnahme: steht unter „Fotos“ und lässt sich dort bearbeiten. */
     suspend fun saveShot(context: Context, bitmap: Bitmap): Uri =
         insert(context, "Blickwinkel_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())}_Langzeit") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+
+    /** Kopie eines geteilten Fotos, dem Namen nach eine eigene Aufnahme. Ein JPEG bleibt Byte für Byte gleich. */
+    suspend fun adopt(context: Context, uri: Uri): Uri {
+        val name = "Blickwinkel_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.GERMANY).format(Date())}"
+        val jpeg = withContext(Dispatchers.IO) { context.contentResolver.getType(uri) == "image/jpeg" }
+        if (!jpeg) return load(context, uri, 6000).let { b -> insert(context, name) { check(b.compress(Bitmap.CompressFormat.JPEG, 97, it)) } }
+        return insert(context, name) { out -> checkNotNull(context.contentResolver.openInputStream(uri)).use { it.copyTo(out) } }
+    }
 
     suspend fun save(context: Context, bitmap: Bitmap): Uri =
         insert(context, "Blickwinkel_Edit_${System.currentTimeMillis()}") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }

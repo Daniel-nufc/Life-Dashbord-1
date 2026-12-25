@@ -70,7 +70,7 @@ fun CarouselScreen(
     val state = rememberPagerState { pages?.size ?: 1 }
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()) {
-        PageHead("Karussell") { QuietButton("Zurück", onClick = onBack) }
+        BackHead("Karussell", onBack)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             val w = minOf(maxWidth, maxHeight * Carousel.PAGE)
             if (pages == null) CircularProgressIndicator(color = Yellow)

@@ -474,7 +474,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
     fun apply(px: IntArray, firstRow: Int, amount: Float = 1f) {
         val g = grade ?: return
         val rows = px.size / width
-        val grainSize = max(1, max(width, height) / 2200)
+        val grainSize = grainSize(max(width, height))
         val half = hypot(width / 2f, height / 2f)
         val out = FloatArray(3)
         for (row in 0 until rows) {
@@ -533,7 +533,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
                 var ng = out[1]
                 var nb = out[2]
                 if (g.grain > 0) {
-                    val noise = grain(x / grainSize, y / grainSize) * g.grain * 0.16f * (0.35f + 2.6f * lum * (1 - lum))
+                    val noise = grain(x, y, grainSize) * g.grain * 0.16f * (0.35f + 2.6f * lum * (1 - lum))
                     nr += noise
                     ng += noise
                     nb += noise

@@ -28,24 +28,19 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -53,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Collage
 import app.blickwinkel.composer.Feed
+import app.blickwinkel.composer.Show
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -88,55 +84,64 @@ private fun DrawScope.gridMark() {
     for (i in 0 until 9) drawRect(if (i == 4) Yellow else Soft, Offset((i % 3) * (w + gap), (i / 3) * (w + gap)), Size(w, w))
 }
 
-private const val LONG_TEXT = "Weiches Wasser, Lichtspuren, Plätze ohne Leute"
-
-/** Lichtspuren: drei Bögen, der unterste gelb. */
-private fun DrawScope.trailMark() {
-    for (i in 0..2) drawPath(
-        Path().apply {
-            moveTo(0f, size.height * (0.3f + 0.25f * i))
-            cubicTo(size.width * 0.4f, size.height * (0.1f + 0.25f * i), size.width * 0.6f, size.height * (0.55f + 0.2f * i), size.width, size.height * (0.25f + 0.25f * i))
-        },
-        if (i == 2) Yellow else Soft, style = Stroke(size.width * 0.09f, cap = StrokeCap.Round),
-    )
+/** Was sich mit ausgewählten Fotos machen lässt, und mit wie vielen. Oben entsteht etwas Neues, unten ändert sich etwas an ihnen. */
+enum class Together(val title: String, val count: IntRange) {
+    POST("Beitrag", 2..10), FILM("Video", 2..Show.MOST), COLLAGE("Collage", 2..Collage.MOST), FEED("Feed", 2..Feed.MOST),
+    LOOK("Gleicher Look", 2..Int.MAX_VALUE), SAVE("Speichern", 1..Int.MAX_VALUE), SHARE("Teilen", 1..Int.MAX_VALUE), DELETE("Löschen", 1..Int.MAX_VALUE),
 }
 
-/** Kontaktbogen: alle Fotos mit ihrer Bearbeitung, dicht nebeneinander und nach Tagen geordnet. */
+/** Der Satz über den Knöpfen: was gerade noch fehlt oder zu viel ist. */
+internal fun pickHint(n: Int) = when {
+    n == 0 -> "Tippe die Fotos in der Reihenfolge an, in der sie stehen sollen."
+    n == 1 -> "Noch eins, dann geht auch Beitrag, Video, Collage und Feed."
+    n > Together.POST.count.last -> "Beitrag und Video gehen bis ${Together.POST.count.last} Fotos."
+    n > Together.FEED.count.last -> "Der Feed zeigt höchstens ${Together.FEED.count.last} Fotos."
+    n > Together.COLLAGE.count.last -> "Eine Collage geht bis ${Together.COLLAGE.count.last} Fotos."
+    else -> "Das erste gibt bei „Gleicher Look“ den Ton an."
+}
+
+@Composable
+private fun TogetherBar(n: Int, busy: String?, onDo: (Together) -> Unit) = Column(Modifier.fillMaxWidth().background(Ink).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+    if (busy != null) ActionButton(busy, Modifier.fillMaxWidth(), enabled = false) {}
+    else {
+        Text(pickHint(n), Modifier.padding(horizontal = 4.dp), style = Small)
+        Together.entries.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(6.dp)) {
+                row.forEach { t -> ActionButton(t.title, Modifier.weight(1f).fillMaxHeight(), enabled = n in t.count) { onDo(t) } }
+            }
+        }
+    }
+}
+
+/** Kontaktbogen: alle Fotos mit ihrer Bearbeitung, dicht nebeneinander und nach Tagen geordnet. [picked]: Auswahl in der Reihenfolge des Antippens, null = normal öffnen. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     shots: List<Shot>?,
     thumb: suspend (Shot) -> Bitmap?,
+    picked: List<Shot>?,
+    onPicked: (List<Shot>?) -> Unit,
+    busy: String? = null,
     onOpen: (Shot) -> Unit,
-    onDelete: (Shot) -> Unit,
     onImport: () -> Unit,
-    onCollage: (List<Shot>) -> Unit,
-    onFeed: (List<Shot>) -> Unit,
+    onTogether: (Together) -> Unit,
     onTreasures: () -> Unit,
-    onLong: () -> Unit,
     go: (Place) -> Unit,
 ) {
-    // Auswahl für Collage oder Feed, in der Reihenfolge des Antippens; null = normal öffnen
-    var picked by remember { mutableStateOf<List<Shot>?>(null) }
-    var feed by remember { mutableStateOf(false) }
-    val most = if (feed) Feed.MOST else Collage.MOST
-    BackHandler(picked != null) { picked = null }
-    var asked by remember { mutableStateOf<Shot?>(null) }
+    BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead(if (picked == null) "Fotos" else "2 bis $most Fotos") {
-            if (picked != null) QuietButton("Abbrechen") { picked = null }
+        PageHead(if (picked == null) "Fotos" else if (picked.isEmpty()) "Auswählen" else "${picked.size} gewählt") {
+            if (picked != null) QuietButton("Abbrechen") { if (busy == null) onPicked(null) }
             else {
-                if ((shots?.size ?: 0) > 1) WordButton(Icons.Rounded.AutoAwesomeMosaic, "Collage") { feed = false; picked = emptyList() }
+                if (!shots.isNullOrEmpty()) WordButton(Icons.Rounded.Checklist, "Auswählen") { onPicked(emptyList()) }
                 WordButton(Icons.Rounded.AddPhotoAlternate, "Galerie", onClick = onImport)
             }
         }
         if (picked == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
             // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
             Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
-            if ((shots?.size ?: 0) > 1) Way("Feed planen", "Neun Fotos, ein Look, wie im Profil", { gridMark() }) { feed = true; picked = emptyList() }
-            else Way("Langzeit", LONG_TEXT, { trailMark() }, onLong)
+            if ((shots?.size ?: 0) > 1) Way("Mehrere zusammen", "Als Beitrag, Video, Collage oder Feed", { gridMark() }) { onPicked(emptyList()) }
         }
-        if (picked == null && (shots?.size ?: 0) > 1) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp).height(IntrinsicSize.Min)) { Way("Langzeit", LONG_TEXT, { trailMark() }, onLong) }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(
             "Noch ist hier nichts", "Mach dein erstes Foto, oder hol eins aus der Galerie und bearbeite es hier. Das Original bleibt dabei, wie es ist.", Modifier.weight(1f),
@@ -157,11 +162,11 @@ fun LibraryScreen(
                 items(all, { it.uri.toString() }) { s ->
                     val image by produceState<Bitmap?>(null, s) { value = thumb(s) }
                     val at = picked?.indexOf(s) ?: -1
+                    fun tap() { if (busy == null) onPicked(picked.orEmpty().let { p -> if (s in p) p - s else p + s }) }
                     Box(
                         Modifier.aspectRatio(3f / 4).background(Panel).combinedClickable(
-                            onClickLabel = if (picked == null) "Öffnen" else "Auswählen", onLongClickLabel = if (picked == null) "Löschen" else null,
-                            onLongClick = if (picked == null) ({ asked = s }) else null,
-                        ) { picked?.let { p -> picked = if (s in p) p - s else if (p.size < most) p + s else p } ?: onOpen(s) }.marked(at >= 0),
+                            onClickLabel = if (picked == null) "Öffnen" else "Auswählen", onLongClickLabel = "Auswählen", onLongClick = ::tap,
+                        ) { if (picked == null) onOpen(s) else tap() }.marked(at >= 0),
                         Alignment.Center,
                     ) {
                         image?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -170,27 +175,27 @@ fun LibraryScreen(
                 }
             }
         }
-        val p = picked
-        if (p == null) NavBar(Place.PHOTOS, go)
-        else ActionButton(if (feed) "Feed ansehen" else "Collage machen", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), strong = true, enabled = p.size >= 2) {
-            picked = null
-            if (feed) onFeed(p) else onCollage(p)
-        }
+        if (picked == null) NavBar(Place.PHOTOS, go) else TogetherBar(picked.size, busy, onTogether)
     }
-    asked?.let { s -> DeleteDialog(s.imported, { asked = null }) { onDelete(s) } }
 }
 
+/** [own] Fotos dieser App kommen in den Papierkorb, die [imported] aus der Galerie werden nur hier vergessen. */
 @Composable
-internal fun DeleteDialog(imported: Boolean, onClose: () -> Unit, onDelete: () -> Unit) = AlertDialog(
-    onClose,
-    confirmButton = {
-        QuietButton(if (imported) "Entfernen" else "Löschen", color = Red) {
-            onClose()
-            onDelete()
-        }
-    },
-    dismissButton = { QuietButton("Behalten", onClick = onClose) },
-    title = { Text(if (imported) "Foto entfernen?" else "Foto löschen?") },
-    text = { Text(if (imported) "Es bleibt in deiner Galerie, nur die Bearbeitung hier ist weg." else "Das Original und eine RAW-Datei dazu werden auch aus deiner Galerie gelöscht. Schon gespeicherte Bearbeitungen bleiben.") },
-    containerColor = Panel, shape = Corner,
-)
+internal fun DeleteDialog(own: Int, imported: Int, onClose: () -> Unit, onDelete: () -> Unit) {
+    val what = if (own + imported == 1) "Foto" else "${own + imported} Fotos"
+    val gone = "In den Papierkorb, zusammen mit RAW-Dateien. 30 Tage lang kannst du sie unter „Aufräumen“ zurückholen."
+    val stays = "Aus der Galerie geholte Fotos bleiben dort, nur ihre Bearbeitung hier ist weg."
+    AlertDialog(
+        onClose,
+        confirmButton = {
+            QuietButton(if (own == 0) "Entfernen" else "Löschen", color = Red) {
+                onClose()
+                onDelete()
+            }
+        },
+        dismissButton = { QuietButton("Behalten", onClick = onClose) },
+        title = { Text(if (own == 0) "$what entfernen?" else "$what löschen?") },
+        text = { Text(listOfNotNull(gone.takeIf { own > 0 }, stays.takeIf { imported > 0 }).joinToString("\n\n")) },
+        containerColor = Panel, shape = Corner,
+    )
+}

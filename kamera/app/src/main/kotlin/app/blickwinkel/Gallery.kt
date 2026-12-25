@@ -30,6 +30,8 @@ data class Media(val uri: Uri, val name: String, val folder: String, val size: L
     /** Liegt im Ordner einer anderen App, zum Beispiel WhatsApp. */
     val chat get() = folder.startsWith("Android/")
     val own get() = folder.startsWith(PhotoStore.FOLDER)
+    /** Lässt sich als kleineres Foto neu speichern. Ein GIF verlöre dabei seine Bewegung, eine RAW-Datei ihren Sinn. */
+    val still get() = !video && name.substringAfterLast('.').lowercase() !in setOf("gif", "dng", "webp")
 }
 
 data class Album(val name: String, val count: Int, val size: Long)
@@ -127,16 +129,23 @@ object Gallery {
     /** Was seit dem letzten Aufruf zurückgeholt wurde. */
     fun takeReturned(): List<Uri> = synchronized(returned) { returned.toList().also { returned.clear() } }
 
-    /** Baut Android seine Bilderliste neu auf, bekommen die Dateien neue Nummern. Dann würden die alten auf falsche Bilder zeigen. */
-    private fun renumbered(context: Context) {
-        val now = runCatching { MediaStore.getVersion(context).substringAfterLast(':') }.getOrNull() ?: return
+    /** Welche Nummerierung der Bilder Android gerade benutzt; davor steht nur die Version der Tabellen. */
+    fun version(context: Context): String? = runCatching { MediaStore.getVersion(context).substringAfterLast(':') }.getOrNull()
+
+    /**
+     * Baut Android seine Bilderliste neu auf, bekommen die Dateien neue Nummern. Dann würden die alten auf falsche Bilder zeigen.
+     * Liefert true, wenn das passiert ist; alles Vorgemerkte ist dann vergessen. Vor jedem Löschen nachsehen.
+     */
+    fun renumbered(context: Context): Boolean {
+        val now = version(context) ?: return false
         val p = prefs(context)
         val before = p.getString(VERSION, null)
-        if (before == now) return
+        if (before == now) return false
         p.edit().apply {
             if (before != null) p.all.keys.filter { it == KEPT || it == SPARED || it == AGAIN || it == SEEN || it == PENDING || it.startsWith(QUEUE) || it.startsWith(TRASH) }.forEach(::remove)
             putString(VERSION, now)
         }.apply()
+        return before != null
     }
 
     enum class Where { GALLERY, TRASH, NOWHERE, UNKNOWN }
@@ -306,10 +315,17 @@ object Gallery {
     /** Entscheidung zurücknehmen. */
     fun undo(context: Context, uri: Uri) = prefs(context).let { p -> p.edit().remove(QUEUE + uri).putStringSet(KEPT, p.getStringSet(KEPT, null).orEmpty() - uri.toString()).apply() }
 
-    /** Auch Behaltenes wieder zeigen. */
-    fun startOver(context: Context) = prefs(context).let { p ->
-        add(context, AGAIN, p.getStringSet(KEPT, null).orEmpty())
-        p.edit().remove(KEPT).remove(AGAIN_AWAY).apply()
+    /** Was in diesem Stapel schon behalten wurde. */
+    suspend fun kept(context: Context, pile: Pile): List<Media> = withContext(Dispatchers.IO) {
+        val kept = prefs(context).getStringSet(KEPT, null).orEmpty()
+        all(context, pile).filter { it.uri.toString() in kept }
+    }
+
+    /** Diese behaltenen Bilder noch einmal zeigen. */
+    fun startOver(context: Context, uris: Collection<Uri>) = prefs(context).let { p ->
+        val these = uris.mapTo(HashSet()) { it.toString() }
+        add(context, AGAIN, these)
+        p.edit().putStringSet(KEPT, p.getStringSet(KEPT, null).orEmpty() - these).remove(AGAIN_AWAY).apply()
     }
 
     /** Nach [startOver] neu aussortiert ([id] = Inhalt): Kopien davon dürfen wieder mit weg. */

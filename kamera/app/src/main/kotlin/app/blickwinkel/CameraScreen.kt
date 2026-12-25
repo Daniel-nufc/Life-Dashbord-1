@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
@@ -51,9 +52,11 @@ import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -145,6 +148,9 @@ data class CameraUi(
     val ghost: Ghost? = null,
     val coach: Coach? = null,
     val solo: SoloView? = null,
+    /** Selbstauslöser in Sekunden, 0 = aus, und wie viele davon noch fehlen; 0 = läuft nicht. */
+    val timer: Int = 0,
+    val count: Int = 0,
 )
 
 enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTLINE("Umriss") }
@@ -197,12 +203,20 @@ class CameraActions(
     /** Sitzung ohne Helfer starten oder abbrechen. */
     val solo: () -> Unit = {},
     val motion: () -> Unit = {},
+    val timer: (Int) -> Unit = {},
+    /** Langzeitfoto aus einem kurzen Video. */
+    val long: () -> Unit = {},
+    /** Das letzte Foto bearbeiten. */
+    val last: () -> Unit = {},
 )
 
-private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID }
+private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID, TIMER }
+
+/** Selbstauslöser, 0 = aus. */
+val TIMERS = listOf(0, 3, 10)
 
 fun hintText(hint: Hint, tour: Boolean = false) = when (hint) {
-    Hint.POINT -> "Tippe auf „Suchen“ oder zieh einen Rahmen"
+    Hint.POINT -> "Tippe „Suchen“ oder zieh einen Rahmen"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
     Hint.WIDER -> "Kurz still, ich schaue weiter …"
@@ -260,7 +274,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             TopTool(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (ui.flash) "Blitz an" else "Blitz aus", "Blitz", ui.flash, m, !ui.front, actions.flash)
             TopTool(Icons.Rounded.AspectRatio, ui.format.title, "Format", ui.format != Format.CLASSIC, m) { actions.format(Format.entries[(ui.format.ordinal + 1) % Format.entries.size]) }
             TopTool(Icons.Rounded.Cameraswitch, "Selfie", "Selfie-Kamera", ui.front, m, onClick = actions.flipCamera)
-            val used = sheet != Sheet.NONE || ui.pro != Pro() || ui.tour != null
+            val used = sheet != Sheet.NONE || ui.pro != Pro() || ui.tour != null || ui.timer > 0
             TopTool(if (sheet == Sheet.NONE) Icons.Rounded.Tune else Icons.Rounded.Close, "Werkzeuge", "Werkzeuge", used, m) { sheet = if (sheet == Sheet.NONE) Sheet.TOOLS else Sheet.NONE }
         }
         // Vorschau genau im Fotoformat 3:4, damit Rahmen und Foto übereinstimmen
@@ -289,20 +303,26 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
                         Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
-                        Sheet.TOOLS -> ToolSheet(
-                            ui, bottom, { sheet = it },
-                            { sheet = Sheet.NONE; actions.tour() }, { sheet = Sheet.NONE; actions.motion() }, { actions.auto(!ui.auto) }, { sheet = Sheet.NONE; actions.settings() }, actions.gold, { sheet = Sheet.NONE; actions.light() },
-                        )
+                        Sheet.TOOLS -> ToolSheet(ui, actions, bottom, { sheet = it })
                         Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, actions.ghost, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
                         Sheet.GRID -> SheetBox("Hilfslinien", { sheet = Sheet.NONE }, bottom) {
                             OptionRow { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == ui.grid) { actions.grid(g) } } }
                         }
+                        Sheet.TIMER -> SheetBox("Timer", { sheet = Sheet.NONE }, bottom) {
+                            OptionRow { TIMERS.forEach { t -> Option(timerText(t), t == ui.timer) { actions.timer(t) } } }
+                            Text("Auch die Lautstärketaste und eine Bluetooth-Fernbedienung lösen aus.", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), style = Small)
+                        }
+                    }
+                    // Groß genug, um es aus ein paar Metern zu lesen; ein Tipp bricht ab
+                    if (ui.count > 0) Box(Modifier.fillMaxSize().clickable(onClickLabel = "Abbrechen", onClick = actions.shoot), Alignment.Center) {
+                        Text("${ui.count}", style = Title, fontSize = 220.sp, lineHeight = 220.sp, color = Yellow)
                     }
                 }
             }
         }
-        if (ghost != null && !ui.capturing) PoseHint(ghost, ui.coach)
+        if (ui.count > 0) Text("Tippe, um abzubrechen", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, color = Yellow, textAlign = TextAlign.Center)
+        else if (ghost != null && !ui.capturing) PoseHint(ghost, ui.coach)
         else AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
@@ -313,7 +333,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail) { actions.go(Place.PHOTOS) } }
+            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail, actions.last) }
             Shutter(if (ghost != null) ui.coach?.ready == true else ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
             Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
         }
@@ -338,7 +358,7 @@ internal fun OnPhoto(text: String, modifier: Modifier) =
 
 @Composable
 private fun LastPhoto(image: ImageBitmap?, onClick: () -> Unit) = Column(
-    Modifier.width(88.dp).clip(Corner).clickable(onClickLabel = "Deine Fotos öffnen", onClick = onClick).semantics { contentDescription = "Deine Fotos" }, horizontalAlignment = Alignment.CenterHorizontally,
+    Modifier.width(88.dp).clip(Corner).clickable(onClickLabel = "Letztes Foto öffnen", onClick = onClick).semantics { contentDescription = "Letztes Foto" }, horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Box(Modifier.size(45.dp, 60.dp).clip(FrameCorner).background(Panel), Alignment.Center) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -370,38 +390,51 @@ fun DrawScope.searchMark(part: Float) {
     handStroke(handFrame(Rect(17 * u, 9 * u, 51 * u, 51 * u), 3 * u), part, Yellow, 3.dp)
 }
 
+fun timerText(seconds: Int) = if (seconds == 0) "Aus" else "$seconds Sekunden"
+
+/** Oben, womit man anders fotografiert, darunter, was sich am Sucher einstellen lässt. */
 @Composable
-private fun ToolSheet(ui: CameraUi, modifier: Modifier, open: (Sheet) -> Unit, tour: () -> Unit, motion: () -> Unit, auto: () -> Unit, settings: () -> Unit, gold: () -> String, light: () -> Unit) = Column(
-    modifier.fillMaxWidth().background(Ink.copy(alpha = 0.9f)).pointerInput(Unit) { detectTapGestures { } }.padding(8.dp),
+private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, open: (Sheet) -> Unit) = Column(
+    modifier.fillMaxWidth().background(Ink.copy(alpha = 0.92f)).pointerInput(Unit) { detectTapGestures { } }.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(bottom = 8.dp),
 ) {
-    Row {
-        val m = Modifier.weight(1f)
-        BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Bestes im Raum" else "Läuft", ui.tour != null, m, tour)
-        BigTool(Icons.Rounded.Grid3x3, "Hilfslinien", if (ui.grid == Grid.OFF) "Aus" else ui.grid.title, false, m) { open(Sheet.GRID) }
-        BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, Zeit, RAW" else "Eingestellt", ui.pro != Pro(), m) { open(Sheet.PRO) }
+    fun leave(then: () -> Unit) {
+        open(Sheet.NONE)
+        then()
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Aufnehmen", Modifier.weight(1f), style = Small)
+        WordButton(Icons.Rounded.Settings, "Einstellungen") { leave(actions.settings) }
     }
     Row {
-        val m = Modifier.weight(1f)
-        BigTool(Icons.Rounded.CenterFocusStrong, "Selbst suchen", if (ui.auto) "An" else "Aus", ui.auto, m, auto)
-        BigTool(Icons.Rounded.Settings, "Einstellungen", "und Hilfe", false, m, settings)
-        BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Allein, mit Ansage", false, m, motion)
+        val w = Modifier.weight(1f)
+        BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Bestes im Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
+        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Weiches Wasser", false, w) { leave(actions.long) }
+        BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Allein, mit Ansage", false, w) { leave(actions.motion) }
+    }
+    Text("Einstellen", Modifier.padding(start = 8.dp, top = 8.dp), style = Small)
+    Row {
+        val w = Modifier.weight(1f)
+        BigTool(Icons.Rounded.Timer, "Timer", if (ui.timer == 0) "Aus" else "${ui.timer} s", ui.timer > 0, w) { open(Sheet.TIMER) }
+        BigTool(Icons.Rounded.Grid3x3, "Linien", if (ui.grid == Grid.OFF) "Aus" else ui.grid.title, false, w) { open(Sheet.GRID) }
+        BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, RAW" else "Eingestellt", ui.pro != Pro(), w) { open(Sheet.PRO) }
+        BigTool(Icons.Rounded.CenterFocusStrong, "Suche", if (ui.auto) "Von selbst" else "Auf Tippen", ui.auto, w) { actions.auto(!ui.auto) }
     }
     Row(
-        Modifier.padding(horizontal = 6.dp).fillMaxWidth().clip(Corner).background(Panel).clickable(onClick = light).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp).fillMaxWidth().clip(Corner).background(Panel).clickable { leave(actions.light) }.padding(horizontal = 14.dp, vertical = 12.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.WbTwilight, null, tint = Yellow, modifier = Modifier.size(24.dp))
         Text("Goldenes Licht", Modifier.weight(1f), style = Label)
-        Text(remember { gold() }, style = Small, maxLines = 1)
+        Text(remember { actions.gold() }, style = Small, maxLines = 1)
     }
 }
 
 @Composable
 private fun BigTool(icon: ImageVector, title: String, state: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) = Column(
-    modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title }.padding(vertical = 12.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title }.padding(vertical = 9.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Icon(icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(26.dp))
-    Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1)
+    Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     Text(state, style = Small, color = if (on) Yellow else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 

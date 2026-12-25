@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import app.blickwinkel.composer.Collage
 import app.blickwinkel.composer.Composer
 import app.blickwinkel.composer.FaceReader
 import app.blickwinkel.composer.Format
@@ -68,7 +69,6 @@ import app.blickwinkel.composer.Session
 import app.blickwinkel.composer.align
 import app.blickwinkel.composer.coach
 import app.blickwinkel.composer.rank
-import app.blickwinkel.composer.Models
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.withAuto
@@ -97,13 +97,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -167,7 +170,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var sentZoom = 0f
     private var shotId = 0
     private val guard = LightGuard()
-    private var sentEv = 0
+    /** null = die Kamera hat noch keinen Wert von uns. */
+    private var sentEv: Int? = null
+    private var sentAt = 0L
     private var measuredAt = 0L
 
     @Volatile
@@ -257,6 +262,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var burst: Job? = null
     private var sorting: Job? = null
 
+    /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht oder herangezoomt. */
+    var holding = false
+
     /** Nur solange die Kamera zu sehen ist, wird die Haltung verfolgt. */
     @Volatile
     var watching = false
@@ -275,7 +283,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     init {
         scope.launch(Dispatchers.Default) {
             try {
-                composer = Composer(Models(files))
+                composer = Brain.load(files)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) { // auch fehlende Systembibliothek: Kamera soll trotzdem laufen
                 log("KI-Modelle", e)
                 withContext(Dispatchers.Main) { message = "Die KI konnte nicht geladen werden. Du kannst den Rahmen selbst ziehen." }
@@ -283,7 +293,45 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Die KI, sobald sie geladen ist: Wer gleich nach dem Start abdrückt, soll trotzdem Vorschläge bekommen. null = sie fehlt. */
+    private suspend fun ai(): Composer? = composer ?: try {
+        Brain.load(files)
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (e: Throwable) {
+        null
+    }
+
+    private var leaving: Job? = null
+
+    /**
+     * Der Sucher ist zu: Nach einer Weile ruht auch die Kamera, sonst läuft sie im Editor mit, macht warm und braucht Akku.
+     * Wer gleich zurückkommt, soll nicht auf sie warten.
+     */
+    fun leave() {
+        leaving?.cancel()
+        leaving = scope.launch(Dispatchers.Main) {
+            delay(REST_MS)
+            while (capturing || session != null) delay(500)
+            wantFrame.set(false)
+            camera = null
+            capture = null
+            runCatching { ProcessCameraProvider.awaitInstance(context).unbindAll() }.onFailure { log("Kamera ausruhen", it) }
+        }
+    }
+
+    /** Nach einer Pause hat CameraX Zoom und Helligkeit zurückgestellt, und der Lagesensor zählt von vorn: Alte Ziele zeigen dann woandershin. */
+    fun wake() {
+        guide.forget()
+        if (!capturing && session == null) restart()
+        sentZoom = 0f
+        sentEv = null
+        sendExposure(pro.ev ?: guard.ev)
+    }
+
     suspend fun bind(owner: LifecycleOwner, pv: PreviewView) {
+        leaving?.cancel()
         previewView = pv
         val provider = ProcessCameraProvider.awaitInstance(context)
         val fourThree = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
@@ -339,8 +387,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     if (camera === cam && z != null && z.maxZoomRatio > z.minZoomRatio) zoomRange = z.minZoomRatio..z.maxZoomRatio
                 }
                 sentZoom = 0f
-                sentEv = 0
+                sentEv = null
                 applyManual()
+                sendExposure(pro.ev ?: guard.ev)
                 return
             } catch (e: Exception) {
                 log("Kamera starten (Format $output)", e)
@@ -393,7 +442,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         format = f
         guide.forget()
         // Ein neues Format braucht einen neuen Vorschlag, ein selbst gezogener Rahmen bleibt
-        if (suggestions.isNotEmpty()) restart()
+        val busy = guide.phase == Phase.SEARCHING || guide.phase == Phase.STEADY || near != null || scouted != null
+        if (suggestions.isNotEmpty() || busy) restart()
     }
 
     /** Zwischen Haupt- und Selfie-Kamera wechseln. Liefert true, wenn danach [bind] nötig ist. */
@@ -443,10 +493,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
         if (capturing) return
         guardLight(now)
-        if (composer != null && camera != null && session == null && guide.wantsSearch(now)) search(now)
-        val before = view.phase
+        if (!holding && composer != null && camera != null && session == null && guide.wantsSearch(now)) search(now)
+        // Nicht aus dem letzten Bild: Ein Knopf kann dazwischen alles auf Anfang gestellt haben, das ist kein verlorenes Ziel
+        val before = guide.phase
         view = guide.update(r, now)
-        if (distant && !wantFrame.get() && guide.settled(now)) {
+        if (distant && !holding && !wantFrame.get() && guide.settled(now)) {
             distant = false
             closer = true
             wantFrame.set(true)
@@ -460,7 +511,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (view.zoom != sentZoom) {
             camera?.cameraControl?.setZoomRatio(view.zoom.coerceIn(zoomRange))
             sentZoom = view.zoom
-        }
+            sentAt = now
+        } else if (now - sentAt > CHECK_MS) checkSettings(now)
+    }
+
+    /** Hat die Kamera Zoom und Helligkeit wirklich? Kommt ein Auftrag zu früh nach dem Start, wirft sie ihn weg. */
+    private fun checkSettings(now: Long) {
+        sentAt = now
+        val info = camera?.cameraInfo ?: return
+        val real = info.zoomState.value?.zoomRatio ?: return
+        val wanted = view.zoom.coerceIn(zoomRange)
+        if (abs(real / wanted - 1) > 0.02f) camera?.cameraControl?.setZoomRatio(wanted)
+        val ev = sentEv ?: return
+        if (info.exposureState.isExposureCompensationSupported && info.exposureState.exposureCompensationIndex != ev) camera?.cameraControl?.setExposureCompensationIndex(ev)
     }
 
     private fun search(now: Long) {
@@ -675,7 +738,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val cap = capture ?: return
         try {
             val folder = File(context.filesDir, SOLO_FOLDER).apply { mkdirs() }
-            cap.targetRotation = pose.displayRotation
+            val turns = turnTo(cap, poseAt(SystemClock.elapsedRealtimeNanos()))
             val meta = ImageCapture.Metadata().apply { isReversedHorizontal = front }
             withTimeoutOrNull(SHOT_TIMEOUT_MS) { take(cap, File(folder, "${System.currentTimeMillis()}.jpg"), meta) }?.let {
                 it.zoom = sentZoom
@@ -684,6 +747,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 it.flip = flipped
                 it.format = format
                 it.round = round
+                it.turns = turns
                 soloShots += it
                 withContext(Dispatchers.IO) { runCatching { it.note() } }
             }
@@ -746,7 +810,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val moving = want == null && images.any { it.first.round > 0 }
             val picks = if (moving) order.distinctBy { images[it].first.round }.take(MOTION_PICKS) else order.take(1)
             (if (moving) varied(order, images.map { it.first.round }) else order).map { i ->
-                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, 0) }, t.template, t.flip, t.format, i in picks) }
+                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }, t.template, t.flip, t.format, i in picks) }
             }
         }
         picks = found.ifEmpty { null }
@@ -1080,9 +1144,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         clearTarget()
     }
 
-    /** Nach einer Pause stimmen die gemerkten Richtungen nicht mehr. */
-    fun forgetShots() = guide.forget()
-
     /** Nach dem Foto wieder von vorn. */
     fun restart() {
         searchId++
@@ -1115,7 +1176,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val k = 900f / maxOf(photo.width, photo.height)
         val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
         try {
-            composer?.propose(PhotoStore.rgb(small), format).orEmpty()
+            ai()?.propose(PhotoStore.rgb(small), format).orEmpty()
         } catch (e: Exception) {
             log("Versionen", e)
             emptyList()
@@ -1125,7 +1186,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Was steckt noch in diesem Foto? [side]: lange Seite des Originals in Pixeln, so weit lässt sich hineinzoomen. Null = Fehler. */
     suspend fun hunt(photo: Bitmap, side: Int): List<Proposal>? = withContext(Dispatchers.Default) {
         try {
-            composer?.finds(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+            ai()?.finds(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
         } catch (e: Exception) {
             log("Suche im Foto", e)
             null
@@ -1134,7 +1195,22 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
     suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {
-        checkNotNull(composer) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+        checkNotNull(ai()) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+    }
+
+    /** Welcher Teil eines Fotos in dieses Seitenverhältnis passt; ohne KI die Mitte. */
+    suspend fun fit(photo: Bitmap, ratio: Float): Frame = withContext(Dispatchers.Default) {
+        val k = minOf(1f, 900f / maxOf(photo.width, photo.height))
+        val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
+        val found = try {
+            ai()?.fit(PhotoStore.rgb(small), ratio)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Ausschnitt anpassen", e)
+            null
+        }
+        found ?: Collage.cover(photo.width, photo.height, ratio, 0.5f, 0.5f)
     }
 
     /** Leute im Hintergrund; leer, wenn da niemand ist oder die KI fehlt. */
@@ -1164,7 +1240,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val k = 700f / maxOf(photo.width, photo.height)
         val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
         try {
-            composer?.layers(PhotoStore.rgb(small))
+            ai()?.layers(PhotoStore.rgb(small))
         } catch (e: Exception) {
             log("Tiefe", e)
             null
@@ -1175,7 +1251,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun freshen(photo: Bitmap): Fresh = withContext(Dispatchers.Default) {
         val img = PhotoStore.rgb(photo)
         try {
-            composer?.freshen(img)
+            ai()?.freshen(img)
         } catch (e: Exception) {
             log("Auffrischen", e)
             null
@@ -1255,6 +1331,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Quer gehaltenes Handy: Foto auch quer speichern. Liefert die Vierteldrehungen. */
+    private fun turnTo(cap: ImageCapture, r: FloatArray?): Int {
+        val turns = r?.takeIf { pose.displayRotation == Surface.ROTATION_0 }?.let(Tilt::quarterTurns)?.takeIf { it != 2 } ?: 0
+        cap.targetRotation = when (turns) {
+            1 -> Surface.ROTATION_90
+            3 -> Surface.ROTATION_270
+            else -> pose.displayRotation
+        }
+        return turns
+    }
+
     fun shoot(onSaved: (Uri) -> Unit) {
         val cap = capture ?: return
         if (capturing || session != null) return
@@ -1266,13 +1353,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         frozen = previewView?.bitmap?.asImageBitmap()
         val zoom = sentZoom
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
-        // Quer gehaltenes Handy: Foto auch quer speichern
-        val turns = r?.takeIf { pose.displayRotation == Surface.ROTATION_0 }?.let(Tilt::quarterTurns)?.takeIf { it != 2 } ?: 0
-        cap.targetRotation = when (turns) {
-            1 -> Surface.ROTATION_90
-            3 -> Surface.ROTATION_270
-            else -> pose.displayRotation
-        }
+        val turns = turnTo(cap, r)
         val shot = ++shotId
         fun finish() {
             if (shot == shotId) capturing = false
@@ -1344,17 +1425,22 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         var flip = false
         var format = Format.CLASSIC
         var round = 0
+        var turns = 0
 
         /** Angaben neben das Bild legen, damit eine Sitzung auch dann nicht verloren ist, wenn Android die App beendet. */
-        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty(), round).joinToString("\n"))
+        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty(), round, turns).joinToString("\n"))
 
         companion object {
             private const val NOTE = ".txt"
 
             fun read(file: File): Take = runCatching {
-                val (zoom, front, template, flip, format) = File(file.path + NOTE).readLines()
-                val pose = File(file.path + NOTE).readLines().getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.toFloatArray()
-                Take(file, pose).also { it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format); it.round = File(file.path + NOTE).readLines().getOrNull(6)?.toIntOrNull() ?: 0 }
+                val all = File(file.path + NOTE).readLines()
+                val (zoom, front, template, flip, format) = all
+                Take(file, all.getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.toFloatArray()).also {
+                    it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format)
+                    it.round = all.getOrNull(6)?.toIntOrNull() ?: 0
+                    it.turns = all.getOrNull(7)?.toIntOrNull() ?: 0
+                }
             }.getOrElse { Take(file, null) }
         }
     }
@@ -1540,6 +1626,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val MAX_SHARP = 8f
         const val MAX_SETTLE_MS = 700L
         const val SHOT_TIMEOUT_MS = 8000L
+
+        /** So lange bleibt die Kamera nach dem Verlassen des Suchers noch wach. */
+        const val REST_MS = 12_000L
+        const val CHECK_MS = 700L
         const val SERIES = 3
 
         /** Abstand zwischen zwei Blicken auf die Haltung. */

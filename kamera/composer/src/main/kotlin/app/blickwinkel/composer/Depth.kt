@@ -15,6 +15,8 @@ class Layers(
     val clear: Boolean = false,
     /** Was ins Auge fällt, im selben Raster (0..1); null bei Fotos, die vor 2.3 gerechnet wurden. */
     val subject: FloatArray? = null,
+    /** Wo Himmel ist (0..1), im selben Raster; null bei Fotos, die vor 3.8 gerechnet wurden. */
+    val sky: FloatArray? = null,
 ) {
     /** Nähe an einer Stelle (0..1), der mittlere Wert aus der nächsten Umgebung. */
     fun at(x: Float, y: Float): ClosedFloatingPointRange<Float> {
@@ -65,7 +67,7 @@ class LensBlur(small: RgbImage, layers: Layers, focus: ClosedFloatingPointRange<
 
         fun plane(level: Int, weight: (Int) -> Float): Plane {
             val r = radius / (1 shl level)
-            val side = (RADIUS_CELLS / r).coerceIn(48f, max(sw, sh).toFloat())
+            val side = (RADIUS_CELLS / r).coerceIn(48f, max(48f, max(sw, sh).toFloat()))
             val k = side / max(sw, sh)
             return Plane.of(small, spark, max(8, (sw * k).roundToInt()), max(8, (sh * k).roundToInt()), r * side, weight)
         }

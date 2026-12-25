@@ -9,7 +9,7 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.math.roundToInt
 
-/** Merkt sich, was in einem Foto nah und fern ist: Einmal gerechnet, geht die Unschärfe überall ohne die KI. Je Foto etwa 170 KB. */
+/** Merkt sich, was in einem Foto nah und fern ist: Einmal gerechnet, geht die Unschärfe überall ohne die KI. Je Foto etwa 250 KB. */
 object DepthStore {
     /** Nach dem Putzen sieht das Foto anders aus und bekommt eine eigene Datei. */
     private fun file(context: Context, uri: Uri, spots: List<Spot> = emptyList()): File {
@@ -26,8 +26,10 @@ object DepthStore {
             val near = ByteArray(w * h).also(s::readFully)
             // Bis 2.2 stand hier nichts mehr
             val subject = ByteArray(w * h).takeIf { b -> runCatching { s.readFully(b) }.isSuccess }
+            // Und bis 3.7 fehlte der Himmel
+            val sky = ByteArray(w * h).takeIf { b -> subject != null && runCatching { s.readFully(b) }.isSuccess }
             fun floats(b: ByteArray) = FloatArray(w * h) { (b[it].toInt() and 255) / 255f }
-            Layers(w, h, floats(near), focus, clear, subject?.let(::floats))
+            Layers(w, h, floats(near), focus, clear, subject?.let(::floats), sky?.let(::floats))
         }
     }.getOrNull()
 
@@ -41,7 +43,7 @@ object DepthStore {
                 s.writeFloat(l.focus.endInclusive)
                 s.writeBoolean(l.clear)
                 s.write(ByteArray(l.near.size) { (l.near[it] * 255).roundToInt().toByte() })
-                l.subject?.let { m -> s.write(ByteArray(m.size) { (m[it] * 255).roundToInt().toByte() }) }
+                for (m in listOfNotNull(l.subject, l.sky)) s.write(ByteArray(m.size) { (m[it] * 255).roundToInt().toByte() })
             }
         }
     }

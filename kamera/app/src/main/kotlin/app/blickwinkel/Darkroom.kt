@@ -53,7 +53,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     }
 
     suspend fun base(e: Edit): Bitmap {
-        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.straight, e.upright, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.placed, e.format, e.cropX, e.cropY, e.cropZoom)
         if (key != baseKey) {
             // Vor dem Filter verkleinern: Körnung bleibt sichtbar und wird nicht mitgeschärft
             base = place(lens(e), e).let { if (insta) PhotoStore.forInstagram(it) else it }
@@ -65,7 +65,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     /** Nah und fern, genauso gedreht und zugeschnitten wie das Foto. */
     private suspend fun map(e: Edit): Layers? {
         val l = layers ?: return null
-        val key = listOf(e.straight, e.upright, e.format, e.cropX, e.cropY, e.cropZoom, e.turns, e.flip)
+        val key = listOf(e.placed, e.format, e.cropX, e.cropY, e.cropZoom)
         if (key != mapKey) {
             map = PhotoStore.place(l) { place(it, e) }
             mapKey = key
@@ -86,7 +86,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
 
     /** Für das Video: das ganze Foto ohne Filter und wo darin der Ausschnitt liegt. */
     suspend fun whole(e: Edit): Pair<Bitmap, Frame> {
-        val b = place(clean(e), Edit(straight = e.straight, upright = e.upright, turns = e.turns, flip = e.flip))
+        val b = place(clean(e), e.placed)
         return b to (PhotoStore.frameOf(b.width, b.height, e) ?: Frame.FULL)
     }
 
@@ -105,7 +105,9 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
             looked = dev?.let { PhotoStore.develop(b, it, e.amount) } ?: b
             lookKey = key
         }
-        var out = PhotoStore.retouch(aired(looked, e), e.tune)
+        var out = aired(looked, e)
+        if (e.zones.isNotEmpty()) map(e)?.let { out = PhotoStore.zones(out, it, e.zones) }
+        out = PhotoStore.retouch(out, e.tune)
         // Ganz am Schluss, sonst färbt der Filter das Graue wieder ein
         if (e.splash > 0f) map(e)?.let { out = PhotoStore.splash(out, it, e.splash) }
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
@@ -121,7 +123,8 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     }
 
     companion object {
-        suspend fun open(context: Context, uri: Uri, maxSide: Int, insta: Boolean = false) =
+        suspend fun open(context: Context, uri: Uri, maxSide: Int, insta: Boolean = false) = withContext(Dispatchers.IO) {
             Darkroom(PhotoStore.load(context, uri, maxSide), PhotoStore.tiltOf(context, uri), PhotoStore.info(context, uri), insta, Library.edit(context, uri).spots.let { s -> DepthStore.load(context, uri, s) ?: DepthStore.load(context, uri) }) { b, spots -> PatchStore.apply(context, uri, b, spots) }
+        }
     }
 }

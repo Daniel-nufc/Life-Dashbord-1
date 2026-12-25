@@ -1,0 +1,154 @@
+package app.blickwinkel
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Layers
+import java.io.File
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Das fertige Foto als kurzes Video. */
+@Composable
+internal fun ReelRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kind by remember { mutableStateOf(Motion.FRAME) }
+    var done by remember { mutableStateOf<Bitmap?>(null) }
+    val maker by produceState<ReelMaker?>(null, uri) {
+        try {
+            val room = Darkroom.open(context, uri, 3000)
+            val finished = room.render(edit.copy(border = Border.NONE))
+            val (whole, crop) = room.whole(edit)
+            value = withContext(Dispatchers.Default) { ReelMaker(whole, finished, crop) }
+            done = finished
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Toast.makeText(context, "Das Foto ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+            onBack()
+        } catch (e: OutOfMemoryError) {
+            Toast.makeText(context, "Dafür reicht der Arbeitsspeicher gerade nicht.", Toast.LENGTH_LONG).show()
+            onBack()
+        }
+    }
+    // Die Tiefe wird erst gerechnet, wenn jemand die 3D-Bewegung antippt, und dann behalten
+    var relief by remember { mutableStateOf<Pair<ReliefFilm, Boolean>?>(null) }
+    LaunchedEffect(kind, done) {
+        val photo = done ?: return@LaunchedEffect
+        if (kind != Motion.DEPTH || relief != null) return@LaunchedEffect
+        val layers = depth(photo)
+        if (layers == null) {
+            Toast.makeText(context, "Die Tiefe ließ sich hier nicht erkennen.", Toast.LENGTH_LONG).show()
+            kind = Motion.FRAME
+        } else relief = withContext(Dispatchers.Default) { ReliefFilm(photo, layers) to (layers.spread() < 0.2f) }
+    }
+    val film: Film? = if (kind == Motion.FRAME) maker else relief?.first
+    val hint = when {
+        kind == Motion.DEPTH -> if (relief?.second == true) "Alles ist gleich weit weg, wenig Bewegung." else "Das Motiv steht, drumherum bewegt es sich."
+        (maker?.reel?.crop?.area ?: 0f) < 0.94f -> "Erst das ganze Bild, dann dein Ausschnitt."
+        else -> "Mit einem Ausschnitt fährt die Kamera hinein."
+    }
+    val work = rememberFilmWork()
+    ReelScreen(
+        film, kind, hint, work.part, onKind = { kind = it },
+        onSave = { film?.let { work.save(kind, it) } }, onShare = { film?.let { work.share(kind, it, null) } }, onInstagram = { film?.let { work.share(kind, it, "com.instagram.android") } },
+        onBack = onBack,
+    )
+}
+
+/** Rechnet Videos und gibt sie weiter. Einmal gerechnet reicht für Speichern und Teilen; [key] sagt, welches gemeint ist. */
+class FilmWork(private val context: Context, private val scope: CoroutineScope) {
+    /** Wie weit das Video ist, 0 bis 1; null = gerade keins. */
+    var part by mutableStateOf<Float?>(null)
+        private set
+    private val files = mutableMapOf<Any, File>()
+    private val saved = mutableSetOf<Any>()
+
+    private suspend fun file(key: Any, film: Film): File =
+        files[key]?.takeIf { it.exists() } ?: PhotoStore.shareFile(context, "mp4").also { f -> film.write(f) { part = it } }.also { files[key] = it }
+
+    /** Läuft weiter, auch wenn man die Seite verlässt. */
+    fun save(key: Any, film: Film) {
+        if (part != null) return
+        part = 0f
+        Errands.run(context, { part = null }) {
+            if (key in saved) "Ist schon in deiner Galerie"
+            else {
+                Film.save(context, file(key, film))
+                saved += key
+                Errands.SAVED
+            }
+        }
+    }
+
+    fun share(key: Any, film: Film, app: String?) {
+        if (part != null) return
+        part = 0f
+        scope.launch {
+            try {
+                Errands.attempt {
+                    sendPhoto(context, PhotoStore.shareUri(context, file(key, film)), app, "video/mp4")
+                    null
+                }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            } finally {
+                part = null
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberFilmWork(): FilmWork {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    return remember { FilmWork(context, scope) }
+}
+
+/** Ein Video aus mehreren Fotos, jedes mit seiner Bearbeitung und dem Ausschnitt, der hochkant am besten passt. */
+@Composable
+internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val work = rememberFilmWork()
+    var quick by remember { mutableStateOf(false) }
+    var ready by remember { mutableIntStateOf(0) }
+    val photos by produceState<List<Bitmap>?>(null) {
+        val text = Errands.attempt {
+            val all = shots.map { s ->
+                val b = Darkroom.open(context, s.uri, 2600).render(Library.edit(context, s.uri), border = false)
+                val f = fit(b, Film.WIDTH / Film.HEIGHT.toFloat())
+                withContext(Dispatchers.Default) { PhotoStore.cutOut(b, f, ShowFilm.PHOTO_WIDTH) }.also { ready++ }
+            }
+            value = all
+            null
+        }
+        if (text != null) {
+            Toast.makeText(context, if (text == Errands.FAILED) "Eins dieser Fotos lässt sich nicht mehr öffnen." else text, Toast.LENGTH_LONG).show()
+            onBack()
+        }
+    }
+    val film = remember(photos, quick) { photos?.let { ShowFilm(it, if (quick) 1.1f else 2f) } }
+    FilmScreen(
+        "Video aus ${shots.size} Fotos", film, 0.5f, if (film == null) "Ich lege die Fotos zurecht, ${minOf(ready + 1, shots.size)} von ${shots.size}" else "${film.seconds.roundToInt()} Sekunden, hochkant für Story oder Reel", work.part,
+        onSave = { film?.let { work.save(quick, it) } }, onShare = { film?.let { work.share(quick, it, null) } }, onInstagram = { film?.let { work.share(quick, it, "com.instagram.android") } }, onBack = onBack,
+    ) {
+        Option("Ruhig", !quick) { if (work.part == null) quick = false }
+        Option("Zügig", quick) { if (work.part == null) quick = true }
+    }
+}

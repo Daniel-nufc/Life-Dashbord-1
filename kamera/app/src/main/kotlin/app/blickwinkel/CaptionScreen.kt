@@ -108,7 +108,7 @@ fun CaptionScreen(
     val face = remember(style?.font) { style?.font?.face(context) }
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding().imePadding()) {
-        PageHead("Schrift dahinter") { QuietButton("Zurück", onClick = onBack) }
+        BackHead("Schrift dahinter", onBack)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
             if (photo == null || cover == null || style == null || face == null) CircularProgressIndicator(color = Yellow)
             else androidx.compose.foundation.Canvas(

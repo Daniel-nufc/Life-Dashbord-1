@@ -51,7 +51,7 @@ fun TreasuresScreen(
     onSearch: (Boolean) -> Unit, onAllow: () -> Unit, onSettings: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     var asked by remember { mutableStateOf<Treasure?>(null) }
-    PageHead("Schätze") { QuietButton("Zurück", onClick = onBack) }
+    BackHead("Schätze", onBack)
     if (ui.access == Gallery.Access.NONE) {
         Notice("Darf ich deine Galerie sehen?", "Dann suche ich in deinen alten Fotos nach starken Ausschnitten. Alles bleibt auf deinem Handy, und deine Fotos ändern sich nicht.", Modifier.weight(1f)) {
             ActionButton("Galerie erlauben", Modifier.fillMaxWidth(), strong = true, onClick = onAllow)

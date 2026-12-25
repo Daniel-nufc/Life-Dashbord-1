@@ -174,7 +174,7 @@ class Retoucher(private val tune: Tune, small: RgbImage, private val width: Int,
         if (tune.neutral) return
         val rows = px.size / width
         val side = max(width, height)
-        val grainSize = max(1, side / 2200)
+        val grainSize = grainSize(side)
         val half = hypot(width / 2f, height / 2f)
         val shadows = tune[Knob.SHADOWS]
         val highlights = tune[Knob.HIGHLIGHTS]
@@ -248,7 +248,7 @@ class Retoucher(private val tune: Tune, small: RgbImage, private val width: Int,
                     g = g * m + (1 - g) * w
                     b = b * m + (1 - b) * w
                 }
-                val n = if (noise > 0) grain(x / grainSize, y / grainSize) * noise * 0.16f * (0.35f + 2.6f * lum * (1 - lum)) else 0f
+                val n = if (noise > 0) grain(x, y, grainSize) * noise * 0.16f * (0.35f + 2.6f * lum * (1 - lum)) else 0f
                 px[i] = (p and 0xFF000000.toInt()) or (byte(r + n) shl 16) or (byte(g + n) shl 8) or byte(b + n)
             }
         }

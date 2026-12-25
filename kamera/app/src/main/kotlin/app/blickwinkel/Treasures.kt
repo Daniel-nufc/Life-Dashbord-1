@@ -2,7 +2,7 @@ package app.blickwinkel
 
 import android.content.Context
 import android.net.Uri
-import android.provider.MediaStore
+import android.util.Log
 import java.io.File
 import kotlin.math.abs
 
@@ -26,17 +26,23 @@ object Treasures {
     /** Alles schon Durchsuchte, null = kein Schatz darin. */
     fun load(context: Context): Map<Uri, Treasure?> {
         val f = file(context)
-        val version = runCatching { MediaStore.getVersion(context) }.getOrDefault("")
-        val lines = if (f.exists()) f.readLines() else emptyList()
-        if (lines.firstOrNull() != version) {
+        val lines = runCatching { if (f.exists()) f.readLines() else emptyList() }.getOrDefault(emptyList())
+        // Weiß Android es gerade nicht, bleibt alles, wie es ist
+        val version = Gallery.version(context) ?: return parse(lines.drop(1))
+        if (lines.firstOrNull()?.substringAfterLast(':') != version) {
             // Android hat seine Bilderliste neu aufgebaut, die alten Nummern zeigen jetzt auf andere Fotos
-            f.writeText(version + "\n")
+            write { f.writeText(version + "\n") }
             return emptyMap()
         }
         return parse(lines.drop(1))
     }
 
-    fun note(context: Context, uri: Uri, found: Treasure?) = file(context).appendText(line(uri, found) + "\n")
+    fun note(context: Context, uri: Uri, found: Treasure?) = write { file(context).appendText(line(uri, found) + "\n") }
+
+    /** Ist der Speicher voll, wird eben später noch einmal gesucht. */
+    private fun write(what: () -> Unit) {
+        runCatching(what).onFailure { Log.w("Blickwinkel", "Schätze nicht gemerkt", it) }
+    }
 
     internal fun line(uri: Uri, t: Treasure?) = if (t == null) "$uri" else listOf(uri, t.time, t.worth, t.title, t.edit.encode()).joinToString("\t")
 

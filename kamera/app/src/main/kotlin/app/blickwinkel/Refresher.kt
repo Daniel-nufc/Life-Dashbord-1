@@ -27,7 +27,12 @@ object Refresher {
 
     class NotSmaller : Exception()
 
-    data class Saved(val uri: Uri, val size: Long)
+    /** [pixels] hat das neue Foto, [before] hatte das alte; 0 = nicht bekannt. */
+    data class Saved(val uri: Uri, val size: Long, val pixels: Long = 0, val before: Long = 0) {
+        /** „12 statt 50 Megapixel“, wenn merklich weniger übrig ist. */
+        val loss: String? get() = if (pixels == 0L || before == 0L || pixels > before * 0.9) null else "${mega(pixels)} statt ${mega(before)} Megapixel"
+        private fun mega(n: Long) = maxOf(1, Math.round(n / 1e6))
+    }
 
     /** Nur kleiner machen lohnt sich erst, wenn wirklich Platz frei wird. */
     fun worthIt(before: Long, after: Long) = after < before * 0.9
@@ -38,7 +43,7 @@ object Refresher {
         val file = encode(context.cacheDir, picture, exif)
         try {
             if (e.plain && e.cropZoom <= 1.001f && !worthIt(m.size, file.length())) throw NotSmaller()
-            Saved(insert(context, m, file), file.length())
+            Saved(insert(context, m, file), file.length(), picture.width.toLong() * picture.height, PhotoStore.pixels(context, m.uri))
         } finally {
             file.delete()
         }
@@ -115,7 +120,11 @@ object Refresher {
             f.outputStream().use { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 50, it) }
             ExifInterface(f).apply {
                 if (from != null) for (t in TAGS) from.getAttribute(t)?.let { setAttribute(t, it) }
-                if (getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null) setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(time)))
+                if (getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
+                    setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(time)))
+                    // Ortszeit dieses Handys: Mit Zeitzone verrutscht das Foto auch auf Reisen nicht
+                    setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, SimpleDateFormat("XXX", Locale.US).format(Date(time)))
+                }
                 // Das Bild ist schon richtig herum gedreht
                 setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
                 setAttribute(ExifInterface.TAG_SOFTWARE, "Blickwinkel")

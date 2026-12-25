@@ -60,7 +60,7 @@ fun CollageScreen(
 ) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead("Collage") { QuietButton("Zurück", onClick = onBack) }
+        BackHead("Collage", onBack)
         Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), Alignment.Center) {
             if (image == null) CircularProgressIndicator(color = Yellow) else Image(image.asImageBitmap(), "Deine Collage", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }

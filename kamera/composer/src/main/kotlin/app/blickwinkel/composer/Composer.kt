@@ -7,6 +7,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Umgebung statt eines bestimmten Motivs. */
@@ -123,6 +124,16 @@ class Composer(private val models: Models) {
         val i = top.indices.maxBy { TASTE_WEIGHT * top[it].taste + BEAUTY_WEIGHT * marks[it] }
         var c = top[i]
         var beauty = marks[i]
+        // Das grobe Raster trifft selten genau. Nachrücken nur, wenn beide KIs zusammen es danach schöner finden
+        polish(img, scene, c.frame, null, maxZoom, format).let { f ->
+            if (f == c.frame || shown.any { it.frame.overlap(f) > FAR_OVERLAP }) return@let
+            val moved = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
+            val mark = models.beauty(img, listOf(format.crop(f))).first()
+            if (TASTE_WEIGHT * (moved.taste - c.taste) + BEAUTY_WEIGHT * (mark - beauty) > 0f) {
+                c = moved
+                beauty = mark
+            }
+        }
         // Einen halben Schmetterling zurechtrücken, wenn das ganze Tier nicht deutlich schwächer aussieht
         sliced(format.crop(c.frame), scene)?.let { cut ->
             val f = around(c.frame, cut.box, format)
@@ -446,6 +457,24 @@ class Composer(private val models: Models) {
     }
 
     /**
+     * Der schönste Ausschnitt genau in diesem Seitenverhältnis ([ratio] = Breite durch Höhe), so groß es geht: Mehrere Fotos in einem
+     * Beitrag oder Video müssen alle gleich hoch sein, auch die quer aufgenommenen. Verschoben wird nur entlang der Seite, an der etwas wegmuss.
+     */
+    fun fit(img: RgbImage, ratio: Float): Frame {
+        val own = img.width / img.height.toFloat()
+        val w = min(1f, ratio / own)
+        val h = min(1f, own / ratio)
+        // Wo fast nichts wegfällt, gibt es nichts zu entscheiden
+        if (w * h > 0.97f) return Frame((1 - w) / 2, (1 - h) / 2, w, h)
+        val scene = understand(img)
+        val subject = scene.subjects.firstOrNull()?.takeIf { it.strength > 0.25f }
+        val all = (0..FIT_STEPS).map { i -> (i / FIT_STEPS.toFloat()).let { Frame((1 - w) * it, (1 - h) * it, w, h) } }
+        val taste = models.taste(img, all)
+        val beauty = models.beauty(img, all)
+        return all.indices.maxBy { i -> TASTE_WEIGHT * taste[i] + BEAUTY_WEIGHT * beauty[i] + RULE_WEIGHT * rate(all[i], scene, subject) }.let(all::get)
+    }
+
+    /**
      * In einem fertigen Foto suchen wie sonst durch die Kamera: Was steckt noch drin? Der beste Fund zuerst, höchstens drei.
      * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate.
      */
@@ -543,10 +572,13 @@ class Composer(private val models: Models) {
         val mid = part(0.5)
         val focus = part(0.12).coerceIn(mid - 0.18f, mid)..part(0.88).coerceIn(mid, mid + 0.18f)
         val plain = Layers(w, h, near, focus)
+        val labels = models.segment(img)
+        val m = sqrt(labels.size.toFloat()).roundToInt()
+        val sky = FloatArray(near.size) { i -> if (labels[((i / w + 0.5f) * m / h).toInt() * m + ((i % w + 0.5f) * m / w).toInt()] == SKY) 1f else 0f }
         // Das Motiv muss aus einem Guss sein und darf nicht das halbe Bild füllen
         val solid = cells.sumOf { if (it.first in focus.start - 0.05f..focus.endInclusive + 0.05f) it.second.toDouble() else 0.0 } / max(total, 1e-6)
         val room = near.count { it in focus } / near.size.toFloat()
-        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject)
+        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject, sky = sky)
     }
 
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))
@@ -756,6 +788,7 @@ class Composer(private val models: Models) {
 
     private companion object {
         // Klassen aus ADE20K
+        const val SKY = 2
         val PLANTS = setOf(4, 9, 17, 29, 66, 72)
         val MEAL = setOf(120)
         val SEA = setOf(21, 26, 60, 109, 128)
@@ -772,6 +805,9 @@ class Composer(private val models: Models) {
         /** Wer sich mehr mit einem schon gezeigten Vorschlag deckt, sieht aus wie dasselbe Foto. */
         const val FAR_OVERLAP = 0.28f
         const val FAR_FINALISTS = 4
+
+        /** So viele Lagen, eine weniger als probiert werden, siehe [fit]. */
+        const val FIT_STEPS = 10
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */
         const val HALF = 1.5f

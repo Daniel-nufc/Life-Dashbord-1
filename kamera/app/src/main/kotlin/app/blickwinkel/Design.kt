@@ -1,11 +1,11 @@
 package app.blickwinkel
 
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.Icons
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -32,7 +38,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -160,7 +168,7 @@ fun NavBar(now: Place, go: (Place) -> Unit) = Row(Modifier.fillMaxWidth().height
     Place.entries.forEach { p ->
         val on = p == now
         Box(Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { if (!on) go(p) }, Alignment.Center) {
-            Text(p.title, Modifier.underlined(on).padding(vertical = 10.dp), style = Label, fontSize = 17.sp, color = if (on) Paper else Soft)
+            Text(p.title, Modifier.underlined(on).padding(vertical = 10.dp), style = Label, fontSize = 17.sp, color = if (on) Paper else Soft, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -201,14 +209,36 @@ fun ActionButton(text: String, modifier: Modifier = Modifier, strong: Boolean = 
 fun QuietButton(text: String, modifier: Modifier = Modifier, color: Color = Paper, onClick: () -> Unit) =
     Box(modifier.heightIn(min = 48.dp).clip(Corner).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp), Alignment.Center) { Text(text, style = Label, color = color, textAlign = TextAlign.Center) }
 
-/** Eine von mehreren Möglichkeiten. [changed]: kleiner Punkt, hier ist etwas verstellt. */
+/** Eine von mehreren Möglichkeiten. [changed]: kleiner Punkt, hier ist etwas verstellt. Zu treffen ist sie etwas höher, als sie aussieht. */
 @Composable
-fun Option(text: String, on: Boolean, changed: Boolean = false, onClick: () -> Unit) = Row(
-    Modifier.height(40.dp).widthIn(min = 44.dp).clip(Corner).background(if (on) Paper else Panel).selectable(on, onClick = onClick).padding(horizontal = 12.dp),
-    Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-) {
-    Text(text, style = Label, color = if (on) Ink else Paper, maxLines = 1)
-    if (changed) Box(Modifier.size(6.dp).background(if (on) Ink else Yellow, RoundedCornerShape(3.dp)))
+fun Option(text: String, on: Boolean, changed: Boolean = false, onClick: () -> Unit) = Box(Modifier.whenOnShown(on).height(48.dp).clip(Corner).selectable(on, onClick = onClick), Alignment.Center) {
+    Row(
+        Modifier.height(40.dp).widthIn(min = 44.dp).background(if (on) Paper else Panel, Corner).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Text(text, style = Label, color = if (on) Ink else Paper, maxLines = 1)
+        if (changed) Box(Modifier.size(6.dp).background(if (on) Ink else Yellow, RoundedCornerShape(3.dp)))
+    }
+}
+
+/** An oder aus, unabhängig von den anderen: Ein gelber Haken zeigt, dass es an ist. */
+@Composable
+fun Switch(text: String, on: Boolean, onClick: () -> Unit) = Box(Modifier.height(48.dp).clip(Corner).toggleable(on, role = Role.Checkbox) { onClick() }, Alignment.Center) {
+    Row(
+        Modifier.height(40.dp).background(Panel, Corner).border(1.5.dp, if (on) Yellow else Edge, Corner).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        if (on) Icon(Icons.Rounded.Check, null, tint = Yellow, modifier = Modifier.size(18.dp))
+        Text(text, style = Label, color = if (on) Yellow else Paper, maxLines = 1)
+    }
+}
+
+/** Rollt eine Reihe so, dass das Gewählte zu sehen ist. */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.whenOnShown(on: Boolean): Modifier = composed {
+    val into = remember { BringIntoViewRequester() }
+    LaunchedEffect(on) { if (on) into.bringIntoView() }
+    bringIntoViewRequester(into)
 }
 
 /** Reiter mit Strich darunter. */
@@ -251,4 +281,3 @@ fun Notice(title: String, text: String, modifier: Modifier = Modifier, action: @
     }
 
 fun percentText(v: Float, signed: Boolean) = (v * 100).roundToInt().let { if (signed && it > 0) "+$it" else "$it" }
-

@@ -61,7 +61,7 @@ fun DoubleScreen(
     val change by rememberUpdatedState(onStyle)
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()) {
-        PageHead("Doppelbelichtung") { QuietButton("Zurück", onClick = onBack) }
+        BackHead("Doppelbelichtung", onBack)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
             if (photo == null) CircularProgressIndicator(color = Yellow)
             else Image(

@@ -29,9 +29,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.LongShot
 import app.blickwinkel.composer.RgbImage
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,8 +51,9 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 val LongShot.Kind.title get() = when (this) {
     LongShot.Kind.SOFT -> "Seidig"
@@ -85,7 +89,7 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
 
 /** [state]: was gerade läuft, null = fertig. */
 @Composable
-fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
+fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         BackHead("Langzeit", onBack) { if (photo != null) QuietButton("Anderes Video", onClick = onOther) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
@@ -98,7 +102,7 @@ fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, onKind: (Lo
         if (photo != null && kind != null) {
             Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
             OptionRow { LongShot.Kind.entries.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
-            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton("Speichern und bearbeiten", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onSave) }
+            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und bearbeiten", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
         }
     }
 
@@ -127,7 +131,12 @@ internal fun LongRoute(
     var shot by remember { mutableStateOf<LongShot?>(null) }
     var kind by remember { mutableStateOf<LongShot.Kind?>(null) }
     var state by remember { mutableStateOf<String?>("Ich lese das Video …") }
-    val made = remember { mutableMapOf<LongShot.Kind, Bitmap>() }
+    val made = remember { mutableStateMapOf<LongShot.Kind, Bitmap>() }
+    var again by remember { mutableIntStateOf(0) }
+    // Es rechnet immer nur einer: Sonst schreibt der abgelöste noch in die Anzeige des neuen
+    val turnstile = remember { Mutex() }
+    // Beendet Android die App beim Filmen, darf das Video beim Wiederkommen noch nicht weg sein
+    var filming by rememberSaveable { mutableStateOf(false) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
 
     fun use(uri: Uri?) {
@@ -139,17 +148,19 @@ internal fun LongRoute(
         from = uri
         turn++
     }
-    val record = rememberLauncherForActivityResult(FilmShort) { if (it || film.length() > 0) use(PhotoStore.shareUri(context, film)) }
+    val record = rememberLauncherForActivityResult(FilmShort) { filming = false; if (it || film.length() > 0) use(PhotoStore.shareUri(context, film)) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { use(it) }
     fun start() = try {
         film.delete()
+        filming = true
         record.launch(PhotoStore.shareUri(context, film))
     } catch (e: ActivityNotFoundException) {
+        filming = false
         toast(context, "Keine App zum Filmen gefunden. Nimm ein Video aus der Galerie.")
     }
     fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     // Das aufgenommene Video war nur Mittel zum Zweck und soll keinen Platz wegnehmen
-    DisposableEffect(Unit) { onDispose { film.delete() } }
+    DisposableEffect(Unit) { onDispose { if (!filming) film.delete() } }
 
     fun failed(e: Throwable, text: String) {
         if (e is CancellationException) throw e
@@ -189,41 +200,43 @@ internal fun LongRoute(
             open?.let { c -> withContext(NonCancellable + Dispatchers.IO) { synchronized(c) { c.close() } } }
         }
     }
-    LaunchedEffect(clip, kind) {
-        val c = clip ?: return@LaunchedEffect
-        val s = shot ?: return@LaunchedEffect
-        val k = kind ?: return@LaunchedEffect
-        made[k]?.let {
-            shown = it
-            state = null
-            return@LaunchedEffect
-        }
-        try {
-            state = "Ich rechne es in voller Größe …"
-            withContext(Dispatchers.Default) {
-                shown = s.preview(k).bitmap()
-                val job = currentCoroutineContext()
-                var stack: LongShot.Stack? = null
-                synchronized(c) {
-                    c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
-                        job.ensureActive()
-                        val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
-                        t.add(i, b.pixels)
-                        state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
-                    }
-                }
-                val t = stack!!
-                RgbImage(t.width, t.height, t.result()).bitmap().let { made[k] = it; shown = it }
+    LaunchedEffect(clip, kind, again) {
+        made[kind]?.let { shown = it }
+        turnstile.withLock {
+            val c = clip ?: return@LaunchedEffect
+            val s = shot ?: return@LaunchedEffect
+            val k = kind ?: return@LaunchedEffect
+            made[k]?.let {
+                shown = it
+                state = null
+                return@LaunchedEffect
             }
-            state = null
-        } catch (e: Throwable) {
-            failed(e, "Das hat nicht geklappt. Versuch es mit einem kürzeren Video.")
-            state = null
+            try {
+                state = "Ich rechne es in voller Größe …"
+                withContext(Dispatchers.Default) {
+                    shown = s.preview(k).bitmap()
+                    val job = currentCoroutineContext()
+                    var stack: LongShot.Stack? = null
+                    synchronized(c) {
+                        c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
+                            job.ensureActive()
+                            val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
+                            t.add(i, b.pixels)
+                            state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
+                        }
+                    }
+                    stack!!.image().bitmap().let { made[k] = it; shown = it }
+                }
+                state = null
+            } catch (e: Throwable) {
+                failed(e, "Das hat nicht geklappt. Versuch es mit einem kürzeren Video.")
+                state = null
+            }
         }
     }
     if (from == null) LongStart(::start, ::choose, onBack)
     else LongScreen(
-        shown, kind, state, { kind = it },
+        shown, kind, state, { again++; Unit }.takeIf { state == null && kind != null && made[kind] == null && clip != null }, { kind = it },
         onSave = {
             val k = kind
             val b = made[k]
