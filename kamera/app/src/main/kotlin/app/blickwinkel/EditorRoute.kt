@@ -146,7 +146,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     // „Auto“ richtet sich nach dem Erkannten. Fotos, die schon mit dem alten „Auto“ bearbeitet sind, ändern sich nicht von selbst
     LaunchedEffect(ready, edit.look, edit.palette) {
         val seen = ready?.firstNotNullOfOrNull { it.first.mood }
-        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) steps = steps.quiet { if (it.mood == null) it.copy(mood = seen) else it }
+        if (seen != null && edit.mood == null && (edit.look != Look.AUTO || edit.palette != null)) steps = steps.quiet { if (it.mood == null && (it.look != Look.AUTO || it.palette != null)) it.copy(mood = seen) else it }
     }
     // Auf Knopfdruck: Was steckt noch in diesem Foto?
     var finds by remember(pic, placed) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
@@ -268,7 +268,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         doing = to
         scope.launch {
             try {
-                Errands.attempt {
+                Errands.attempt(Errands.NOT_SHARED) {
                     sendPhoto(context, export(context, uri, steps.now, insta = app != null, share = true), app)
                     null
                 }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }

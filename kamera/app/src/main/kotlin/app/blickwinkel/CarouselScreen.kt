@@ -48,11 +48,12 @@ import kotlinx.coroutines.withContext
 enum class CarouselKind(val title: String) { STRIP("Nahtlos"), CLOSER("Näher ran") }
 
 /** Schneidet die Seiten aus. Nahtlose Seiten sind auf den Punkt gleich breit, sonst springt das Bild beim Wischen. */
-internal fun pagesOf(photo: Bitmap, frames: List<Frame>): List<Bitmap> {
+internal fun pagesOf(photo: Bitmap, frames: List<Frame>, only: Int? = null): List<Bitmap> {
     val w = frames.minOf { (it.width * photo.width).toInt() }.coerceAtLeast(1)
     val even = frames.all { it.width == frames[0].width }
     val start = (frames[0].left * photo.width).toInt()
-    return frames.mapIndexed { i, f ->
+    return frames.mapIndexedNotNull { i, f ->
+        if (only != null && i != only) return@mapIndexedNotNull null
         val pw = if (even) w else (f.width * photo.width).toInt().coerceAtLeast(1)
         val ph = (pw / Carousel.PAGE).roundToInt().coerceIn(1, photo.height)
         val x = if (even) start + i * w else (f.left * photo.width).toInt()
@@ -177,7 +178,7 @@ internal fun CarouselRoute(uri: Uri, edit: Edit, hunt: suspend (Bitmap, Int) -> 
         val name = "Blickwinkel_Karussell_${System.currentTimeMillis()}"
         // Die letzte Seite zuerst, dann steht in der Galerie die erste vorn
         val order = f.indices.reversed().toList()
-        out.saveAll(order.map { f to it }, "Seiten") { n -> made(photo, listOf(f[order[n]]), false, false).single().let { PhotoStore.savePage(context, it, "${name}_${order[n] + 1}") } }
+        out.saveAll(order.map { f to it }, "Seiten") { n -> withContext(Dispatchers.Default) { pagesOf(photo, f, order[n]) }.single().let { PhotoStore.savePage(context, it, "${name}_${order[n] + 1}") } }
     }
     CarouselScreen(
         pages, kind, count, at, out.busy, onKind = { kind = it }, onCount = { count = it; shift = null }, onShift = { shift = it },

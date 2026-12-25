@@ -320,7 +320,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             place = Place.PHOTOS
             val all = s.images.mapNotNull { uri ->
                 try {
-                    Library.adopt(context, uri)
+                    // Antwortet die andere App nicht, sollen die nächsten Bilder trotzdem drankommen
+                    val load = scope.async(Dispatchers.IO) { runCatching { Library.adopt(context, uri) } }
+                    withTimeoutOrNull(60_000) { load.await() }?.getOrThrow()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) { // auch ein zu großes Bild

@@ -198,7 +198,7 @@ fun ResultScreen(
         }
         Box(Modifier.weight(1f)) {
             if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.fillMaxSize())
-            else PhotoArea(photo, before, wiper, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
+            else PhotoArea(photo, before, actions.wiping.photo, wiper, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
             Hint(hint, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.fillMaxWidth().height(176.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.15f)), Arrangement.Center) {
@@ -286,14 +286,15 @@ private class Wiper {
     var shown by mutableStateOf(false)
 }
 
+/** [whole]: das unbearbeitete Foto, noch nicht zugeschnitten. Nur daran ist zu sehen, wohin sich der Ausschnitt schieben lässt. */
 @Composable
-private fun PhotoArea(photo: Bitmap?, before: Bitmap?, wiper: Wiper, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
+private fun PhotoArea(photo: Bitmap?, before: Bitmap?, whole: Bitmap?, wiper: Wiper, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
     val now by rememberUpdatedState(edit)
     val change by rememberUpdatedState(onEdit)
     Box(
         modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(cropping) {
             if (cropping) detectTransformGestures { _, pan, zoom, _ ->
-                change(now.moved(-2.5f * pan.x / size.width, -2.5f * pan.y / size.height, zoom, before?.width ?: 3, before?.height ?: 4))
+                change(now.moved(-2.5f * pan.x / size.width, -2.5f * pan.y / size.height, zoom, whole?.width ?: 3, whole?.height ?: 4))
             }
         },
         contentAlignment = Alignment.Center,

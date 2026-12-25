@@ -97,7 +97,7 @@ enum class Together(val title: String, val count: IntRange) {
 /** Der Satz über den Knöpfen: was gerade noch fehlt oder zu viel ist. */
 internal fun pickHint(n: Int) = when {
     n == 0 -> "Tippe die Fotos in der Reihenfolge an, in der sie stehen sollen."
-    n == 1 -> "Noch eins, dann geht auch Karussell, Video, Collage und Feed."
+    n == 1 -> "Noch eins, dann gehen auch Karussell, Video, Collage und Feed."
     n > Together.POST.count.last -> "Karussell und Video gehen bis ${Together.POST.count.last} Fotos."
     n > Together.FEED.count.last -> "Der Feed zeigt höchstens ${Together.FEED.count.last} Fotos."
     n > Together.COLLAGE.count.last -> "Eine Collage geht bis ${Together.COLLAGE.count.last} Fotos."

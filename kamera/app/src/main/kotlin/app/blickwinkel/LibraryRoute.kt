@@ -25,6 +25,7 @@ import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Layers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,6 +35,13 @@ import kotlinx.coroutines.withContext
 /** Fertige Vorschaubilder der Bibliothek, je knapp 1 MB. */
 internal val thumbs = LruCache<String, Bitmap>(60)
 
+/** Was auf der Seite „Fotos“ noch läuft. Bleibt bestehen, wenn man sie verlässt: Sonst zeigte sie danach weder den Fortschritt noch die neuen Fotos. */
+private object LibraryWork {
+    var busy by mutableStateOf<String?>(null)
+    /** Zählt hoch, wenn sich Fotos oder Bearbeitungen geändert haben: Dann entstehen Liste und Vorschaubilder neu. */
+    var version by mutableIntStateOf(0)
+}
+
 /** [fit]: welcher Teil eines Fotos in ein Seitenverhältnis passt, [piece]: was in der Collage nicht abgeschnitten werden darf. */
 @Composable
 internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap, Float) -> Frame, depth: suspend (Bitmap) -> Layers?, arriving: Boolean, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, go: (Place) -> Unit) {
@@ -42,23 +50,20 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     val scope = rememberCoroutineScope()
     var shots by remember { mutableStateOf<List<Shot>?>(null) }
     fun refresh() = scope.launch { shots = Library.all(context) }
-    LaunchedEffect(Unit) { shots = Library.all(context) }
     var picked by remember { mutableStateOf<List<Shot>?>(null) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    // Zählt hoch, wenn sich Bearbeitungen geändert haben: Dann entstehen die Vorschaubilder neu
-    var version by remember { mutableIntStateOf(0) }
+    val work = LibraryWork
+    LaunchedEffect(work.version) { shots = Library.all(context) }
     var here by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { here = false } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MOST_AT_ONCE)) { all ->
         // Läuft auch weiter, wenn man inzwischen fotografiert: Sonst kämen die letzten schief und mit Filter herein
-        if (all.isNotEmpty()) Errands.run(context, { busy = null }) {
+        if (all.isNotEmpty()) Errands.run(context, { work.busy = null }) {
             all.forEachIndexed { i, u ->
-                busy = if (all.size == 1) "Holt das Foto" else "Holt ${i + 1} von ${all.size}"
+                work.busy = if (all.size == 1) "Holt das Foto" else "Holt ${i + 1} von ${all.size}"
                 Library.import(context, u)
                 Library.welcome(context, u)
             }
-            shots = Library.all(context)
-            version++
+            work.version++
             if (all.size == 1 && here) null.also { onOpen(all[0]) } else if (all.size == 1) "Das Foto liegt unter „Fotos“" else "${all.size} Fotos geholt"
         }
     }
@@ -78,7 +83,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
 
     /** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. null = ging nicht, etwa weil das Foto gelöscht ist; die anderen kommen trotzdem. */
     suspend fun each(all: List<Shot>, what: String, share: Boolean): List<Uri?> = all.mapIndexed { i, s ->
-        busy = "$what ${i + 1} von ${all.size}"
+        work.busy = "$what ${i + 1} von ${all.size}"
         var out: Uri? = null
         Errands.attempt { out = export(context, s.uri, Library.edit(context, s.uri), insta = false, share = share); null }
         out
@@ -89,8 +94,8 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
         val all = picked.orEmpty()
         when (what) {
             Together.SAVE -> {
-                busy = "Speichert"
-                Errands.run(context, { busy = null; picked = null }) {
+                work.busy = "Speichert"
+                Errands.run(context, { work.busy = null; picked = null }) {
                     // Das letzte zuerst, dann steht in der Galerie das zuerst gewählte vorn
                     val order = all.reversed()
                     val out = each(order, "Speichert", share = false)
@@ -100,7 +105,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
                     if (lost == 0) text else if (lost == all.size) failed(lost) else "$text. ${failed(lost)}"
                 }
             }
-            Together.SHARE -> scope.launch {
+            Together.SHARE -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     Errands.attempt(Errands.NOT_SHARED) {
                         val out = each(all, "Bereitet vor", share = true)
@@ -108,7 +113,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
                         out.count { it == null }.takeIf { it > 0 }?.let(::failed)
                     }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
                 } finally {
-                    busy = null
+                    work.busy = null
                 }
             }
             else -> making = what to all
@@ -121,10 +126,10 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
             val key = "${s.uri} ${e.encode()}"
             thumbs[key] ?: runCatching { Darkroom.open(context, s.uri, 420).render(e, border = false) }.getOrNull()?.also { thumbs.put(key, it) }
         },
-        picked, { picked = it }, busy ?: "Holt deine Bilder".takeIf { arriving },
-        onOpen = { if (busy == null) onOpen(it.uri) },
+        picked, { picked = it }, work.busy ?: "Holt deine Bilder".takeIf { arriving },
+        onOpen = { if (work.busy == null) onOpen(it.uri) },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onTogether = ::make, onTreasures = onTreasures, go = go, version = version,
+        onTogether = ::make, onTreasures = onTreasures, go = go, version = work.version,
     )
     making?.let { (what, all) ->
         when (what) {
@@ -139,16 +144,16 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
                         done()
                         val from = all.first().uri
                         val to = all.drop(1).map { it.uri }
-                        busy = "Überträgt den Look"
-                        Errands.run(context, { busy = null; picked = null }) {
+                        work.busy = "Überträgt den Look"
+                        Errands.run(context, { work.busy = null; picked = null }) {
                             // Nebel oder „Nur Himmel“ brauchen die Karte des Fotos, und die entsteht sonst erst im Editor
                             if (Library.edit(context, from).needsLayers) to.forEachIndexed { i, u ->
-                                busy = "Überträgt ${i + 1} von ${to.size}"
+                                work.busy = "Überträgt ${i + 1} von ${to.size}"
                                 Library.learnLayers(context, u, depth)
                             }
                             Library.copyLook(context, from, to)
                             thumbs.evictAll()
-                            version++
+                            work.version++
                             null
                         }
                     }

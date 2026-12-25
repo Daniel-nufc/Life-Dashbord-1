@@ -216,7 +216,7 @@ class ScreenshotTest {
         var n by mutableStateOf(3)
         rule.show { CollageScreen(drawCollage(all.take(n), format, paper, 720), n, format, paper, false, { format = it }, { paper = it }, {}, {}, {}, {}) }
         shot("53_collage")
-        rule.onNodeWithText("Karussell").performClick()
+        rule.onNodeWithText("Beitrag", substring = true).performClick()
         rule.onNodeWithText("Schwarz").performClick()
         n = 4
         shot("54_collage_vier")
@@ -312,7 +312,8 @@ class ScreenshotTest {
         // Noch einmal auf Speichern getippt: kein zweites Bild, erst nach einer Änderung wieder
         said = ""
         rule.onNodeWithText("Speichern").performClick()
-        rule.runOnIdle { assertEquals("Ist schon in deiner Galerie", said) }
+        until { said.isNotEmpty() }
+        assertEquals("Ist schon in deiner Galerie", said)
         assertEquals(1, saved.size)
         rule.onNodeWithText("Weiß").performClick()
         rule.onNodeWithText("Speichern").performClick()
@@ -696,6 +697,8 @@ class ScreenshotTest {
         rule.onNodeWithText("1:1").performClick()
         next("10_zuschnitt")
         assertEquals(shown.width, shown.height)
+        rule.onNodeWithContentDescription("Dein Foto").performTouchInput { down(center); moveBy(Offset(0f, 80f)); moveBy(Offset(0f, 80f)); up() }
+        rule.runOnIdle { assertTrue("Im Quadrat lässt sich der Ausschnitt nach oben schieben", edit.cropY < -0.05f); assertEquals(0f, edit.cropX) }
 
         rule.onNodeWithText("Rahmen").performClick()
         rule.onNodeWithText("Datum aufs Foto").performClick()
@@ -953,6 +956,7 @@ class ScreenshotTest {
         assertTrue(Library.isOriginal("Blickwinkel_20261222_101500.jpg"))
         assertFalse(Library.isOriginal("Blickwinkel_Edit_1790000000000.jpg"))
         assertFalse(Library.isOriginal("Blickwinkel_20261222_101500.dng"))
+        assertTrue("beim Aufräumen verkleinert und immer noch meins", Library.isOriginal("Blickwinkel_20261222_101500.heic"))
         assertEquals("Blickwinkel_20261222_101500.dng", Library.rawName("Blickwinkel_20261222_101500.jpg"))
         val uri = android.net.Uri.parse("content://media/picker/1")
         val e = Edit(look = Look.KINO, tune = Tune().with(Knob.GRAIN, 0.3f), format = Format.POST)
@@ -1113,7 +1117,7 @@ class ScreenshotTest {
         journal.add(Journal.SHOT, "Vorschlag 1, Turm, getroffen")
         journal.add(Journal.SHOT, "frei, Zoom 1,0")
         journal.add("Fehler", "Suche: ${Journal.trace(IllegalStateException("kaputt\nzweite Zeile"))}")
-        assertEquals("1 Suchen, im Mittel 1,8 Sekunden. 1 von 2 Fotos nach einem Vorschlag.", journal.summary())
+        assertEquals("1 Suche, im Mittel 1,8 Sekunden. 1 von 2 Fotos nach einem Vorschlag.", journal.summary())
         assertTrue(journal.report("1.3").let { "kaputt | zweite Zeile" in it && "ScreenshotTest.kt" in it })
         repeat(3000) { journal.add("Test", "x".repeat(60)) }
         assertTrue("bleibt klein", file.length() < 150_000)

@@ -221,6 +221,8 @@ class LogicTest {
         assertEquals("Ganz und ohne Zoom gibt es nichts zu schieben", e, e.moved(0.5f, 0.5f, 1f, 300, 400))
         val sq = Edit(format = Format.SQUARE).moved(0.5f, 0.3f, 1f, 300, 400)
         assertEquals("beim Quadrat aus 3:4 nur hoch und runter", 0f to 0.3f, sq.cropX to sq.cropY)
+        val slow = (1..60).fold(e) { a, _ -> a.moved(0f, 0f, 1.0005f, 300, 400) }
+        assertTrue("auch ganz langsam aufgezogen", slow.cropZoom > 1.02f)
         assertEquals(0.5f, e.moved(0f, 0f, 2f, 300, 400).moved(0.5f, 0f, 1f, 300, 400).cropX, 0f)
         assertEquals("War der Filter ganz weggedreht, wirkt der nächste wieder", 1f, Edit(amount = 0f).use(Look.GOLD).amount, 0f)
         assertEquals(0.6f, Edit(amount = 0.6f).use(Look.GOLD).amount, 0f)

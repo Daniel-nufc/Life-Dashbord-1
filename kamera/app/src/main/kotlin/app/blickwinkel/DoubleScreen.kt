@@ -113,6 +113,8 @@ internal fun DoubleRoute(
     val scope = rememberCoroutineScope()
     val out = rememberDelivery(listOf("Doppelt", uri, edit.encode()), toast)
     var from by remember { mutableStateOf(first) }
+    /** Woher [second] kommt; [from] ist beim Wechseln schon einen Moment weiter. */
+    var loaded by remember { mutableStateOf<Uri?>(null) }
     var second by remember { mutableStateOf<RgbImage?>(null) }
     var shown by remember { mutableStateOf<Bitmap?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) from = it }
@@ -146,6 +148,7 @@ internal fun DoubleRoute(
         val u = from ?: return@LaunchedEffect
         attempt("Das Bild ließ sich nicht öffnen.") { load(context, u).let { b -> withContext(Dispatchers.Default) { PhotoStore.rgb(b) } } }?.let {
             second = it
+            loaded = u
             style = style.copy(x = 0f, y = 0f, zoom = 1f)
         }
     }
@@ -168,7 +171,7 @@ internal fun DoubleRoute(
     }
     fun keep() {
         val make = work(false) ?: return
-        out.save(style to from) { save(context, make()) }
+        out.save(style to loaded) { save(context, make()) }
     }
     DoubleScreen(
         shown, second != null, style,

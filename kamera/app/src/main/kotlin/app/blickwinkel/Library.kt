@@ -117,10 +117,12 @@ object Library {
 
     /** Dasselbe Bild noch einmal geteilt: Es gibt schon eine Kopie. Verglichen wird der Inhalt, denn manche Apps teilen alles unter derselben Adresse. */
     private suspend fun copyOf(context: Context, uri: Uri): Uri {
-        val key = Print.whole(context, uri)?.let { COPY + it }
-        val old = key?.let { prefs(context).getString(it, null) }?.let(Uri::parse)
-        if (old != null && Gallery.where(context, listOf(old))[old] == Gallery.Where.GALLERY) return old
-        return PhotoStore.adopt(context, uri).also { if (key != null) prefs(context).edit().putString(key, it.toString()).apply() }
+        val key = withContext(Dispatchers.IO) { Print.whole(context, uri) }?.let { COPY + it }
+        // Hat Android seine Bilder neu nummeriert, zeigt die alte Adresse auf ein fremdes Bild
+        val numbers = withContext(Dispatchers.IO) { Gallery.version(context) }.orEmpty()
+        val old = key?.let { prefs(context).getString(it, null) }?.split("\n")?.takeIf { it.getOrNull(1) == numbers }?.let { Uri.parse(it[0]) }
+        if (old != null && withContext(Dispatchers.IO) { Gallery.where(context, listOf(old)) }[old] == Gallery.Where.GALLERY) return old
+        return PhotoStore.adopt(context, uri).also { if (key != null) prefs(context).edit().putString(key, "$it\n$numbers").apply() }
     }
 
     /** Rechnet die Karte (nah, fern, Motiv, Himmel) für ein Foto, das noch nie im Editor war, oder eine alte ohne Himmel. */

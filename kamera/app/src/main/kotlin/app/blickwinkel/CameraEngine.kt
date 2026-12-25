@@ -665,7 +665,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** „Allein“: Das Handy steht irgendwo, die App sagt laut an und löst selbst aus. Startet nur auf Knopfdruck. */
     fun startSolo() {
         val t = template ?: return
-        if (session != null || capturing || capture == null) return
+        if (session != null || capturing) return
         if (target == null) {
             message = "Auf diesem Vorbild erkenne ich keine Haltung. Nimm für „Allein“ ein anderes."
             return

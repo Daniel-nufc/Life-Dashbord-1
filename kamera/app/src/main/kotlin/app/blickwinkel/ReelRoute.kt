@@ -20,6 +20,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,7 +90,7 @@ class FilmWork(private val context: Context) {
         if (part != null) return
         part = 0f
         Errands.run(context, { part = null }) {
-            if (saved[key]?.let { Gallery.where(context, listOf(it))[it] } == Gallery.Where.GALLERY) Errands.KNOWN
+            if (saved[key]?.let { withContext(Dispatchers.IO) { Gallery.where(context, listOf(it)) }[it] } == Gallery.Where.GALLERY) Errands.KNOWN
             else {
                 saved[key] = Film.save(context, file(key, film))
                 Errands.SAVED
@@ -100,7 +101,7 @@ class FilmWork(private val context: Context) {
     fun share(scope: CoroutineScope, key: Any, film: Film, app: String?) {
         if (part != null) return
         part = 0f
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 Errands.attempt(Errands.NOT_SHARED) {
                     sendPhoto(context, PhotoStore.shareUri(context, file(key, film)), app, "video/mp4")

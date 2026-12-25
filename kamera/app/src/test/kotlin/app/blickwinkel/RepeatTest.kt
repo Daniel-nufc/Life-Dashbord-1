@@ -459,6 +459,8 @@ class RepeatTest {
         for (i in 1L..4L) add(i, shaken(i.toInt()), time = t + i * 2_000)
         add(5, turned(180f), time = t + 12_000)
         add(6, shaken(2), "DCIM/Alt/", time = t - 5_000_000_000)
+        // RAW neben dem Foto: dieselbe Aufnahme, kein fünftes Bild
+        gallery.items += FakeGallery.Item(7, File(c.cacheDir, "f1.dng").also { gallery.items.first { i -> i.id == 1L }.file.copyTo(it, true) }, "DCIM/Camera/", t + 2_001)
         gallery.favorites += 4L
         open()
         rule.onNodeWithText("Doppelte").performClick()

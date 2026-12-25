@@ -15,10 +15,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Arbeit, die zu Ende gehen soll, auch wenn man die Seite schon verlassen hat: Speichern zum Beispiel. */
 object Errands {
@@ -72,7 +74,7 @@ object Errands {
 @Stable
 class Delivery(
     private val context: Context, private val say: (Context, String) -> Unit = Errands::toast,
-    private val there: suspend (Uri) -> Boolean = { u -> Gallery.where(context, listOf(u))[u] == Gallery.Where.GALLERY },
+    private val there: suspend (Uri) -> Boolean = { u -> withContext(Dispatchers.IO) { Gallery.where(context, listOf(u)) }[u] == Gallery.Where.GALLERY },
 ) {
     /** Was gerade läuft; null = nichts. */
     var working by mutableStateOf<String?>(null)
@@ -104,7 +106,8 @@ class Delivery(
     fun share(scope: CoroutineScope, work: suspend (step: (String) -> Unit) -> Unit) {
         if (busy) return
         working = "Bereitet vor"
-        scope.launch {
+        // Sofort anfangen: Wird die Seite im selben Moment zugemacht, bliebe „Bereitet vor“ sonst stehen
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 Errands.attempt(Errands.NOT_SHARED) { work { working = it }; null }?.let { say(context, it) }
             } finally {

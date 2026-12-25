@@ -75,7 +75,7 @@ data class Edit(
     fun moved(x: Float, y: Float, zoom: Float, width: Int, height: Int): Edit {
         val e = copy(cropZoom = (cropZoom * zoom).coerceIn(1f, MAX_CROP_ZOOM))
         val side = turns % 2 == 1
-        val f = PhotoStore.frameOf(if (side) height else width, if (side) width else height, e) ?: return copy(cropX = 0f, cropY = 0f, cropZoom = 1f)
+        val f = PhotoStore.frameOf(if (side) height else width, if (side) width else height, e) ?: return if (zoom > 1f) e else copy(cropX = 0f, cropY = 0f, cropZoom = 1f)
         return e.copy(cropX = if (f.width < 0.999f) (cropX + x).coerceIn(-1f, 1f) else cropX, cropY = if (f.height < 0.999f) (cropY + y).coerceIn(-1f, 1f) else cropY)
     }
 

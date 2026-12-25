@@ -32,17 +32,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Fresh
+import app.blickwinkel.composer.Look
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -76,6 +77,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: 
     val again = remember { HashSet<Uri>() }
     var asking by remember { mutableStateOf<List<Media>?>(null) }
     var queue by remember { Gallery.renumbered(context); mutableStateOf(Gallery.queue(context)) }
+    /** Mit dieser Nummerierung sind die Listen hier entstanden. */
+    var numbers by remember { mutableStateOf(Gallery.version(context)) }
     var trash by remember { mutableStateOf(Gallery.trash(context)) }
     var reload by remember { mutableIntStateOf(0) }
     var revising by remember { mutableStateOf<Media?>(null) }
@@ -168,8 +171,8 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: 
                 refresh()
                 return
             }
-            // Ein Herz sieht man nur auf der eigenen Karte, darum bekommen Favoriten und Geschütztes immer eine
-            if (!m.favorite && !Gallery.spared(context, m.uri, p.id)) all.firstOrNull { it != m && it.uri in checked && prints[it.uri]?.id == p.id }?.let { first ->
+            // Ein Herz sieht man nur auf der eigenen Karte, darum bekommen Favoriten immer eine. Alles andere steht als „2× auf dem Handy“ auf einer Karte
+            if (!m.favorite) all.firstOrNull { it != m && it.uri in checked && prints[it.uri]?.id == p.id }?.let { first ->
                 copies[first.uri] = copies[first.uri].orEmpty() + m
                 open = all - m
                 return
@@ -229,7 +232,11 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: 
 
     /** Vor jedem Löschen: Zeigen die gemerkten Adressen noch auf dieselben Bilder? */
     fun moved(): Boolean {
-        if (!Gallery.renumbered(context)) return false
+        Gallery.renumbered(context)
+        // Nicht nur, ob es neu ist: Beim Neuladen hat es vielleicht schon jemand bemerkt, die Listen hier sind trotzdem alt
+        val now = Gallery.version(context)
+        if (now == null || now == numbers) return false
+        numbers = now
         if (doubles != null) doubles = DoublesUi()
         if (series != null) series = SeriesUi()
         lastSeries = null
@@ -279,6 +286,7 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: 
 
     /** Die vorderste Serie ist entschieden: Was bleibt, gilt als behalten, der Rest wird vorgemerkt. */
     fun decideSeries(all: Boolean) {
+        if (moved()) return
         val now = series ?: return
         val these = now.all?.firstOrNull() ?: return
         val stay = if (all) these.mapTo(HashSet()) { it.uri } else now.stay ?: return
@@ -535,7 +543,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
             before = raw, motion = Gallery.isMotionPhoto(context, m.uri),
             lost = listOfNotNull(
                 "Auf einem HDR-Bildschirm leuchtet das Original heller. Das neue Foto kann das nicht.".takeIf { Gallery.isHdr(context, m.uri) },
-                "Dein Filter und dein Zuschnitt aus „Fotos“ stecken nicht im neuen Foto.".takeIf { Library.edit(context, m.uri).let { it != Edit() && it != Edit(straight = it.straight) } },
+                "Dein Filter und dein Zuschnitt aus „Fotos“ stecken nicht im neuen Foto.".takeIf { Library.edit(context, m.uri).let { it.copy(mood = null, straight = true) !in listOf(Edit(), Edit(look = Look.ORIGINAL)) } },
             ),
         )
         launch {
@@ -558,7 +566,11 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
                 ui = ui.copy(busy = true)
                 scope.launch {
                     val problem = try {
-                        ui = ui.copy(saved = Refresher.save(context, m, ui.edit))
+                        val new = Refresher.save(context, m, ui.edit)
+                        // Der Filter steckt schon im Bild: Unter „Fotos“ darf „Auto“ nicht noch einmal darüber
+                        Library.saveEdit(context, new.uri, Edit(look = Look.ORIGINAL, straight = false))
+                        Library.chosen(context, new.uri)
+                        ui = ui.copy(saved = new)
                         null
                     } catch (e: Refresher.NotSmaller) {
                         "Das Foto ist schon klein, da lohnt es sich nicht."
