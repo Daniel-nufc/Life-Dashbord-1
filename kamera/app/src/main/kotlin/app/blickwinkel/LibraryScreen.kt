@@ -11,10 +11,14 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -36,11 +40,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Collage
+import app.blickwinkel.composer.Feed
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,6 +66,25 @@ internal fun dayText(time: Long, today: LocalDate = LocalDate.now(), zone: ZoneI
     }
 }
 
+/** Großer Knopf mit gezeichnetem Zeichen, Name und einem Satz, was dahinter liegt. */
+@Composable
+private fun RowScope.Way(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = Column(
+    Modifier.weight(1f).fillMaxHeight().clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onClick).padding(10.dp),
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(34.dp), mark)
+        Text(title, style = Label, fontSize = 16.sp)
+    }
+    Text(text, Modifier.padding(top = 4.dp), style = Small, color = Soft)
+}
+
+/** Drei mal drei Felder, eins davon gelb. */
+private fun DrawScope.gridMark() {
+    val gap = size.width * 0.08f
+    val w = (size.width - 2 * gap) / 3
+    for (i in 0 until 9) drawRect(if (i == 4) Yellow else Soft, Offset((i % 3) * (w + gap), (i / 3) * (w + gap)), Size(w, w))
+}
+
 /** Kontaktbogen: alle Fotos mit ihrer Bearbeitung, dicht nebeneinander und nach Tagen geordnet. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -67,31 +95,28 @@ fun LibraryScreen(
     onDelete: (Shot) -> Unit,
     onImport: () -> Unit,
     onCollage: (List<Shot>) -> Unit,
+    onFeed: (List<Shot>) -> Unit,
     onTreasures: () -> Unit,
     go: (Place) -> Unit,
 ) {
-    // Auswahl für eine Collage, in der Reihenfolge des Antippens; null = normal öffnen
+    // Auswahl für Collage oder Feed, in der Reihenfolge des Antippens; null = normal öffnen
     var picked by remember { mutableStateOf<List<Shot>?>(null) }
+    var feed by remember { mutableStateOf(false) }
+    val most = if (feed) Feed.MOST else Collage.MOST
     BackHandler(picked != null) { picked = null }
     var asked by remember { mutableStateOf<Shot?>(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead(if (picked == null) "Fotos" else "2 bis 4 Fotos") {
+        PageHead(if (picked == null) "Fotos" else "2 bis $most Fotos") {
             if (picked != null) QuietButton("Abbrechen") { picked = null }
             else {
-                if ((shots?.size ?: 0) > 1) WordButton(Icons.Rounded.AutoAwesomeMosaic, "Collage") { picked = emptyList() }
+                if ((shots?.size ?: 0) > 1) WordButton(Icons.Rounded.AutoAwesomeMosaic, "Collage") { feed = false; picked = emptyList() }
                 WordButton(Icons.Rounded.AddPhotoAlternate, "Galerie", onClick = onImport)
             }
         }
-        // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
-        if (picked == null) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(Corner).background(Panel).clickable(onClick = onTreasures).padding(10.dp),
-            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-        ) {
-            Canvas(Modifier.size(46.dp)) { searchMark(1f) }
-            Column {
-                Text("Schätze suchen", style = Label, fontSize = 17.sp)
-                Text("Starke Ausschnitte in deinen alten Fotos", style = Small, color = Soft)
-            }
+        if (picked == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+            // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
+            Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
+            if ((shots?.size ?: 0) > 1) Way("Feed planen", "Neun Fotos, ein Look, wie im Profil", { gridMark() }) { feed = true; picked = emptyList() }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(
@@ -117,7 +142,7 @@ fun LibraryScreen(
                         Modifier.aspectRatio(3f / 4).background(Panel).combinedClickable(
                             onClickLabel = if (picked == null) "Öffnen" else "Auswählen", onLongClickLabel = if (picked == null) "Löschen" else null,
                             onLongClick = if (picked == null) ({ asked = s }) else null,
-                        ) { picked?.let { p -> picked = if (s in p) p - s else if (p.size < Collage.MOST) p + s else p } ?: onOpen(s) }.marked(at >= 0),
+                        ) { picked?.let { p -> picked = if (s in p) p - s else if (p.size < most) p + s else p } ?: onOpen(s) }.marked(at >= 0),
                         Alignment.Center,
                     ) {
                         image?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -128,7 +153,10 @@ fun LibraryScreen(
         }
         val p = picked
         if (p == null) NavBar(Place.PHOTOS, go)
-        else ActionButton("Collage machen", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), strong = true, enabled = p.size >= 2) { picked = null; onCollage(p) }
+        else ActionButton(if (feed) "Feed ansehen" else "Collage machen", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), strong = true, enabled = p.size >= 2) {
+            picked = null
+            if (feed) onFeed(p) else onCollage(p)
+        }
     }
     asked?.let { s -> DeleteDialog(s.imported, { asked = null }) { onDelete(s) } }
 }

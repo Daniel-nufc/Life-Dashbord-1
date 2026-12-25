@@ -237,6 +237,19 @@ Diesmal nicht der Ausschnitt, sondern das fertige Bild: erster Vorschlag aus gew
   - Zwei Zwischenstufen verworfen: Gruppen als ein Kasten (übersah einzelne ohne Kopf) und jeden Kopf retten (für jemanden im Hintergrund wurde vorn ein Gesicht angeschnitten). Dafür gibt es jetzt `Scene.people`: jeder Mensch einzeln.
 - **Verworfen – zerschnittene Autos, Schilder und Statuen in weiteren Vorschlägen ganz verbieten:** 2 besser, 7 schlechter, 8 gleich. Was nachrückt, ist meist langweiliger als der Anschnitt.
 
+### 3.5: Halbe Leute am Seitenrand
+- **Behalten – `halved`:** Beim Feinschliff des Rahmens kostet es, wenn links oder rechts ein halber Mensch steht, je größer, desto mehr. Kleine am Rand und Porträts, die den Rahmen füllen, zählen nicht. Blind verglichen, alt gegen neu:
+
+| Sammlung | geändert | besser | schlechter | gleich |
+|---|---|---|---|---|
+| 157 Bilder mit Menschen | 23 | 7 | 3 | 13 |
+| 160 andere mit Menschen | 24 | 6 | 3 | 15 |
+| 214 gewöhnliche Szenen | 3 | 2 | 0 | 1 |
+| **zusammen** | **50** | **15** | **6** | **29** |
+
+  Ein kleiner Gewinn, kein großer: Ein Bewerter, meist ändert sich nur ein schmaler Streifen am Rand, und die Zahlen reichen knapp nicht für einen sicheren Beweis. Die Stärke wurde an der ersten Sammlung gewählt, die beiden anderen bestätigen sie.
+- **Verworfen – doppelt so starker Abzug (3 statt 1,5):** 6 besser, 7 schlechter, 17 gleich.
+
 ## So wird gesucht
 1. **Verstehen:** Klassen je Bildpunkt (Baum, Haus, Statue …), Objekte im ganzen Bild und in neun Kacheln (auch weit entfernte), Blickfang, dazu frei beschriebene schöne Dinge (`spot`). Findet der erste Blick nichts Schönes, folgt ein zweiter in drei Streifen aus der Nähe.
 2. **Motive bilden:** Menschen und Tiere, die zusammenstehen, werden eine Gruppe. Reihenfolge der Wichtigkeit in `Motif`. Bäume zählen nur, wenn sonst nichts da ist. Möbel und alles auf Bildschirmen zählen nicht.
@@ -352,6 +365,7 @@ Ausschnitt-Netz 0,78 · ruhiger Rand 0,50 · Motiv ganz drin 0,45 · Mitte 0,36 
 - **Nur Motiv farbig (seit 2.3, unter „Effekte“):** Der Rest wird schwarz-weiß (`Splash`). Erscheint nur, wenn ein Motiv zwischen 1 % und 70 % der Fläche gefunden wurde. Die Motivkarte steht mit in der Tiefendatei, alte Dateien werden beim Öffnen neu berechnet.
 - **Karussell (seit 2.2, „Mehr daraus“):** `Carousel` schneidet das ganze Foto in 2 bis 4 Seiten im Format 4:5. „Nahtlos“ legt keine Naht durch ein Motiv, „Näher ran“ fährt in drei Seiten auf den besten Fund zu. Gespeichert als einzelne Bilder, geteilt alle zusammen in der richtigen Reihenfolge.
 - **Im Foto suchen:** `Composer.finds` sucht in einem fertigen Foto wie sonst durch die Kamera und legt bis zu drei Funde unter „Ideen“. Querformat wird in drei hohen Fenstern abgesucht.
+- **Feed planen (seit 3.5, Fotos → „Feed planen“):** Zwei bis neun Fotos wie im Profil, drei pro Reihe, 3:4 aus der Mitte. `Feed.looks` stimmt ab, welche Filter zu den meisten passen (Auto steht vorn), „Gleich hell“ zieht die Helligkeit halb zur Mitte (nach oben höchstens 0,15, damit nichts ausbrennt), „Mischen“ (`Feed.mix`) legt Ähnliches auseinander. Zwei antippen = tauschen. Gespeichert wird das letzte zuerst, denn in dieser Reihenfolge muss man posten. Die Bearbeitungen in der Bibliothek bleiben unberührt.
 - **Collage:** zwei bis vier Fotos unter „Fotos“ wählen, als Story oder Beitrag. Gesichter werden nicht abgeschnitten (`CameraEngine.piece`, `Collage.cover`).
 
 ## Aussehen (seit 1.3)
@@ -368,6 +382,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 3.5: „Feed planen“ (bis zu neun Fotos wie im Profil, ein Look für alle) und weniger halbe Leute am Bildrand. Alle 232 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.4: vier Filter neu abgestimmt, abgeschnittene Köpfe kommen zurück ins Bild. Alle 226 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.3: bessere Filter-Vorschläge bei trübem Licht, drinnen, Menschen, Himmel und Wasser. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.2: Große Motive wie Autos, Tore und Türme bekommen durchs Ultraweit Platz drumherum. Alle 225 Tests grün. Auf dem Gerät noch nicht geprüft.

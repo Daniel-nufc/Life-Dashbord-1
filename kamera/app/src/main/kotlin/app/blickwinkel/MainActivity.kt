@@ -423,6 +423,11 @@ private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit
         CollageRoute(it, piece) { laid = null }
         return
     }
+    var planned by remember { mutableStateOf<List<Shot>?>(null) }
+    planned?.let {
+        FeedRoute(it) { planned = null }
+        return
+    }
     LibraryScreen(
         shots,
         thumb = { s ->
@@ -439,6 +444,7 @@ private fun LibraryRoute(piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit
         },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onCollage = { laid = it },
+        onFeed = { planned = it },
         onTreasures = onTreasures,
         go = go,
     )

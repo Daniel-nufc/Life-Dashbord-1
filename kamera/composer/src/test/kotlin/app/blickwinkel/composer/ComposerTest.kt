@@ -309,6 +309,19 @@ class ComposerTest {
     }
 
     @Test
+    fun `halbe Leute am Seitenrand kosten`() = loadModels().use { m ->
+        val c = Composer(m)
+        val f = Frame(0.2f, 0.2f, 0.6f, 0.6f)
+        fun at(vararg p: Frame) = c.halved(f, p.toList())
+        assertEquals(0f, at(Frame(0.4f, 0.3f, 0.1f, 0.4f)), "ganz drin")
+        assertEquals(0f, at(Frame(0.05f, 0.3f, 0.1f, 0.4f)), "ganz draußen")
+        assertEquals(0f, at(Frame(0.15f, 0.7f, 0.1f, 0.08f)), "klein am Rand")
+        assertEquals(0f, at(Frame(0.1f, 0.2f, 0.9f, 0.6f)), "Porträt füllt den Rahmen")
+        val half = at(Frame(0.15f, 0.3f, 0.1f, 0.4f))
+        assertTrue(half > 0.8f && half < at(Frame(0.75f, 0.2f, 0.1f, 0.6f), Frame(0.4f, 0.3f, 0.1f, 0.4f)), "$half")
+    }
+
+    @Test
     fun `wem der Kopf fehlt, der bekommt ihn zurück`() {
         val person = scene(Detection(Motif.PERSON, 0.9f, Frame(0.35f, 0.2f, 0.25f, 0.7f))) { x, y -> if (x in 0.35f..0.6f && y in 0.2f..0.9f) 12 else 9 }
         val crowd = scene(Detection(Motif.PERSON, 0.9f, Frame(0.3f, 0.42f, 0.35f, 0.55f)), Detection(Motif.PERSON, 0.9f, Frame(0.55f, 0.3f, 0.12f, 0.3f))) { _, y -> if (y in 0.3f..0.97f) 12 else 9 }

@@ -342,6 +342,14 @@ class Composer(private val models: Models) {
         if (size < 0.02f || b.width < b.height || x < 0.08f || y < 0.15f || (x > 0.95f && y > 0.85f)) 0f else min(1f, 0.3f + size / 0.06f)
     } ?: 0f
 
+    /** Steht am linken oder rechten Rand von [f] ein halber Mensch? 0..1, je größer er im Rahmen ist, desto mehr stört es. */
+    internal fun halved(f: Frame, people: List<Frame>): Float = people.maxOfOrNull { b ->
+        val wide = min(b.right, f.right) - max(b.left, f.left)
+        val high = (min(b.bottom, f.bottom) - max(b.top, f.top)) / f.height
+        // Wer den Rahmen fast füllt, ist ein Porträt
+        if (high < 0.15f || wide < 0.08f * b.width || wide > 0.88f * b.width || wide > 0.7f * f.width) 0f else min(1f, 0.3f + high)
+    } ?: 0f
+
     /**
      * Schilder als Motiv: Schriftzeilen, die dicht beieinanderstehen, sind eins, und Tafeln übereinander hängen meist am
      * selben Pfosten. Was langweilt (Verkehrsschild, Preis), zählt nicht. [aspect]: Breite durch Höhe des Bildes.
@@ -393,7 +401,7 @@ class Composer(private val models: Models) {
             } }
         }.distinct()
         val marks = models.crops(img, window, all.map(format::crop))
-        return all.indices.maxByOrNull { CROP_WEIGHT * marks[it] + RULE_WEIGHT * rate(format.crop(all[it]), scene, subject) - TORN * torn(format.crop(all[it]), scene.writing) }?.let(all::get) ?: f
+        return all.indices.maxByOrNull { CROP_WEIGHT * marks[it] + RULE_WEIGHT * rate(format.crop(all[it]), scene, subject) - TORN * torn(format.crop(all[it]), scene.writing) - HALF * halved(format.crop(all[it]), scene.people) }?.let(all::get) ?: f
     }
 
     /**
@@ -751,6 +759,8 @@ class Composer(private val models: Models) {
         const val FAR_OVERLAP = 0.28f
         const val FAR_FINALISTS = 4
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
+        /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */
+        const val HALF = 1.5f
         const val SLICED = 1f
 
         /** So viel zählt ein Schild als Motiv. */

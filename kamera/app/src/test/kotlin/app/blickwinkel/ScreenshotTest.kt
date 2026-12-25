@@ -20,6 +20,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -214,6 +215,64 @@ class ScreenshotTest {
         assertEquals(Format.POST to Paperstock.BLACK, format to paper)
         val b = drawCollage(all.take(2), Format.STORY, Paperstock.NONE, 360)
         assertEquals(360 to 640, b.width to b.height)
+    }
+
+    @Test
+    fun feedPlanen() {
+        val all = Templates.builtIn(rule.activity).take(8).map { runBlocking { Templates.photo(rule.activity, it)!! } } + photo
+        var order by mutableStateOf(all.indices.toList())
+        var look by mutableStateOf<Look?>(null)
+        var even by mutableStateOf(false)
+        var saved = 0
+        rule.show {
+            FeedScreen(order.map { all[it] }, app.blickwinkel.composer.Feed.looks(listOf(app.blickwinkel.composer.Mood.PEOPLE, app.blickwinkel.composer.Mood.CITY)), look, even, null, { look = it }, { even = it }, {
+                order = app.blickwinkel.composer.Feed.mix(order.map { app.blickwinkel.composer.Feed.tone(PhotoStore.rgb(all[it])) }).map { order[it] }
+            }, { a, b -> order = order.toMutableList().also { it[a] = order[b]; it[b] = order[a] } }, { saved++ }, {}, {})
+        }
+        shot("70_feed")
+        rule.onNodeWithContentDescription("Foto auf Platz 1").performClick()
+        rule.onNodeWithText("Mit welchem Foto soll es tauschen?").assertExists()
+        rule.onNodeWithContentDescription("Foto auf Platz 3").performClick()
+        assertEquals(listOf(2, 1, 0), order.take(3))
+        rule.onNodeWithText("Mischen").performClick()
+        rule.waitForIdle()
+        assertEquals(all.indices.toSet(), order.toSet())
+        rule.onNodeWithText("Auto").performClick()
+        rule.onNodeWithText("Gleich hell").performClick()
+        assertEquals(Look.AUTO to true, look to even)
+        shot("71_feed_gemischt")
+        rule.onNodeWithText("Alle speichern").performClick()
+        assertEquals(1, saved)
+        // Ein Look für alle lässt Zuschnitt und eigene Regler stehen
+        val e = Edit(look = Look.KINO, format = Format.POST, tune = Tune().with(Knob.GRAIN, 0.3f)).inFeed(Look.KLAR to 0.8f, -0.2f)
+        assertEquals(Edit(look = Look.KLAR, amount = 0.8f, format = Format.POST, tune = Tune().with(Knob.GRAIN, 0.3f).with(Knob.EXPOSURE, -0.2f)), e)
+        assertEquals(Edit(look = Look.KINO), Edit(look = Look.KINO).inFeed(null, 0f))
+    }
+
+    @Test
+    fun feedVonAnfangBisEnde() {
+        val c = rule.activity
+        // Drei Fotos in verschiedenen Größen, damit man sie beim Speichern wiedererkennt
+        val raw = Templates.builtIn(c).take(3).mapIndexed { i, t -> runBlocking { Templates.photo(c, t)!! }.let { Bitmap.createScaledBitmap(it, 300 + 30 * i, 400, true) } }
+        val shots = raw.indices.map { Shot(android.net.Uri.parse("content://feed/$it"), 0L, false) }
+        val before = shots.map { Library.edit(c, it.uri) }
+        val saved = mutableListOf<Bitmap>()
+        var said = ""
+        rule.show { FeedRoute(shots, { _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b }, { _, text -> said = text }) {} }
+        fun ready() = rule.waitUntil(30_000) { rule.onAllNodesWithText("Alle speichern").fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        assertEquals(3, rule.onAllNodesWithContentDescription("Foto auf Platz", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Auto").performClick()
+        rule.onNodeWithText("Gleich hell").performClick()
+        ready()
+        rule.onNodeWithContentDescription("Foto auf Platz 1").performClick()
+        rule.onNodeWithContentDescription("Foto auf Platz 2").performClick()
+        shot("72_feed_drei")
+        rule.onNodeWithText("Alle speichern").performClick()
+        rule.waitUntil(30_000) { said.isNotEmpty() }
+        assertEquals("3 Fotos liegen in deiner Galerie", said)
+        assertEquals("das letzte zuerst, wie man posten muss", listOf(360, 300, 330), saved.map { it.width })
+        assertEquals("die Bearbeitung in der Bibliothek bleibt", before, shots.map { Library.edit(c, it.uri) })
     }
 
     @Test
@@ -817,7 +876,8 @@ class ScreenshotTest {
         var opened: Shot? = null
         var deleted: Shot? = null
         var laid: List<Shot>? = null
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, {}, {}) }
+        var feed: List<Shot>? = null
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, { opened = it }, { deleted = it }, {}, { laid = it }, { feed = it }, {}, {}) }
         shot("22_bibliothek")
         // Collage: in der Reihenfolge des Antippens, höchstens vier
         rule.onNodeWithText("Collage").performClick()
@@ -829,6 +889,12 @@ class ScreenshotTest {
         assertNull("öffnet dabei nichts", opened)
         rule.onNodeWithText("Collage machen").performClick()
         assertEquals(listOf(shots[3], shots[0], shots[1]), laid)
+        // Feed: dieselbe Auswahl, aber mehr Fotos
+        rule.onNodeWithText("Feed planen").performClick()
+        rule.onNodeWithText("2 bis 9 Fotos").assertExists()
+        (0..5).forEach { rule.onAllNodesWithContentDescription("Foto")[it].performClick() }
+        rule.onNodeWithText("Feed ansehen").performClick()
+        assertEquals(shots.take(6), feed)
         rule.onAllNodesWithContentDescription("Foto")[1].performClick()
         assertEquals(shots[1], opened)
         rule.onAllNodesWithContentDescription("Foto")[2].performTouchInput { longClick() }
