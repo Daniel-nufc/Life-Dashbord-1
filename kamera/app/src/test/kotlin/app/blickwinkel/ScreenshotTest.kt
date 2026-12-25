@@ -375,6 +375,8 @@ class ScreenshotTest {
         rule.onNodeWithText("Nicht mehr zeigen").performClick()
         rule.runOnIdle { }
         assertEquals(listOf("erlauben", "suche true", "suche false", "auf Laterne", "weg Weite Landschaft"), done)
+        ui = TreasuresUi(Gallery.Access.ALL, found, 12, 12, true, 3)
+        rule.onNodeWithText("Alle angesehen. Bei den besten 3 schaue ich noch genau hin.").assertExists()
         ui = TreasuresUi(Gallery.Access.ALL, emptyList(), 12, 12, false)
         rule.onNodeWithText("Kein Schatz dabei").assertExists()
         rule.onNodeWithText("Weiter suchen").assertDoesNotExist()

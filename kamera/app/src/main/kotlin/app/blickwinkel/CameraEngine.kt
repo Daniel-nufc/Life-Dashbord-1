@@ -1246,6 +1246,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Kurzer Blick auf ein Vorschaubild: wie gut die Chancen auf einen starken Ausschnitt stehen, null = lohnt nicht. */
+    suspend fun glance(small: Bitmap): Float? = withContext(Dispatchers.Default) {
+        checkNotNull(ai()) { "Die KI fehlt" }.glance(PhotoStore.rgb(with(Gallery) { small.soft() }))
+    }
+
     /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
     suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {
         checkNotNull(ai()) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))

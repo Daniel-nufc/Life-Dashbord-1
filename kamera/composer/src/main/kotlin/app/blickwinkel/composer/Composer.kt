@@ -103,13 +103,13 @@ class Composer(private val models: Models) {
 
     /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
     fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f, scenery: () -> Unit = {}): Search =
-        search(img, maxZoom, count, format, signs = true, wish, zoom, scenery)
+        search(img, maxZoom, count, format, signs = true, wish, zoom, scenery = scenery)
 
-    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, wish: Wish = Wish.ALL, zoom: Float = 1f, scenery: () -> Unit = {}): Search {
+    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, wish: Wish = Wish.ALL, zoom: Float = 1f, quick: Boolean = false, scenery: () -> Unit = {}): Search {
         var further: () -> Suggestion? = { null }
         var granted = true
         val list = inLight(img) { clear, segments ->
-            val scene = understand(clear, segments, signs)
+            val scene = understand(clear, segments, signs, quick)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
             // Niemand da oder zu weit weg für ein Detail: dann eben das Übliche
             val usual = suggest(clear, scene, maxZoom, count, format, wish, zoom).ifEmpty { granted = false; if (wish == Wish.ALL) emptyList() else suggest(clear, scene, maxZoom, count, format) }
@@ -204,9 +204,9 @@ class Composer(private val models: Models) {
     private fun plain(img: RgbImage, segments: IntArray) = Scene.analyse(img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), segments, emptyList())
 
     /** [signs]: Schilder als Motiv. Nur für die Kamera: In der Galerie wären sonst Bildschirmfotos und Zettel lauter Schilder. */
-    private fun understand(img: RgbImage, segments: IntArray = models.segment(img), signs: Boolean = false): Scene {
+    private fun understand(img: RgbImage, segments: IntArray = models.segment(img), signs: Boolean = false, quick: Boolean = false): Scene {
         // Die Erkennung läuft neben dem Rest her: Moderne Handys haben acht Kerne, ein Netz allein nutzt nur vier
-        val detected = FutureTask { models.detect(img) }
+        val detected = FutureTask { models.detect(img, quick) }
         thread(name = "Erkennung") { detected.run() }
         val rest = runCatching { Triple(models.spot(img), models.saliency(img), models.depth(img)) }
         // Immer zu Ende warten, sonst könnten die Modelle geschlossen werden, während noch gerechnet wird
@@ -255,7 +255,7 @@ class Composer(private val models: Models) {
             }
         }
         val grid = grid(maxZoom).filter(::fits).toList()
-        pick(scene.subjects.filter(wish::fits).take(MAX_SUBJECTS).mapIndexed { i, s ->
+        pick(scene.subjects.filter(wish::fits).take(MAX_SUBJECTS).filter { wish != Wish.LIFE || models.alive(img, it) }.mapIndexed { i, s ->
             (around(s.box, maxZoom).filter(::fits) + grid).map { Candidate(it, s, rate(format.crop(it), scene, s)) } to if (i == 0) 6 else 4
         }, 0.72f)
         // Feste Plätze für weit, mittel und nah: Die Regeln mögen Dichtes, sonst kämen in Szenen ohne klares Motiv nur starke Zooms in die Endrunde
@@ -510,17 +510,15 @@ class Composer(private val models: Models) {
 
     /**
      * In einem fertigen Foto suchen wie sonst durch die Kamera: Was steckt noch drin? Der beste Fund zuerst, höchstens drei.
-     * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate.
+     * [maxZoom]: So weit reichen die Pixel. Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht und liefern Quadrate. [quick] siehe [Models.detect].
      */
-    fun finds(img: RgbImage, maxZoom: Float): List<Proposal> {
+    fun finds(img: RgbImage, maxZoom: Float, quick: Boolean = false): List<Proposal> {
         val wide = img.width > img.height
-        val part = if (wide) min(1f, 0.75f * img.height / img.width) else 1f
-        val windows = if (part > 0.9f) listOf(Frame.FULL) else listOf(0f, 0.5f, 1f).map { Frame((1 - part) * it, 0f, part, 1f) }
         val format = if (wide) Format.SQUARE else Format.CLASSIC
-        val all = windows.flatMap { w ->
+        val all = windows(img).flatMap { w ->
             val h = min(1440, img.height)
             val view = if (w == Frame.FULL) img else img.resample(w, h * 3 / 4, h)
-            search(view, maxZoom, 3, Format.CLASSIC, signs = false).list.filter { it.score > FIND_SCORE && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
+            search(view, maxZoom, 3, Format.CLASSIC, signs = false, quick = quick).list.filter { it.score > FIND_SCORE && it.beauty > 0.4f && it.frame.zoom >= NEW_ZOOM }.map { s ->
                 val f = s.frame
                 s to Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height)
             }
@@ -550,13 +548,31 @@ class Composer(private val models: Models) {
     }
 
     /**
+     * Ein kurzer Blick, ob sich [treasure] hier lohnen könnte; ein Vorschaubild mit 512 Punkten genügt. Zehnmal schneller als die
+     * gründliche Suche. Der Geschmack sieht sich vierzehn Ausschnitte an, die Schönheit die besten vier davon. null = lohnt nicht.
+     */
+    fun glance(img: RgbImage): Float? = windows(img).maxOf { w ->
+        val all = GLANCES.map { f -> Frame(w.left + f.left * w.width, w.top + f.top * w.height, f.width * w.width, f.height * w.height) }
+        val taste = models.taste(img, all)
+        val top = all.indices.sortedByDescending { taste[it] }.take(4)
+        val beauty = models.beauty(img, top.map(all::get))
+        top.indices.map { mark(beauty[it], taste[top[it]]) }.average().toFloat()
+    }.takeIf { it >= WORTH_DIGGING }
+
+    /** Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht. */
+    private fun windows(img: RgbImage): List<Frame> {
+        val part = if (img.width > img.height) min(1f, 0.75f * img.height / img.width) else 1f
+        return if (part > 0.9f) listOf(Frame.FULL) else listOf(0f, 0.5f, 1f).map { Frame((1 - part) * it, 0f, part, 1f) }
+    }
+
+    /**
      * Steckt in diesem Foto ein Ausschnitt, den man sofort posten würde? Strenger als [finds], denn hier sucht die App
      * von selbst in Hunderten Fotos: Der Fund muss schön und klar sein und mindestens so gut wie das ganze Bild,
      * eine leere Weite sogar spürbar schöner.
      * Dazu seine Note (0..1) zum Sortieren, null = kein Schatz.
      */
     fun treasure(img: RgbImage, maxZoom: Float): Pair<Proposal, Float>? {
-        val (best, mark) = finds(img, maxZoom).filter { it.find!!.score >= TREASURE_SCORE }.map { p -> p to p.find!!.let { mark(it.beauty, it.taste) } }.maxByOrNull { it.second }?.takeIf { it.second >= TREASURE } ?: return null
+        val (best, mark) = finds(img, maxZoom, quick = true).filter { it.find!!.score >= TREASURE_SCORE }.map { p -> p to p.find!!.let { mark(it.beauty, it.taste) } }.maxByOrNull { it.second }?.takeIf { it.second >= TREASURE } ?: return null
         val all = best.format.cut(img.width, img.height, 0f, 0f, 1f)
         val whole = mark(models.beauty(img, all), models.taste(img, listOf(all))[0])
         return (best to mark).takeIf { mark > whole + if (best.find!!.let { f -> f.name == null && f.motif == Motif.HORIZON }) 0.02f else -0.03f }
@@ -904,6 +920,12 @@ class Composer(private val models: Models) {
         /** Ab hier lohnt sich ein Fund in einem fertigen Foto: 80 von 100 sind dann brauchbar. */
         const val FIND_SCORE = 4f
         const val TREASURE = 0.78f
+
+        /** Ab hier lohnt die gründliche Suche nach [glance]. */
+        const val WORTH_DIGGING = 0.65f
+
+        /** Das ganze Bild, vier große und neun mittlere Ausschnitte. */
+        val GLANCES = listOf(Frame.FULL) + listOf(0.7f to 2, 0.45f to 3).flatMap { (z, n) -> List(n * n) { Frame((1 - z) * (it % n) / (n - 1), (1 - z) * (it / n) / (n - 1), z, z) } }
         const val BEHEADED = 3f
         const val TREASURE_SCORE = 7.5f
         const val TASTE_SHARE = 0.12f

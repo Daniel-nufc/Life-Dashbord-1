@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,12 +32,14 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -126,14 +129,18 @@ class MomentHunt(
         if (saving == null && s !in saved && !picked.remove(s)) picked += s
     }
 
+    /** Aus diesem Video wird gerade noch gespeichert. */
+    private var reading: Uri? = null
+
     /** Legt die Gewählten in voller Größe unter „Fotos“, bearbeitbar wie jede Aufnahme. Ein einzelner öffnet sich gleich, siehe [onOne]. */
     fun keep(onOne: (Uri) -> Unit) {
         val uri = video ?: return
         val all = picked.sortedBy { it.second }
         if (saving != null || all.isEmpty()) return
         saving = "Speichert"
+        reading = uri
         // Läuft zu Ende, auch wenn man inzwischen weitergeht
-        Errands.run(context, { saving = null }, say) {
+        Errands.run(context, { saving = null; reading = null; if (video != uri) PhotoStore.dropMomentFile(context, uri) }, say) {
             var last: Uri? = null
             val again = try {
                 withContext(Dispatchers.IO) { read(context, uri) }
@@ -175,6 +182,12 @@ class MomentHunt(
         picked.clear()
         saved.clear()
     }
+
+    /** Die Seite ist zu: Auch das eben Gefilmte kann weg. Läuft noch das Speichern, erst danach. */
+    fun leave() {
+        stop()
+        PhotoStore.dropMomentFiles(context, keep = reading)
+    }
 }
 
 /** „0:07“ */
@@ -184,18 +197,27 @@ internal fun clock(second: Float) = second.toInt().let { String.format(Locale.GE
 fun MomentsRoute(hunt: MomentHunt, onOpen: (Uri) -> Unit, onBack: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(hunt::start) }
     fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+    val context = LocalContext.current
+    var own by rememberSaveable { mutableStateOf<String?>(null) }
+    val film = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok -> own?.takeIf { ok }?.let { hunt.start(Uri.parse(it)) } }
+    fun record() {
+        val to = PhotoStore.shareUri(context, PhotoStore.momentFile(context))
+        own = to.toString()
+        // Ohne Kamera-Erlaubnis oder ohne Kamera-App geht nur die Galerie
+        runCatching { film.launch(to) }.onFailure { Errands.toast(context, "Filmen geht hier nicht. Nimm ein Video aus der Galerie.") }
+    }
     fun back() {
-        hunt.stop()
+        hunt.leave()
         onBack()
     }
     BackHandler(onBack = ::back)
-    MomentsScreen(hunt.progress, hunt.found, hunt.picked, hunt.saved, hunt.saving, hunt::toggle, { hunt.keep(onOpen) }, ::choose, ::back)
+    MomentsScreen(hunt.progress, hunt.found, hunt.picked, hunt.saved, hunt.saving, hunt::toggle, { hunt.keep(onOpen) }, ::choose, ::record, ::back)
 }
 
 @Composable
 fun MomentsScreen(
     progress: Float?, found: List<Still>?, picked: List<Still>, saved: List<Still>, saving: String?,
-    onToggle: (Still) -> Unit, onKeep: () -> Unit, onPick: () -> Unit, onBack: () -> Unit,
+    onToggle: (Still) -> Unit, onKeep: () -> Unit, onPick: () -> Unit, onFilm: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Beste Momente", onBack) { if (progress == null && !found.isNullOrEmpty() && saving == null) QuietButton("Anderes Video", onClick = onPick) }
     if (progress != null) {
@@ -210,9 +232,13 @@ fun MomentsScreen(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
             Text("Film einfach drauflos. Das Foto suche ich.", Modifier.padding(top = 8.dp), style = Title)
             Text("Ich gehe das ganze Video durch und nehme die Augenblicke, in denen es scharf ist, die Augen offen sind und das Bild gut aufgebaut ist. Zuschnitt und Filter sind gleich dabei.")
-            Text("Am besten in 4K filmen und langsam bewegen. Das Video bleibt, wie es ist.", style = Small)
+            Text("Am besten in 4K filmen und langsam bewegen. Videos aus der Galerie bleiben, wie sie sind.", style = Small)
         }
-        ActionButton("Video aus der Galerie", Modifier.fillMaxWidth().padding(12.dp), strong = true, onClick = onPick)
+        Text("Frisch gefilmt braucht keinen Speicher: Das Video wird gelöscht, sobald du diese Seite verlässt.", Modifier.padding(horizontal = 16.dp), style = Small)
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp)) {
+            ActionButton("Jetzt filmen", Modifier.weight(1f), onClick = onFilm)
+            ActionButton("Video wählen", Modifier.weight(1f), strong = true, onClick = onPick)
+        }
         return@Column
     }
     LazyVerticalGrid(

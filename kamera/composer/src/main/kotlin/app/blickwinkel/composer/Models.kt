@@ -220,8 +220,11 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         return img.resample(f, (k * img.width).roundToInt().coerceAtLeast(8), (k * img.height).roundToInt().coerceAtLeast(8))
     }
 
-    /** Einmal das ganze Bild und dann neun Ausschnitte: so findet die App auch Kleines und Entferntes. */
-    fun detect(img: RgbImage): List<Detection> {
+    /**
+     * Einmal das ganze Bild und dann neun Ausschnitte: so findet die App auch Kleines und Entferntes. [quick]: kein dritter Blick aus
+     * nächster Nähe, wenn bis dahin nichts Deutliches dabei war.
+     */
+    fun detect(img: RgbImage, quick: Boolean = false): List<Detection> {
         val found = mutableListOf<Detection>()
         val tiles = List(9) { Frame(it % 3 * 0.25f, it / 3 * 0.25f, 0.5f, 0.5f) }
         val seen = parallel(10) { if (it == 0) detectOnce(img) else detectOnce(tile(img, tiles[it - 1], 832)) }
@@ -238,7 +241,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
             }
         }
         // Nichts Deutliches dabei: noch genauer hinsehen, vielleicht versteckt sich hinten etwas
-        if (found.any { it.score > 0.5f && it.box.area > 0.015f }) return distinct(found)
+        if (quick || found.any { it.score > 0.5f && it.box.area > 0.015f }) return distinct(found)
         val hints = mutableListOf<Detection>()
         val small = List(16) { Frame(it % 4 * 0.24f, it / 4 * 0.24f, 0.28f, 0.28f) }
         val close = parallel(small.size) { detectOnce(tile(img, small[it], 416)) }
@@ -275,6 +278,24 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         } }.keys
         // Ist eines echt, sind es die anderen daneben wohl auch: eine Herde
         return found.filter { it !in doubted || it.motif in real }
+    }
+
+    /**
+     * Wirklich ein Mensch oder Tier? Eine Knospe sieht von Weitem wie eine Biene aus, eine Palme wie ein Mensch. Dreimal
+     * vergrößert noch mal hinsehen, zweimal muss es stimmen. Was der Erkenner nicht kennt, etwa Spinnen, braucht einen Namen
+     * und muss deutlich sein.
+     */
+    fun alive(img: RgbImage, s: Subject): Boolean {
+        if (s.strength >= if (s.name != null) 0.6f else 0.8f) return true
+        val looks = floatArrayOf(1.3f, 2f, 3f).map { k -> Frame.centered(s.box.centerX, s.box.centerY, (k * maxOf(s.box.width, s.box.height)).coerceIn(0.08f, 1f)) }
+        val seen = parallel(looks.size) { detectOnce(tile(img, looks[it], 416)) }
+        return looks.indices.count { i ->
+            val f = looks[i]
+            seen[i].any { d ->
+                (d.motif == Motif.PERSON || d.motif == Motif.ANIMAL) && d.score >= ALIVE &&
+                    abs(f.left + d.box.centerX * f.width - s.box.centerX) < 0.3f * f.width && abs(f.top + d.box.centerY * f.height - s.box.centerY) < 0.3f * f.height
+            }
+        } >= 2
     }
 
     private fun confirm(img: RgbImage, h: Detection): Detection? {
@@ -509,6 +530,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         /** Lohnt sich auch weit weg und halb versteckt. */
         /** Darin irrt sich das Erkennungsnetz auf Gestrüpp und Geröll. */
         private val DOUBTED = setOf(Motif.ANIMAL, Motif.FOOD)
+        const val ALIVE = 0.4f
         private const val BELIEVE = 0.1f
         private val HIDING = setOf(Motif.PERSON, Motif.ANIMAL, Motif.VEHICLE, Motif.BOAT)
         const val DEPTH_SIZE = 252

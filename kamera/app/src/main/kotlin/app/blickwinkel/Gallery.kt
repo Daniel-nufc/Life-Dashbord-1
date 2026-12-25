@@ -23,8 +23,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/** Ein Foto oder Video aus der Galerie des Handys. */
-data class Media(val uri: Uri, val name: String, val folder: String, val size: Long, val time: Long, val video: Boolean, val seconds: Int = 0, val favorite: Boolean = false) {
+/** Ein Foto oder Video aus der Galerie des Handys. [dated]: [time] ist wirklich die Aufnahmezeit und nicht nur, wann die Datei aufs Handy kam. */
+data class Media(val uri: Uri, val name: String, val folder: String, val size: Long, val time: Long, val video: Boolean, val seconds: Int = 0, val favorite: Boolean = false, val dated: Boolean = true) {
     /** Name des Albums, wie ihn die Galerie zeigt. */
     val album get() = folder.trimEnd('/').substringAfterLast('/').ifEmpty { "Ohne Album" }
     /** Liegt im Ordner einer anderen App, zum Beispiel WhatsApp. */
@@ -234,7 +234,7 @@ object Gallery {
     private val sights = java.util.concurrent.ConcurrentHashMap<String, Sight>()
 
     /** Vorschaubilder können im Grafikspeicher liegen, dort lassen sich keine Bildpunkte lesen. */
-    private fun Bitmap.soft() = if (config == Bitmap.Config.ARGB_8888) this else checkNotNull(copy(Bitmap.Config.ARGB_8888, false))
+    internal fun Bitmap.soft() = if (config == Bitmap.Config.ARGB_8888) this else checkNotNull(copy(Bitmap.Config.ARGB_8888, false))
 
     /** Eine Serie entscheiden, alles auf einmal: [keep] bleibt und ist nicht mehr vorgemerkt, [away] wird vorgemerkt. */
     fun decide(context: Context, keep: List<Uri>, away: List<Media>) = prefs(context).let { p ->
@@ -289,8 +289,9 @@ object Gallery {
             while (c.moveToNext()) {
                 val folder = c.getString(2).orEmpty()
                 if (!video && isScreenshot(folder, c.getString(1).orEmpty()) != (pile == Pile.SCREENSHOTS)) continue
-                val time = c.getLong(4).takeIf { it > 0 } ?: (c.getLong(5) * 1000)
-                add(Media(ContentUris.withAppendedId(table, c.getLong(0)), c.getString(1).orEmpty(), folder, c.getLong(3), time, video, if (video) (c.getLong(7) / 1000).toInt() else 0, c.getInt(6) == 1))
+                val taken = c.getLong(4)
+                val time = if (taken > 0) taken else c.getLong(5) * 1000
+                add(Media(ContentUris.withAppendedId(table, c.getLong(0)), c.getString(1).orEmpty(), folder, c.getLong(3), time, video, if (video) (c.getLong(7) / 1000).toInt() else 0, c.getInt(6) == 1, taken > 0))
             }
         }
     }

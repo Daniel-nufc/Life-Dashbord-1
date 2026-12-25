@@ -498,6 +498,20 @@ object PhotoStore {
         File(context.cacheDir, "teilen").listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
     }
 
+    /** Ein frisch gefilmtes Video nur für „Beste Momente“: Es kommt nicht in die Galerie und wird danach gelöscht. */
+    fun momentFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "momente-${System.currentTimeMillis()}.mp4")
+
+    /** Alles frisch Gefilmte löschen, außer [keep]. */
+    fun dropMomentFiles(context: Context, keep: Uri? = null) {
+        File(context.cacheDir, "teilen").listFiles { f -> f.name.startsWith("momente-") && f.name != keep?.lastPathSegment }?.forEach { it.delete() }
+    }
+
+    /** Nur dieses eine, falls es überhaupt ein frisch gefilmtes ist. */
+    fun dropMomentFile(context: Context, uri: Uri) {
+        val name = uri.lastPathSegment ?: return
+        if (uri.authority == context.packageName + ".teilen" && name.startsWith("momente-")) File(File(context.cacheDir, "teilen"), name).delete()
+    }
+
     /** Wohin „Langzeit“ filmt; das Video wird gleich danach wieder gelöscht. */
     fun filmFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "langzeit.mp4")
 

@@ -92,7 +92,7 @@ class MomentsRouteTest {
         var backs = 0
         rule.show { MomentsRoute(hunt, { opened += it }) { backs++ } }
         shot("90_momente_start")
-        rule.onNodeWithText("Video aus der Galerie").assertIsEnabled()
+        rule.onNodeWithText("Video wählen").assertIsEnabled()
         rule.runOnUiThread { hunt.start(Uri.parse("content://film")) }
         until { hunt.progress == 0.4f }
         rule.onNodeWithText("Ich suche die besten Bilder, 40 %").assertExists()
@@ -126,7 +126,7 @@ class MomentsRouteTest {
         rule.runOnUiThread { hunt.start(Uri.parse("content://kaputt")) }
         until { said.size == 2 && hunt.progress == null }
         assertEquals("Das Video ließ sich nicht lesen.", said.last())
-        rule.onNodeWithText("Video aus der Galerie").assertExists()
+        rule.onNodeWithText("Video wählen").assertExists()
         // Dasselbe Video noch einmal: Was schon unter „Fotos“ liegt, ist als gespeichert markiert
         broken = false
         rule.runOnUiThread { hunt.start(Uri.parse("content://film")) }
@@ -138,8 +138,11 @@ class MomentsRouteTest {
         until { said.size == 3 && hunt.saving == null }
         assertEquals("Das Video lässt sich nicht mehr lesen. Liegt es noch in der Galerie?", said.last())
         assertEquals(3, kept.size)
+        // Selbst Gefilmtes liegt nur auf Zeit in der App
+        val own = PhotoStore.momentFile(context).apply { writeText("x") }
         rule.onNodeWithContentDescription("Zurück").performClick()
         assertEquals(1, backs)
+        assertFalse(own.exists())
         scope.cancel()
     }
 

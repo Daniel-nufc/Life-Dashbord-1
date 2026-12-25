@@ -42,6 +42,10 @@ class FindsTest {
             assertTrue(c.finds(beach(1200, 1600, 800, 720, 150), 5f).isNotEmpty())
             assertEquals(null, c.treasure(beach(1200, 1600, 800, 720, 150), 5f))
             assertEquals(null, c.treasure(RgbImage(1200, 1600, IntArray(1200 * 1600) { 0xFF808080.toInt() }), 5f))
+            // Beim kurzen Blick fällt Leeres gleich heraus, hochkant wie quer, ein schönes Foto bleibt im Rennen
+            for ((w, h) in listOf(384 to 512, 512 to 288)) assertEquals(null, c.glance(RgbImage(w, h, IntArray(w * h) { 0xFF808080.toInt() })))
+            val good = ImageIO.read(javaClass.getResource("/gesichter/151.jpg")).toRgb()
+            assertTrue(c.glance(good) != null)
         }
     }
 

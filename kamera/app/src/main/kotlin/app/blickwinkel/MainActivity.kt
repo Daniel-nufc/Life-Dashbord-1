@@ -186,8 +186,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var open by remember { mutableStateOf<Uri?>(null) }
     // Hier gemerkt, damit man nach dem Ansehen eines Fundes wieder bei den Schätzen landet
     var digging by remember { mutableStateOf(false) }
-    // Genauso bei den besten Momenten aus einem Video
-    var filming by remember { mutableStateOf(false) }
+    // Genauso bei den besten Momenten aus einem Video. Übersteht auch, dass Android die App beim Filmen aufräumt
+    var filming by rememberSaveable { mutableStateOf(false) }
     val hunt = remember { MomentHunt(context.applicationContext, scope, engine::moments) }
     // Beim Filmen für „Langzeit“ ist eine andere Kamera-App vorn. Räumt Android derweil auf, geht es danach trotzdem hier weiter
     var long by rememberSaveable { mutableStateOf(false) }
@@ -335,7 +335,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             long = false
             digging = false
             filming = false
-            hunt.stop()
+            hunt.leave()
             place = Place.PHOTOS
             val all = s.images.mapNotNull { uri ->
                 try {
@@ -353,7 +353,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             if (all.size == 1) open = all[0]
         } else {
             filming = false
-            hunt.stop()
+            hunt.leave()
             addTemplate(s.images[0])
         }
         onShared()
@@ -446,7 +446,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        if (digging) TreasuresRoute(engine::treasure, { open = it }) { digging = false }
+        if (digging) TreasuresRoute(engine::glance, engine::treasure, { open = it }) { digging = false }
         else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
         else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, ::go) }
         return

@@ -37,8 +37,8 @@ import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 
-/** [found] = null: Die Galerie wird noch gelesen. [seen] von [total] Fotos sind durchsucht. */
-data class TreasuresUi(val access: Gallery.Access, val found: List<Treasure>?, val seen: Int, val total: Int, val searching: Boolean)
+/** [found] = null: Die Galerie wird noch gelesen. [seen] von [total] Fotos sind angesehen, [waiting] davon kommen noch gründlich dran. */
+data class TreasuresUi(val access: Gallery.Access, val found: List<Treasure>?, val seen: Int, val total: Int, val searching: Boolean, val waiting: Int = 0)
 
 /** Der fertige Ausschnitt, das ganze Foto in klein und wo der Ausschnitt darin liegt. */
 class TreasureView(val done: Bitmap, val whole: Bitmap, val crop: Frame)
@@ -60,11 +60,11 @@ fun TreasuresScreen(
         return@Column
     }
     val found = ui.found
-    val finished = found != null && ui.seen >= ui.total
+    val finished = found != null && ui.seen >= ui.total && ui.waiting == 0
     if (found.isNullOrEmpty()) Notice(
         if (finished) "Kein Schatz dabei" else "In alten Fotos steckt mehr",
         if (finished) "Ich habe alle ${ui.total} Fotos durchsucht. Mach neue, dann schaue ich wieder nach."
-        else "Ich schaue kreuz und quer durch deine Galerie und zeige dir nur Ausschnitte, die man sofort posten könnte. Die meisten Fotos gehen leer aus, das dauert also etwas.",
+        else "Ich schaue kurz über alle Fotos und suche in den besten ganz genau. Du siehst nur Ausschnitte, die man sofort posten könnte, die stärksten kommen meist zuerst.",
         Modifier.weight(1f),
     )
     else LazyVerticalGrid(
@@ -96,9 +96,10 @@ fun TreasuresScreen(
     Text(
         when {
             found == null -> "Ich lese deine Galerie …"
-            ui.searching -> "${ui.seen} von ${ui.total} Fotos durchsucht. Lass die App offen."
+            ui.searching && ui.seen >= ui.total -> if (ui.waiting == 1) "Alle angesehen. Bei einem schaue ich noch genau hin." else "Alle angesehen. Bei den besten ${ui.waiting} schaue ich noch genau hin."
+            ui.searching -> "${ui.seen} von ${ui.total} Fotos angesehen. Lass die App offen."
             finished -> "Alle ${ui.total} Fotos durchsucht."
-            ui.seen > 0 -> "${ui.seen} von ${ui.total} Fotos durchsucht."
+            ui.seen > 0 -> "${ui.seen} von ${ui.total} Fotos angesehen."
             else -> if (ui.total == 1) "1 Foto ist groß genug" else "${ui.total} Fotos sind groß genug für einen Ausschnitt"
         },
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Label, color = Soft,
