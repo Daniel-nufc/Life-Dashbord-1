@@ -481,7 +481,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
-Version 4.0: „Ausflüge“ (aus einem Tag mit vielen Fotos direkt ein Beitrag), Symmetrisches steht genau in der Mitte. Tests laufen gerade. Auf dem Gerät noch nicht geprüft.
+Version 4.0: „Ausflüge“ (aus einem Tag mit vielen Fotos direkt ein Beitrag), Symmetrisches steht genau in der Mitte. Alle 313 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.8: Karussell und Video aus mehreren Fotos, Regler für Motiv, Hintergrund und Himmel, Neigen, Rückgängig, Gleicher Look, Timer, Fotos aus anderen Apps bearbeiten. Rund 60 Fehler behoben, der Fernblick rückt fein nach. Alle 283 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.6: Doppelbelichtung, „Linien senkrecht“ und „Aufrichten“ im Editor. Von selbst wird nur noch die Schieflage ausgeglichen, das spart Rand. Alle 241 Tests grün. Auf dem Gerät noch nicht geprüft.
