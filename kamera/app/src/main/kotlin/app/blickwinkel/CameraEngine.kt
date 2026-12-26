@@ -23,6 +23,7 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -274,7 +275,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var burst: Job? = null
 
     /** Der Nachtmodus des Handys, falls es ihn anderen Apps gibt. */
-    private var extensions: ExtensionsManager? = null
+    @Volatile private var extensions: ExtensionsManager? = null
+
+    /** Ob es den Nachtmodus gibt und wie weit er heranzoomt, für die Selfie-Kamera (true) und hinten. */
+    private val nights = mutableMapOf<Boolean, Boolean>()
+    private val nightReach = mutableMapOf<Boolean, ClosedFloatingPointRange<Float>>()
     private var hasNight by mutableStateOf(false)
     private var wantsNight by mutableStateOf(false)
     private var owner: LifecycleOwner? = null
@@ -452,7 +457,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 sentEv = null
                 applyManual()
                 sendExposure(pro.ev ?: guard.ev)
-                hasNight = findNight(provider, side)
+                findNight(provider, side)
                 return
             } catch (e: Exception) {
                 log("Kamera starten (Format $output)", e)
@@ -461,27 +466,37 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
     }
 
-    private suspend fun findNight(provider: ProcessCameraProvider, side: CameraSelector) = try {
-        (extensions ?: ExtensionsManager.getInstance(context, provider).also { extensions = it }).isExtensionAvailable(side, ExtensionMode.NIGHT)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        log("Nachtmodus suchen", e)
-        false
+    /** Fragt Android im Hintergrund, je Kamera einmal: Das kann dauern und darf den Start nicht aufhalten. */
+    private fun findNight(provider: ProcessCameraProvider, side: CameraSelector) {
+        val selfie = front
+        hasNight = nights[selfie] == true
+        if (selfie in nights) return
+        scope.launch {
+            val found = try {
+                withContext(Dispatchers.Default) {
+                    (extensions ?: ExtensionsManager.getInstance(context, provider).also { extensions = it }).isExtensionAvailable(side, ExtensionMode.NIGHT)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("Nachtmodus suchen", e)
+                return@launch
+            }
+            nights[selfie] = found
+            if (front == selfie) hasNight = found
+        }
     }
 
     /**
      * Ein Foto mit dem Nachtmodus des Handys. Der lässt keine Bildersuche nebenher zu, darum wird die Kamera nur zum Auslösen umgeschaltet
      * und danach wieder zurück. null = hat nicht geklappt, die Kamera läuft dann wieder wie vorher.
      */
-    private suspend fun nightShot(turned: Int, meta: ImageCapture.Metadata, zoom: Float): Take? {
+    private suspend fun nightShot(turned: Int, meta: ImageCapture.Metadata, zoom: Float, spot: Pair<Float, Float>?): Take? {
         val owner = owner ?: return null
-        val pv = previewView ?: return null
         val manager = extensions ?: return null
         val side = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val shape = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)).build()
         val file = File(File(context.cacheDir, "serie"), "${shotId}_nacht.jpg")
-        gathering = true
         return try {
             withTimeoutOrNull(NIGHT_MS) {
                 withContext(Dispatchers.IO) {
@@ -489,16 +504,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     file.parentFile?.mkdirs()
                 }
                 val provider = ProcessCameraProvider.awaitInstance(context)
-                val preview = Preview.Builder().setResolutionSelector(shape).build().also { it.surfaceProvider = pv.surfaceProvider }
-                val cap = ImageCapture.Builder().setResolutionSelector(shape).setJpegQuality(97).setTargetRotation(turned).build()
+                val preview = Preview.Builder().setResolutionSelector(shape).build().also { it.surfaceProvider = previewView?.surfaceProvider }
+                // Anders als sonst wartet die Kamera hier auf Schärfe und Helligkeit, sie ist ja gerade erst gestartet
+                val cap = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setResolutionSelector(shape).setJpegQuality(97).setTargetRotation(turned).build()
                 camera = null
                 capture = null
                 provider.unbindAll()
                 val cam = provider.bindToLifecycle(owner, side, ExtensionSessionConfig(ExtensionMode.NIGHT, manager, listOf(preview, cap)))
                 // Kommt der Nachtmodus nicht so weit heran, wäre es ein anderes Foto
-                val reach = cam.cameraInfo.zoomState.value
-                if (reach == null || zoom > reach.maxZoomRatio * 1.02f || zoom < reach.minZoomRatio * 0.98f) return@withTimeoutOrNull null
-                cam.cameraControl.setZoomRatio(zoom.coerceIn(reach.minZoomRatio, reach.maxZoomRatio))
+                val reach = cam.cameraInfo.zoomState.value?.let { it.minZoomRatio..it.maxZoomRatio } ?: return@withTimeoutOrNull null
+                nightReach[front] = reach
+                if (!reaches(reach, zoom)) return@withTimeoutOrNull null
+                cam.cameraControl.setZoomRatio(zoom.coerceIn(reach))
+                spot?.let { sharpen(cam, it) }
                 delay(NIGHT_SETTLE_MS)
                 take(cap, file, meta)
             }
@@ -508,14 +526,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             log("Nachtfoto", e)
             null
         } finally {
-            gathering = false
             withContext(NonCancellable) {
                 val away = leaving?.isActive == true
-                bind(owner, pv)
+                // Der Sucher kann inzwischen neu aufgebaut sein
+                previewView?.let { bind(owner, it) }
                 // Wer den Sucher inzwischen verlassen hat, dem soll die Kamera nicht weiterlaufen
                 if (away) leave()
             }
         }
+    }
+
+    private fun reaches(reach: ClosedFloatingPointRange<Float>, zoom: Float) = zoom <= reach.endInclusive * 1.02f && zoom >= reach.start * 0.98f
+
+    /** Scharf auf eine Stelle (Anteile des Bilds), auch wenn die Vorschau nach dem Umschalten noch nicht steht. */
+    private fun sharpen(cam: Camera, spot: Pair<Float, Float>) {
+        val display = previewView?.display ?: return
+        val point = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(spot.first, spot.second)
+        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).disableAutoCancel().build())
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -1225,7 +1252,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         lines = s.lines
         heart = s.heart
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
-        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f).let { if (it == Tip.HOLD && night == false && nightly(autoIso, autoTime)) Tip.NIGHT else it }
+        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f).let { if ((it == null || it == Tip.HOLD) && night == false && nightly(autoIso, autoTime)) Tip.NIGHT else it }
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         // Ist das Motiv schon klar, wäre ein zweiter Blick nur dasselbe Foto von näher dran
         distant = s.frame.zoom > DISTANT && s.open && !front
@@ -1598,15 +1625,21 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
         val turns = turnTo(cap, r)
         val shot = ++shotId
-        val dark = night == true && !flash && !pro.raw && !pro.manual && nightly(autoIso, autoTime)
+        val dark = night == true && !(flash && !front) && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
+        gathering = dark
+        // Am Ziel füllt der Vorschlag das Bild, dann liegt das Motiv genau hier
+        val spot = heart?.takeIf { view.phase == Phase.READY }
         fun finish() {
-            if (shot == shotId) capturing = false
+            if (shot != shotId) return
+            capturing = false
+            gathering = false
         }
         scope.launch(Dispatchers.Main) {
             delay(if (dark) SHOT_TIMEOUT_MS + NIGHT_MS else SHOT_TIMEOUT_MS)
             if (shot != shotId || !capturing) return@launch
             shotId++
             capturing = false
+            gathering = false
             restart()
             message = "Die Kamera hat nicht geantwortet. Drück noch mal ab."
         }
@@ -1655,15 +1688,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 return@launch
             }
             try {
-                val quiet = if (dark) nightShot(cap.targetRotation, meta, zoom) else null
+                val quiet = if (dark) nightShot(cap.targetRotation, meta, zoom, spot) else null
                 // Die Kamera ist neu gestartet: Fürs normale Foto muss sie erst wieder dorthin
                 val now = if (dark && quiet == null) checkNotNull(capture) { "Kamera weg" }.also {
                     it.targetRotation = cap.targetRotation
-                    camera?.cameraControl?.setZoomRatio(zoom)
+                    camera?.let { cam -> cam.cameraControl.setZoomRatio(zoom); spot?.let { sharpen(cam, it) } }
                     delay(NIGHT_SETTLE_MS)
                 } else cap
                 if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
                 val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, zoom, r)
+                if (shot == shotId) gathering = false
                 done(PhotoStore.publish(context, file, name), pose)
             } catch (e: CancellationException) {
                 throw e

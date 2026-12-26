@@ -354,6 +354,18 @@ class GuideTest {
     }
 
     @Test
+    fun `mehrmals neu suchen vergisst das fotografierte Motiv nicht`() {
+        val g = Guide()
+        val here = pose(0f, 0f)
+        val flower = Suggestion(Frame.centered(0.25f, 0.4f, 0.3f), 9f, Motif.FLOWER)
+        g.remember(pose(0f, 0f), 1f / 0.3f, Motif.FLOWER, 0)
+        val shot = Suggestion(Frame.centered(0.5f, 0.5f, 0.3f), 9f, Motif.FLOWER)
+        // Dreimal getippt, jedes Mal fünf Vorschläge weit daneben
+        repeat(15) { i -> g.reject(flower, pose(60f + i, 0f), 1f, 10) }
+        assertTrue(g.taken(shot, here, 1f, 1000))
+    }
+
+    @Test
     fun `ein verstecktes Motiv in einer fotografierten Landschaft ist neu`() {
         val g = Guide()
         val here = pose(0f, 0f)

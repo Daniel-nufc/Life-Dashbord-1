@@ -122,19 +122,19 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
     /** Dieses Foto ist im Kasten, die Suche soll dieselbe Stelle nicht gleich wieder zeigen. */
     fun remember(r: FloatArray, atZoom: Float, motif: Motif?, nowMs: Long) {
         shots += Shot(toWorld(r, ray(0f, 0f, atZoom)), lens.tanX / atZoom, motif, nowMs)
-        if (shots.size > 12) shots.removeFirst()
+        if (shots.size > SHOTS) shots.removeFirst()
     }
 
     /** „Neu suchen“: Der gezeigte Ausschnitt gefiel nicht, jetzt etwas anderes. */
     fun reject(motif: Motif?, nowMs: Long) {
         shots += Shot(world.copyOf(), lens.tanX / targetZoom, motif, nowMs)
-        if (shots.size > 12) shots.removeFirst()
+        if (shots.size > SHOTS) shots.removeFirst()
     }
 
     /** Auch das wurde schon gezeigt und weitergetippt. */
     fun reject(s: Suggestion, r: FloatArray, atZoom: Float, nowMs: Long) {
         shots += Shot(toWorld(r, ray(s.frame.centerX * 2 - 1, s.frame.centerY * 2 - 1, atZoom)), lens.tanX / atZoom * s.frame.width, s.motif, nowMs)
-        if (shots.size > 12) shots.removeFirst()
+        if (shots.size > SHOTS) shots.removeFirst()
     }
 
     fun forget() = shots.clear()
@@ -342,6 +342,9 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
     companion object {
         const val APPEAR_MS = 550L
+
+        /** So viele Stellen gelten höchstens als erledigt. „Neu suchen“ legt gleich alle Vorschläge ab, das Fotografierte soll trotzdem bleiben. */
+        const val SHOTS = 40
         const val STEADY_MS = 650L
         const val SETTLE_MS = 450L
 

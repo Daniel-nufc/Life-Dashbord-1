@@ -378,11 +378,12 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail, actions.last) }
+            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail) { if (!ui.gathering) actions.last() } }
             Shutter(if (ghost != null) ui.coach?.ready == true else ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
             Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
         }
-        NavBar(Place.CAMERA, actions.go)
+        // Beim Nachtfoto würde die Aufnahme sonst abbrechen
+        NavBar(Place.CAMERA) { if (!ui.gathering) actions.go(it) }
     }
 }
 
@@ -764,13 +765,12 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
             }
         }
         // Bricht bei großer Schrift um, statt dass sich die Knöpfe überdecken
-        val there = ui.view.phase == Phase.READY
-        if (ui.view.phase == Phase.GUIDING || there) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
+        if (ui.view.phase == Phase.GUIDING || ui.view.phase == Phase.READY) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ui.closer) Over({ actions.size(true) }) { Text("Näher", style = Label) }
                 if (ui.wider) Over({ actions.size(false) }) { Text("Weiter weg", style = Label) }
             }
-            if (!there) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // Drei passen groß neben die Knöpfe, mehr nur etwas kleiner
                 val wide = if (ui.choices.size > 3) 42.dp else 48.dp
                 ui.choices.forEachIndexed { i, c ->
