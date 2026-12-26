@@ -16,6 +16,7 @@ import app.blickwinkel.composer.Sight
 import app.blickwinkel.composer.series
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -303,10 +304,10 @@ object Gallery {
 
     /**
      * Aufnahmezeit aus dem Dateinamen, etwa „20261220_112010.jpg“ oder „IMG_20261220_112010“. Kopierten Fotos ohne Zeitzone
-     * (altes Handy, Kabel) trägt Android keine Aufnahmezeit ein; ohne diesen Ersatz gälte der Tag des Kopierens.
+     * (altes Handy, Kabel) trägt Android keine Aufnahmezeit ein; ohne diesen Ersatz gälte der Tag des Kopierens. Nur Pixel-Handys schreiben Weltzeit in den Namen.
      */
     internal fun namedTime(name: String, zone: ZoneId = ZoneId.systemDefault()): Long? = STAMP.find(name)?.let { m ->
-        runCatching { LocalDateTime.parse(m.groupValues[1] + m.groupValues[2], DateTimeFormatter.ofPattern("yyyyMMddHHmmss")).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+        runCatching { LocalDateTime.parse(m.groupValues[1] + m.groupValues[2], DateTimeFormatter.ofPattern("yyyyMMddHHmmss")).atZone(if (name.startsWith("PXL_")) ZoneOffset.UTC else zone).toInstant().toEpochMilli() }.getOrNull()
     }
 
     fun isScreenshot(folder: String, name: String) = "screenshot" in folder.lowercase() || name.lowercase().startsWith("screenshot")

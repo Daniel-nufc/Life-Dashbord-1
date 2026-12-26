@@ -343,6 +343,8 @@ SHA-256 des Zertifikats: `2bd5bc13906cd95fa4f4ba14e5dd20469abff0b72f58c64df6d44b
 export BLICKWINKEL_KEYSTORE_PATH=/pfad/blickwinkel-release.jks BLICKWINKEL_KEYSTORE_PASSWORD='…'
 ./gradlew --parallel :composer:test :app:testDebugUnitTest :app:assembleRelease
 ```
+Seit 4.1 lässt R8 beim Bauen weg, was niemand benutzt (`app/proguard-rules.pro`): 40 MB weniger. Namen bleiben lesbar, `ai.onnxruntime` muss ganz bleiben.
+`-Pabi=x86_64` baut die App für den Emulator im Rechner; ohne KVM braucht eine Suche dort viele Minuten, zum Ansehen der Oberfläche reicht er.
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
 ## Umfang (seit 0.3, Vorbild: Funktionsliste der iPhone-App „Framed“ 2.0.1)
@@ -451,7 +453,9 @@ Von einem Bewerter, linke und rechte Fassung gemischt. Ganz blind ist das hier n
 - In der Kreuzprobe steigt die Übereinstimmung mit den Bewertern je Szene von 0,36 auf 0,56.
 - **Schlussprobe** mit der ganzen Suche an 240 frischen Szenen, blind, jedes Paar von zwei Bewertern: 134 fast gleich, 106 anders, davon **62 besser, 34 schlechter, 10 gleich**. Note 3,37 statt 3,12, in allen Größen besser.
 - Der erste Versuch gab kleinen Ausschnitten einen Bonus und gewann nur 61 zu 50: Unter einem Viertel der Breite kamen Schornsteine und Dachecken. Ohne Bonus bleibt das Verhältnis klein/mittel/groß fast wie vorher (30/42/168 statt 29/50/161).
-- Verworfen: SigLIP 2 Base (zehnmal so groß, nicht besser), TinyCLIP 40M, die letzten Schichten von TinyCLIP nachlernen, die Umgebung des Ausschnitts mit ansehen, Tiefen-Merkmale, eine Strafe für Ausschnitte ohne Motiv.
+- **Schneller:** Die Gestaltungs-KI (mit Abstand die langsamste) sieht nur noch die zwölf Besten statt achtzehn bis zwanzig, davon zuerst sechs verschiedene. In 60 Szenen blieb der erste Vorschlag immer derselbe.
+- **Grenzen vor der Auswahl** (`good` in `Composer.suggest`): Bei Schätzen, „Suche im Foto“ und dem zweiten Blick zählt weiter die alte Note. Wer sie nicht schafft, darf keinen ähnlichen Ausschnitt verdrängen, sonst bliebe am Ende nichts. An 80 Szenen gegen 4.0: Schätze 4 statt 5, Funde im Foto 52 statt 50, zweiter Blick 26 statt 24.
+- Verworfen: Feinschliff von Hand mit `place` und `pick` gewichtet (51 besser, 42 schlechter, an 96 Szenen kein Beweis), SigLIP 2 Base (zehnmal so groß, nicht besser), TinyCLIP 40M, die letzten Schichten von TinyCLIP nachlernen, die Umgebung des Ausschnitts mit ansehen, Tiefen-Merkmale, eine Strafe für Ausschnitte ohne Motiv.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
@@ -494,6 +498,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
+Version 4.1: neu gelernte Endrunde, „Aufträge“ (jede Woche drei Foto-Ideen, die App hakt sie selbst ab), 40 MB kleiner. Alle 340 Tests grün. Oberfläche im Emulator gesehen, auf dem Handy noch nicht geprüft.
 Version 4.0: „Ausflüge“ (aus einem Tag mit vielen Fotos direkt ein Beitrag), Symmetrisches steht genau in der Mitte. Alle 313 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.8: Karussell und Video aus mehreren Fotos, Regler für Motiv, Hintergrund und Himmel, Neigen, Rückgängig, Gleicher Look, Timer, Fotos aus anderen Apps bearbeiten. Rund 60 Fehler behoben, der Fernblick rückt fein nach. Alle 283 Tests grün. Auf dem Gerät noch nicht geprüft.
 Version 3.7: „Langzeit“ (ein Foto aus einem kurzen Video) und „Goldenes Licht“ (Sonnenzeiten ohne Internet). Der Fernblick schneidet keine Wörter mehr durch. Alle 253 Tests grün. Auf dem Gerät noch nicht geprüft.
