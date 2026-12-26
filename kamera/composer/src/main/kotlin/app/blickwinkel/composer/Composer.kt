@@ -670,6 +670,26 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
 
     fun whole(img: RgbImage): Whole = models.impressions(img, listOf(Frame.FULL))[0].let { Whole(mark(models.beauty(img, Frame.FULL), it.taste), it) }
 
+    /** Siehe [Models.spy]. */
+    fun spy(img: RgbImage): List<Detection> = models.spy(img)
+
+    /** Der schönste Streifen im Seitenverhältnis [ratio], so groß es geht, mit Note wie bei [whole]. Schneller als [fit], für viele Bilder eines Videos. [star] soll darauf sein. */
+    fun strip(img: RgbImage, ratio: Float, star: Frame? = null): Strip {
+        val own = img.width / img.height.toFloat()
+        val w = min(1f, ratio / own)
+        val h = min(1f, own / ratio)
+        fun at(k: Float) = Frame((1 - w) * k, (1 - h) * k, w, h)
+        // Passt das Motiv ganz hinein, muss es das auch; sonst wenigstens seine Mitte
+        fun shows(f: Frame) = star == null || if (star.width < 0.9f * w) star.left >= f.left && star.right <= f.right else star.centerX in f.left + 0.2f * w..f.right - 0.2f * w
+        val all = if (w * h > 0.95f) listOf(at(0.5f)) else (0..STRIP_STEPS).map { at(it / STRIP_STEPS.toFloat()) }.filter(::shows).ifEmpty { listOf(at(((star!!.centerX - w / 2) / max(0.01f, 1 - w)).coerceIn(0f, 1f))) }
+        val seen = models.impressions(img, all)
+        // Der Geschmack ist billig und wählt vor, die Gestaltungs-KI entscheidet zwischen den besten
+        val some = all.indices.sortedByDescending { seen[it].taste }.take(3)
+        val beauty = models.beauty(img, some.map(all::get))
+        val best = some.indices.maxBy { mark(beauty[it], seen[some[it]].taste) }
+        return Strip(all[some[best]], mark(beauty[best], seen[some[best]].taste), seen[some[best]])
+    }
+
     /** Das Beste aus einem einzelnen Videobild: möglichst ganz oder ein Fund darin, wenn der klar schöner ist. Mit Note wie bei [treasure]. */
     fun moment(img: RgbImage, maxZoom: Float): Pair<Proposal, Float> {
         val base = propose(img, Format.POST).filter { it.cropZoom <= maxZoom }.ifEmpty { propose(img, Format.POST).take(1) }.distinctBy { Triple(it.cropX, it.cropY, it.cropZoom) }
@@ -1050,6 +1070,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
 
         /** So viele Lagen, eine weniger als probiert werden, siehe [fit]. */
         const val FIT_STEPS = 10
+        const val STRIP_STEPS = 6
 
         /** So viele Punkte darf das ganze Motiv schwächer sein als das halbe. */
         /** Halbe Leute am Seitenrand: Mit 3 rückte zu oft Langweiliges nach (README, 3.5). */

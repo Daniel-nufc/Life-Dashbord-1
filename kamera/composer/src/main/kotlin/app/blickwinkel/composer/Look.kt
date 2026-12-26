@@ -471,6 +471,46 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
         return t.strength * (if (first) cos(r) else sin(r)).toFloat()
     }
 
+    /**
+     * Dieselbe Bearbeitung als Farbtabelle mit [n] Stufen je Farbe (Rot außen, Blau innen), für Videos: ohne alles, was vom Ort im Bild abhängt,
+     * also ohne Klarheit, dunkle Ecken, Schein und Korn.
+     */
+    internal fun table(n: Int, amount: Float): FloatArray {
+        val out = FloatArray(n * n * n * 3)
+        val c = FloatArray(3)
+        for (i in 0 until n * n * n) {
+            val r0 = i / (n * n) / (n - 1f)
+            val g0 = i / n % n / (n - 1f)
+            val b0 = i % n / (n - 1f)
+            c[0] = r0
+            c[1] = g0
+            c[2] = b0
+            grade?.let { g ->
+                val lum = (0.30f * r0 + 0.59f * g0 + 0.11f * b0).coerceIn(0.004f, 1f)
+                var t = lum.pow(gamma)
+                val inv = 1 - t
+                t += g.shadows * 1.7f * t * inv * inv * inv - g.highlights * 1.0f * t * t * t * inv
+                val gain = (t / lum).coerceIn(0.35f, 3.2f)
+                roll(r0 * gain, g0 * gain, b0 * gain, c)
+                cube.at(c[0], c[1], c[2], c)
+            }
+            out[3 * i] = r0 + (c[0] - r0) * amount
+            out[3 * i + 1] = g0 + (c[1] - g0) * amount
+            out[3 * i + 2] = b0 + (c[2] - b0) * amount
+        }
+        return out
+    }
+
+    /** Überlauf weich in Richtung Weiß führen. */
+    private fun roll(r: Float, g: Float, b: Float, out: FloatArray) {
+        val hi = max(r, max(g, b))
+        val y = min(1f, 0.30f * r + 0.59f * g + 0.11f * b)
+        val q = if (hi > 1f) (1 - y) / max(hi - y, 1e-4f) else 1f
+        out[0] = y + (r - y) * q
+        out[1] = y + (g - y) * q
+        out[2] = y + (b - y) * q
+    }
+
     /** Bearbeitet die Zeilen ab [firstRow] direkt im Feld (0xAARRGGBB). [amount]: Stärke 0..1. */
     fun apply(px: IntArray, firstRow: Int, amount: Float = 1f) {
         val g = grade ?: return

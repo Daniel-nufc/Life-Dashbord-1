@@ -52,6 +52,7 @@ import app.blickwinkel.composer.BodyFinder
 import app.blickwinkel.composer.Coach
 import app.blickwinkel.composer.Collage
 import app.blickwinkel.composer.Composer
+import app.blickwinkel.composer.Critic
 import app.blickwinkel.composer.Director
 import app.blickwinkel.composer.Eraser
 import app.blickwinkel.composer.FaceReader
@@ -64,6 +65,7 @@ import app.blickwinkel.composer.Highlights
 import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.Judges
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Lens
 import app.blickwinkel.composer.LightGuard
@@ -1424,6 +1426,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val composer = checkNotNull(ai()) { "Die KI fehlt" }
         // Die Sperre nur je Bild: Fotografieren geht auch, während ein Video durchsucht wird
         Moments(composer) { img -> runBlocking { looking.withLock { faces()?.read(img).orEmpty() } } }.find(film, step = step)
+    }
+
+    /** Beurteilt die Stellen für einen Kurzfilm. */
+    suspend fun critic(): Critic {
+        val composer = checkNotNull(ai()) { "Die KI fehlt" }
+        return Judges(composer) { img -> runBlocking { looking.withLock { faces()?.read(img).orEmpty() } } }
     }
 
     /** Fehlt das Vorschaubild, dann aus dem Foto selbst. Null, wenn sich gar nichts öffnen lässt. */

@@ -11,7 +11,11 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.provider.MediaStore
+import app.blickwinkel.composer.Sound
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.stream.IntStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +34,15 @@ abstract class Film {
 
     /** Zeichnet den Augenblick [t] (Sekunden) auf [width] mal [height]. Vorschau und Video benutzen dieselben Stifte, darum immer nur einer. */
     abstract fun draw(c: Canvas, t: Float)
+
+    /** Malt das [n]-te Bild gleich in die Punkte des Videos. false = nicht vorgesehen, dann kommt [draw] dran. */
+    protected open fun fill(n: Int, px: IntArray) = false
+
+    /** Der Ton dazu, siehe [Sound]; null = still. */
+    protected open fun sound(): ShortArray? = null
+
+    /** Räumt nach [write] auf, auch nach einem Abbruch. */
+    protected open fun done() = Unit
 
     /** Rechnet das Video Bild für Bild. [progress]: 0 bis 1. */
     suspend fun write(file: File, progress: (Float) -> Unit) = withContext(Dispatchers.Default) {
@@ -50,6 +63,8 @@ abstract class Film {
                 null, null, MediaCodec.CONFIGURE_FLAG_ENCODE,
             )
             codec.start()
+            val job = currentCoroutineContext()
+            val tone = sound()?.let { AacTrack.of(it) { job.ensureActive() } }
             val out = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
             val info = MediaCodec.BufferInfo()
             var track = -1
@@ -70,8 +85,10 @@ abstract class Film {
                         val time = sent * 1_000_000L / fps
                         if (sent == frames) codec.queueInputBuffer(i, 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         else {
-                            draw(canvas, sent / fps.toFloat())
-                            page.getPixels(pixels, 0, width, 0, 0, width, height)
+                            if (!fill(sent, pixels)) {
+                                draw(canvas, sent / fps.toFloat())
+                                page.getPixels(pixels, 0, width, 0, 0, width, height)
+                            }
                             yuv(pixels, checkNotNull(codec.getInputImage(i)))
                             codec.queueInputBuffer(i, 0, codec.getInputBuffer(i)!!.capacity(), time, 0)
                             progress(sent / frames.toFloat())
@@ -82,14 +99,19 @@ abstract class Film {
                 val o = codec.dequeueOutputBuffer(info, 10_000)
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     track = out.addTrack(codec.outputFormat)
+                    tone?.join(out)
                     out.start()
                 } else if (o >= 0) {
                     idle = 0
-                    if (info.size > 0 && track >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) out.writeSampleData(track, codec.getOutputBuffer(o)!!, info)
+                    if (info.size > 0 && track >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        tone?.write(out, info.presentationTimeUs)
+                        out.writeSampleData(track, codec.getOutputBuffer(o)!!, info)
+                    }
                     codec.releaseOutputBuffer(o, false)
                     ended = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 }
             }
+            tone?.write(out, Long.MAX_VALUE)
             out.stop()
         } catch (e: Throwable) {
             file.delete()
@@ -98,6 +120,7 @@ abstract class Film {
             runCatching { codec.stop() }
             codec.release()
             runCatching { muxer?.release() }
+            runCatching { done() }
         }
     }
 
@@ -107,13 +130,17 @@ abstract class Film {
         val y = yp.buffer
         val u = up.buffer
         val v = vp.buffer
-        val row = ByteArray(max(yp.rowStride, width * yp.pixelStride))
-        for (j in 0 until height) {
-            for (i in 0 until width) row[i * yp.pixelStride] = luma(px[j * width + i])
-            y.position(j * yp.rowStride)
-            y.put(row, 0, (width - 1) * yp.pixelStride + 1)
+        // Auf vier Kerne verteilt, jeder mit eigenem Lesezeichen
+        IntStream.range(0, 4).parallel().forEach { k ->
+            val own = y.duplicate()
+            val row = ByteArray(max(yp.rowStride, width * yp.pixelStride))
+            for (j in height * k / 4 until height * (k + 1) / 4) {
+                for (i in 0 until width) row[i * yp.pixelStride] = luma(px[j * width + i])
+                own.position(j * yp.rowStride)
+                own.put(row, 0, (width - 1) * yp.pixelStride + 1)
+            }
         }
-        for (j in 0 until height / 2) for (i in 0 until width / 2) {
+        IntStream.range(0, height / 2).parallel().forEach { j -> for (i in 0 until width / 2) {
             val o = 2 * j * width + 2 * i
             val a = px[o]
             val b = px[o + 1]
@@ -124,7 +151,7 @@ abstract class Film {
             val l = (a and 255) + (b and 255) + (c and 255) + (d and 255)
             u.put(j * up.rowStride + i * up.pixelStride, blueness(r, g, l))
             v.put(j * vp.rowStride + i * vp.pixelStride, redness(r, g, l))
-        }
+        } }
     }
 
     companion object {
@@ -153,6 +180,75 @@ abstract class Film {
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
+            }
+        }
+    }
+}
+
+/** Fertig gepackter Ton. Erst der ganze Ton, dann das Bild: Die Datei will beide Spuren kennen, bevor sie anfängt, und er ist klein. */
+private class AacTrack(private val format: MediaFormat, private val packs: List<Pair<Long, ByteArray>>) {
+    private var track = -1
+    private var next = 0
+
+    fun join(out: MediaMuxer) {
+        track = out.addTrack(format)
+    }
+
+    /** Schreibt alles, was bis [until] (Mikrosekunden) zu hören ist; Bild und Ton liegen in der Datei nebeneinander. */
+    fun write(out: MediaMuxer, until: Long) {
+        val info = MediaCodec.BufferInfo()
+        while (next < packs.size && packs[next].first <= until) {
+            val (time, data) = packs[next++]
+            info.set(0, data.size, time, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+            out.writeSampleData(track, ByteBuffer.wrap(data), info)
+        }
+    }
+
+    companion object {
+        fun of(pcm: ShortArray, step: () -> Unit): AacTrack {
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            try {
+                codec.configure(
+                    MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Sound.RATE, 2).apply {
+                        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                        setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
+                    },
+                    null, null, MediaCodec.CONFIGURE_FLAG_ENCODE,
+                )
+                codec.start()
+                val packs = mutableListOf<Pair<Long, ByteArray>>()
+                val info = MediaCodec.BufferInfo()
+                var format: MediaFormat? = null
+                var sent = 0
+                var fed = false
+                var idle = 0
+                while (true) {
+                    step()
+                    check(++idle < 500) { "Ton hängt" }
+                    val i = if (fed) -1 else codec.dequeueInputBuffer(0)
+                    if (i >= 0) {
+                        val b = codec.getInputBuffer(i)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                        val n = minOf(b.remaining() / 2 * 2, pcm.size - sent)
+                        val time = sent / 2 * 1_000_000L / Sound.RATE
+                        b.put(pcm, sent, n)
+                        sent += n
+                        fed = n == 0
+                        codec.queueInputBuffer(i, 0, 2 * n, time, if (fed) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+                    }
+                    val o = codec.dequeueOutputBuffer(info, 10_000)
+                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) format = codec.outputFormat
+                    if (o < 0) continue
+                    idle = 0
+                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        val b = codec.getOutputBuffer(o)!!.apply { position(info.offset); limit(info.offset + info.size) }
+                        packs += info.presentationTimeUs to ByteArray(info.size).also(b::get)
+                    }
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return AacTrack(checkNotNull(format), packs)
+                }
+            } finally {
+                runCatching { codec.stop() }
+                codec.release()
             }
         }
     }

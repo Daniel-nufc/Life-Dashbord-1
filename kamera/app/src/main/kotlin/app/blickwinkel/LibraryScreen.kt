@@ -133,6 +133,12 @@ private fun DrawScope.waveMark() {
     drawPath(wave, Yellow, style = Stroke(s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
+/** Drei Stücke Film hintereinander, das mittlere gelb. */
+private fun DrawScope.cutMark() {
+    val s = size.width
+    for (i in 0 until 3) drawRect(if (i == 1) Yellow else Soft, Offset(s * (0.02f + 0.34f * i), s * if (i == 1) 0.08f else 0.2f), Size(s * 0.28f, s * if (i == 1) 0.84f else 0.6f))
+}
+
 /** Drei mal drei Felder, eins davon gelb. */
 private fun DrawScope.gridMark() {
     val gap = size.width * 0.08f
@@ -201,6 +207,7 @@ fun LibraryScreen(
     onMissions: () -> Unit = {},
     onMoves: () -> Unit = {},
     onLiving: () -> Unit = {},
+    onShort: () -> Unit = {},
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -229,7 +236,13 @@ fun LibraryScreen(
                     FlatWay("Lebendes Foto", null, { waveMark() }, Modifier.weight(1f), onLiving)
                 }
             }
-            if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Feed, …", { gridMark() }) { onPicked(emptyList()) }
+            Tight {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+                    val several = (shots?.size ?: 0) > 1
+                    FlatWay("Kurzfilm", if (several) null else "Aus deinen Videos", { cutMark() }, Modifier.weight(1f), onShort)
+                    if (several) FlatWay("Mehrere Fotos", null, { gridMark() }, Modifier.weight(1f)) { onPicked(emptyList()) }
+                }
+            }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(

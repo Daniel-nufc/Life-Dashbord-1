@@ -295,6 +295,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         return distinct(found)
     }
 
+    /** Ein einziger Blick aufs ganze Bild: findet nur, was groß genug ist, dafür schnell genug für viele Bilder eines Videos. */
+    fun spy(img: RgbImage): List<Detection> = distinct(detectOnce(img))
+
     /**
      * Büsche und Felsen sehen für das eine Netz oft wie Tiere aus, Kiesel wie Essen. Weiß die Wortsuche ([words]) von keinem,
      * schaut sie noch einmal aus der Nähe hin. Sieht sie auch dann nichts, war da nichts.

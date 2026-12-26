@@ -1085,12 +1085,15 @@ class ScreenshotTest {
         val done = mutableListOf<Pair<Together, List<Shot>>>()
         var moves = 0
         var living = 0
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }) }
+        var short = 0
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }, onShort = { short++ }) }
         shot("22_bibliothek")
         rule.onNodeWithText("Bewegungsbild").performClick()
         assertEquals(1, moves)
         rule.onNodeWithText("Lebendes Foto").performClick()
         assertEquals(1, living)
+        rule.onNodeWithText("Kurzfilm").performClick()
+        assertEquals(1, short)
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()
         for (t in Together.entries) rule.onNodeWithText(t.title).assertIsNotEnabled()
@@ -1392,10 +1395,10 @@ class ScreenshotTest {
         rule.show {
             val d = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
-                LibraryScreen(emptyList(), { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1 von 3")
+                LibraryScreen(List(2) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1 von 3")
             }
         }
-        for (word in listOf("Bewegungsbild", "Lebendes Foto")) {
+        for (word in listOf("Bewegungsbild", "Lebendes Foto", "Kurzfilm", "Mehrere Fotos")) {
             val all = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(all) }
             val t = all.single()

@@ -234,11 +234,23 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
 
         private const val TILES = 6
 
-        private class Gray(val w: Int, val h: Int, val v: FloatArray)
+        internal class Gray(val w: Int, val h: Int, val v: FloatArray) {
+            /** Zwischen den Punkten gemischt, draußen gilt der Rand. */
+            fun at(x: Float, y: Float): Float {
+                val cx = x.coerceIn(0f, w - 1.001f)
+                val cy = y.coerceIn(0f, h - 1.001f)
+                val kx = cx - cx.toInt()
+                val ky = cy - cy.toInt()
+                val i = cy.toInt() * w + cx.toInt()
+                return (v[i] * (1 - kx) + v[i + 1] * kx) * (1 - ky) + (v[i + w] * (1 - kx) + v[i + w + 1] * kx) * ky
+            }
+        }
 
         /** Graubild in vier Größen, das kleinste zuerst. */
-        private fun pyramid(img: RgbImage): List<Gray> {
-            val out = mutableListOf(Gray(img.width, img.height, FloatArray(img.pixels.size) { luma(img.pixels[it]) }))
+        internal fun pyramid(img: RgbImage): List<Gray> = pyramid(Gray(img.width, img.height, FloatArray(img.pixels.size) { luma(img.pixels[it]) }))
+
+        internal fun pyramid(full: Gray): List<Gray> {
+            val out = mutableListOf(full)
             repeat(3) {
                 val g = out.last()
                 val w = g.w / 2
@@ -252,7 +264,7 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
          * Kleinste Quadrate von grob nach fein (Lucas-Kanade). Was nicht passt, zählt immer weniger: Fließendes Wasser und Autos
          * dürfen das Bild nicht mitziehen. Null, wenn es nicht dieselbe Szene ist oder zu weit weg.
          */
-        private fun align(ref: List<Gray>, img: List<Gray>, start: Drift): Drift? {
+        internal fun align(ref: List<Gray>, img: List<Gray>, start: Drift): Drift? {
             val p = floatArrayOf(start.a, start.b, start.x, start.y, 0f, 0f) // dazu Helligkeit: Faktor und Versatz
             var fit = 0f
             for (l in ref.indices) {

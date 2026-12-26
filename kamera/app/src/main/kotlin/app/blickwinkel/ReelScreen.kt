@@ -77,12 +77,15 @@ fun FilmScreen(
             if (part != null) "Ich rechne das Video … ${(100 * part).roundToInt()} %" else hint,
             Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(horizontal = 16.dp), style = Label, color = Soft,
         )
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
-            val m = Modifier.weight(1f)
-            val ready = film != null && part == null
-            ActionButton("Speichern", m, enabled = ready, onClick = onSave)
-            ActionButton("Teilen", m, enabled = ready, onClick = onShare)
-            ActionButton("Instagram", m, strong = true, enabled = ready, onClick = onInstagram)
+        // „Instagram“ soll auch bei großer Schrift in eine Zeile passen
+        Tight(1.25f) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
+                val m = Modifier.weight(1f)
+                val ready = film != null && part == null
+                ActionButton("Speichern", m, enabled = ready, onClick = onSave)
+                ActionButton("Teilen", m, enabled = ready, onClick = onShare)
+                ActionButton("Instagram", m, strong = true, enabled = ready, onClick = onInstagram)
+            }
         }
     }
 }
