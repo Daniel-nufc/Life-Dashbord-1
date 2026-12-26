@@ -489,6 +489,8 @@ Neue Notensammlung: 238 gewöhnliche Szenen (PD12M), je neun Ausschnitte **aus d
 
 **Von einem zweiten Prüfer gefunden und behoben (4.4):** Weg- und Zurückwechseln beim Nachtfoto ließ den Sucher schwarz; „im Kasten“ stand da, bevor das Foto fertig war; das Nachtfoto wartete nicht auf Schärfe und Helligkeit; eigene Helligkeit wurde übergangen; ein vergessener Blitz verhinderte Nacht-Selfies; mehrmals „Neu suchen“ ließ das schon Fotografierte vergessen (jetzt 40 statt 12 gemerkte Stellen). Die kleinen Bilder bleiben auch stehen, wenn der Rahmen schon sitzt. Der echte Nachtmodus ließ sich hier nicht testen, der Emulator hat keinen.
 
+**KI schneller laden, gemessen und gelassen (4.4):** Alle zwölf Netze der Suche laden auf dem Rechner nacheinander in 1,0 Sekunden, das größte (`spot.onnx`) braucht davon ein Viertel. Zwei gleichzeitig: 0,8, vier: 0,7 Sekunden, dafür mit mehr Speicher auf einmal. Zu wenig Gewinn für das Risiko.
+
 **Schneller hinein (4.4):** Langes Drücken aufs App-Symbol bietet Selfie, Posen und Aufräumen (`res/xml/shortcuts.xml`, `Door` in `MainActivity.kt`). Fragt Android nach einer Kamera (`STILL_IMAGE_CAMERA`), steht Blickwinkel mit zur Wahl. In den Einstellungen steht, wie der Doppeldruck auf die Seitentaste die App startet. Auf Daniels Handy noch nicht ausprobiert.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
