@@ -222,9 +222,12 @@ class ComposerTest {
         val c = Composer(m) { reach }
         fun widest() = c.suggest(cliff(), count = 1).first().frame.width
         val even = widest()
+        // Hier gewinnt der Mensch auf der Klippe haushoch: Eine übliche Vorliebe darf daran nichts ändern, nur eine maßlose
         reach = 6f
+        assertEquals(even, widest())
+        reach = 60f
         val near = widest()
-        reach = -6f
+        reach = -60f
         val wide = widest()
         assertTrue(near <= even && even <= wide && near < wide, "$near $even $wide")
     }

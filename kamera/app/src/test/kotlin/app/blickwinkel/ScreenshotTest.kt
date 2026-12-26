@@ -1281,12 +1281,12 @@ class ScreenshotTest {
         ready()
         assertEquals("nur das eine Bild, das steht, in voller Größe", 1, clip.big.size)
         shot("89_lebend_bereich")
-        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        rule.onNodeWithText("Zurücksetzen").assertDoesNotExist()
         val area = rule.onNodeWithContentDescription("Vorschau zum Malen")
         // Tippen zeigt nur, malen ändert
         area.performTouchInput { click(Offset(width * 0.2f, height * 0.2f)) }
         rule.waitForIdle()
-        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        rule.onNodeWithText("Zurücksetzen").assertDoesNotExist()
         rule.onNodeWithText("Steht").performClick()
         area.performTouchInput {
             down(Offset(width * 0.6f, height * 0.5f))
@@ -1294,17 +1294,17 @@ class ScreenshotTest {
         }
         shot("90_lebend_malen")
         area.performTouchInput { up() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Vorschlag").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Zurücksetzen").fetchSemanticsNodes().isNotEmpty() }
         ready()
         rule.mainClock.advanceTimeBy(300)
         shot("91_lebend_weniger")
-        rule.onNodeWithText("Vorschlag").performClick()
+        rule.onNodeWithText("Zurücksetzen").performClick()
         rule.waitForIdle()
         ready()
-        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        rule.onNodeWithText("Zurücksetzen").assertDoesNotExist()
         rule.onNodeWithText("Weiter").performClick()
         rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Sekunden, läuft ohne Naht weiter", substring = true).assertExists()
+        rule.onNodeWithText("Sekunden, läuft endlos", substring = true).assertExists()
         shot("92_lebend_film")
         rule.onNodeWithText("Hin und zurück").performClick()
         rule.waitForIdle()
@@ -1313,6 +1313,13 @@ class ScreenshotTest {
         rule.onNodeWithContentDescription("Zurück").performClick()
         ready()
         assertFalse(clip.closed)
+        // Nichts geändert: Der Film ist noch da, kein Bild wird noch einmal geholt
+        val read = clip.big.size
+        rule.onNodeWithText("Weiter").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(read, clip.big.size)
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        ready()
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
         rule.waitUntil(5_000) { clip.closed }

@@ -321,9 +321,6 @@ private class Ready(val still: Bitmap, val area: LivingShot.Area, val loop: Livi
     /** Unter dieser Nummer merkt sich die App, was schon gespeichert ist; die Bilder selbst soll sie nicht festhalten. */
     val number = System.nanoTime()
 
-    /** Anfang und Ende passen nicht genau, der Übergang ist zu sehen. */
-    val rough get() = loop.fade > 0.17f * fps
-
     fun film(swing: Boolean, half: Boolean) = LivingFilm(still, area, loop.copy(swing = swing), fps, stock.open(half))
 }
 
@@ -505,7 +502,7 @@ internal fun LivingRoute(
         val light = remember(r, swing) { r?.film(swing, half = true) }
         fun full() = r?.film(swing, half = false)
         FilmScreen(
-            "Lebendes Foto", light, 0f, if (light == null) state.orEmpty() else "${light.seconds.roundToInt()} Sekunden, läuft endlos" + (if (!swing && r?.rough == true) ". Doppelt zu sehen? Nimm „Hin und zurück“." else ""), work.part,
+            "Lebendes Foto", light, 0f, if (light == null) state.orEmpty() else "${light.seconds.roundToInt()} Sekunden, läuft endlos", work.part,
             onSave = { full()?.let { work.save(swing, it) } }, onShare = { full()?.let { work.share(here, swing, it, null) } }, onInstagram = { full()?.let { work.share(here, swing, it, "com.instagram.android") } },
             onBack = { making = false },
         ) {
