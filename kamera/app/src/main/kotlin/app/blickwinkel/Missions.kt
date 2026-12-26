@@ -57,7 +57,7 @@ class MissionStore(private val context: Context) {
                 putString(OPEN, open.joinToString(","))
                 remove(LATE)
                 putStringSet(LOOKED_BEFORE, prefs.getStringSet(LOOKED, null).orEmpty().toSet())
-                prefs.all.keys.filter { it.startsWith(DONE) }.forEach(::remove)
+                prefs.all.keys.filter { it.startsWith(DONE) || it.startsWith(SPARE) }.forEach(::remove)
                 remove(LOOKED)
                 putLong(WEEK, number)
                 putString(NOW, fresh.joinToString(","))
@@ -77,7 +77,14 @@ class MissionStore(private val context: Context) {
 
     fun tick(id: String, photo: Uri?) = prefs.edit().putString(DONE + id, photo?.toString() ?: BY_HAND).apply()
 
-    fun untick(id: String) = prefs.edit().remove(DONE + id).apply()
+    /** Nimmt den Haken weg. Hatte die App ein Foto falsch erkannt, rückt das nächste passende nach. */
+    fun untick(id: String) {
+        val spare = list(SPARE + id)
+        prefs.edit().apply { if (spare.isEmpty()) remove(DONE + id) else putString(DONE + id, spare.first()).putString(SPARE + id, spare.drop(1).joinToString(",")) }.apply()
+    }
+
+    /** Noch ein Foto, das passt. Ein paar genügen. */
+    fun spare(id: String, photo: Uri) = prefs.edit().putString(SPARE + id, (list(SPARE + id) + photo.toString()).take(5).joinToString(",")).apply()
 
     /** Was in der Vorwoche offen blieb. */
     fun open() = list(OPEN).mapNotNull(Mission::byId)
@@ -105,6 +112,7 @@ class MissionStore(private val context: Context) {
         private const val NOW = "now"
         private const val PAST = "past"
         private const val DONE = "done:"
+        private const val SPARE = "spare:"
         private const val BY_HAND = "hand"
         private const val LOOKED = "looked"
         private const val LOOKED_BEFORE = "looked before"
@@ -155,7 +163,7 @@ class MissionWatch(
             val start = startOf(week.number)
             val all = shots()
             val on = look(all, start, Long.MAX_VALUE, { week.complete }) { seen, photo ->
-                for (m in week.missions) if (week.ticks[m.id]?.photo == null && m.met(seen)) store.tick(m.id, photo)
+                for (m in week.missions) if (m.met(seen)) if (week.ticks[m.id]?.photo == null) store.tick(m.id, photo) else store.spare(m.id, photo)
             }
             if (on) look(all, startOf(week.number - 1), start, { store.open().isEmpty() }) { seen, _ -> store.open().filter { it.met(seen) }.forEach { store.late(it.id) } }
         } finally {

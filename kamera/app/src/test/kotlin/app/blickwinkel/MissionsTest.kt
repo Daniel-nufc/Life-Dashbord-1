@@ -142,6 +142,23 @@ class MissionsTest {
     }
 
     @Test
+    fun `stimmt ein Foto nicht, rueckt das naechste passende nach`() = runBlocking {
+        given("hund", "turm", "uhr")
+        shots += listOf(shot(1), shot(2), shot(3))
+        pictures[3] = ::dog
+        pictures[1] = ::dog
+        val w = watch()
+        w.look()
+        val m = w.week.missions[0]
+        assertEquals(Tick(shots[2].uri), w.week.ticks["hund"])
+        w.toggle(m)
+        assertEquals(Tick(shots[0].uri), w.week.ticks["hund"])
+        w.toggle(m)
+        assertNull(w.week.ticks["hund"])
+        assertEquals(0, w.week.total)
+    }
+
+    @Test
     fun `ein kaputtes Foto haelt nichts auf`() = runBlocking {
         given("hund", "turm", "uhr")
         shots += (1..4).map { shot(it) }
