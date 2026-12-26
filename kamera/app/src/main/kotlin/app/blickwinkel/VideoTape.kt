@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -49,8 +50,9 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
     private val transfer: Int
     private val standard: Int
 
-    /** Dieses Video gibt der Dekoder nur mit zehn Bit je Farbe her. */
-    private var ten = false
+    /** Der übliche Dekoder, derselbe mit zehn Bit je Farbe, oder der langsamere in Software, der bei jedem Android dabei ist. */
+    private enum class Way { USUAL, TEN, SOFT }
+    private var way = Way.USUAL
 
     init {
         val file = open()
@@ -71,16 +73,19 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
             file.release()
         }
         // Ein Bild zur Probe: Was sich hier nicht lesen lässt, soll nicht erst mitten in der Arbeit auffallen
-        try {
-            probe()
-        } catch (e: Exception) {
-            Journal(app).add("Video", "$width x $height, Helligkeit $transfer: $e")
-            ten = true
-            probe()
+        for (w in Way.entries) {
+            way = w
+            try {
+                probe()
+                break
+            } catch (e: Exception) {
+                Journal(app).add("Video", "$width x $height, Helligkeit $transfer, $w: $e")
+                if (w == Way.entries.last()) throw IOException(e)
+            }
         }
     }
 
-    private fun probe() = Pictures(Decoder(open(), "video/", 0f, ten), 0f).use {
+    private fun probe() = Pictures(Decoder(open(), "video/", 0f, way), 0f).use {
         it.next() ?: throw IOException("kein Bild")
         it.picture()
         Journal(app).add("Video", it.about())
@@ -95,10 +100,10 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
         }
     }
 
-    override fun from(second: Float): Roll = Pictures(Decoder(open(), "video/", second, ten), second)
+    override fun from(second: Float): Roll = Pictures(Decoder(open(), "video/", second, way), second)
 
     /** Ein Dekoder bei der Arbeit: Gepacktes hinein, Fertiges heraus. */
-    private class Decoder(private val file: MediaExtractor, kind: String, from: Float, ten: Boolean = false) : AutoCloseable {
+    private class Decoder(private val file: MediaExtractor, kind: String, from: Float, way: Way = Way.USUAL) : AutoCloseable {
         lateinit var codec: MediaCodec
         val info = MediaCodec.BufferInfo()
         private var fed = false
@@ -110,9 +115,13 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
                 val format = file.getTrackFormat(track)
                 file.selectTrack(track)
                 file.seekTo((from * 1_000_000).toLong(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+                val mime = format.getString(MediaFormat.KEY_MIME)!!
+                codec = if (way != Way.SOFT) MediaCodec.createDecoderByType(mime) else MediaCodec.createByCodecName(
+                    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && it.isSoftwareOnly && it.supportedTypes.any { t -> t.equals(mime, true) } }
+                        .minByOrNull { !it.name.startsWith("c2.android.") }?.name ?: throw IOException("kein Dekoder"),
+                )
                 if (kind == "video/") {
-                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, if (ten) MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 else MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, if (way == Way.TEN) MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 else MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
                     // Aufrichten mache ich selbst; HDR bitte schon umgerechnet, wenn das Handy es kann
                     format.setInteger(MediaFormat.KEY_ROTATION, 0)
                     format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
@@ -189,7 +198,7 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
         fun about(): String {
             val f = decoder.codec.getOutputFormat(held)
             return "${decoder.codec.name}, $width x $height, %.1f Bilder, Drehung $turn, Bildformat ${decoder.codec.getOutputImage(held)?.format}, Farben ${f.number(MediaFormat.KEY_COLOR_STANDARD, 0)}/$standard, ".format(java.util.Locale.GERMANY, fps) +
-                "Helligkeit ${f.number(MediaFormat.KEY_COLOR_TRANSFER, 0)}/$transfer, selbst umgerechnet ${converted()}, zehn Bit $ten"
+                "Helligkeit ${f.number(MediaFormat.KEY_COLOR_TRANSFER, 0)}/$transfer, selbst umgerechnet ${converted()}, $way"
         }
 
         private fun drop() {
