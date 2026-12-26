@@ -39,7 +39,7 @@ class MissionsTest {
     private val asked = mutableListOf<Int>()
     private val pictures = HashMap<Int, () -> Seen?>()
     private var hot = false
-    private var taken = 0L
+    private var taken = at(day)
     private fun watch() = MissionWatch(
         context, { u -> u.lastPathSegment!!.toInt().let { asked += it; (pictures[it] ?: { Seen() })() } }, { shots.toList() }, { taken }, { day }, berlin, { hot },
     )
@@ -167,6 +167,22 @@ class MissionsTest {
     }
 
     @Test
+    fun `ein altes Foto unter eigenem Namen zaehlt nicht`() = runBlocking {
+        given("hund", "turm", "uhr")
+        shots += shot(1)
+        pictures[1] = ::dog
+        taken = at(LocalDate.of(2024, 5, 13))
+        watch().look()
+        assertTrue("geteilt, aufgeraeumt oder vom alten Handy", asked.isEmpty())
+        shots += shot(2)
+        pictures[2] = ::dog
+        taken = Long.MAX_VALUE
+        val w = watch()
+        w.look()
+        assertEquals("ohne Angabe ist eine eigene Aufnahme neu", shots[1].uri, w.week.ticks["hund"]?.photo)
+    }
+
+    @Test
     fun `ist alles geschafft oder das Handy warm, ruht die Suche`() = runBlocking {
         given("hund", "turm", "uhr")
         shots += shot(1)
@@ -186,7 +202,7 @@ class MissionsTest {
         shots += listOf(shot(1), shot(2))
         val gate = CompletableDeferred<Unit>()
         var calls = 0
-        val w = MissionWatch(context, { calls++; if (calls == 2) gate.await(); Seen() }, { shots }, { 0 }, { day }, berlin, { false })
+        val w = MissionWatch(context, { calls++; if (calls == 2) gate.await(); Seen() }, { shots }, { taken }, { day }, berlin, { false })
         val job = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { w.look() }
         assertTrue(w.looking)
         job.cancelAndJoin()
@@ -204,6 +220,7 @@ class MissionsTest {
         assertEquals(3, now.toSet().size)
         assertTrue("hund" in now && "uhr" in now)
         assertEquals(now, watch().week.missions.map { it.id })
+        assertEquals("der Ersatz gilt als dran gewesen", now.toSet(), prefs.getString("past", "")!!.split(',').takeLast(3).toSet())
         assertNull(Mission.byId("gibt es nicht mehr"))
     }
 

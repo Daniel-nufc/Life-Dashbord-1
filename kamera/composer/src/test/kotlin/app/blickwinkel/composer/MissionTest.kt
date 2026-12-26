@@ -93,6 +93,22 @@ class MissionTest {
     }
 
     @Test
+    fun `auch im zweiten Jahr verschieden, nie zweimal Schnee und lange nichts doppelt`() {
+        for (start in 0L until 52L) {
+            var past = emptyList<String>()
+            val last = HashMap<String, Long>()
+            for (week in start until start + 150) {
+                // Woche 0 beginnt am 29. Dezember 1969; der Donnerstag entscheidet über den Monat
+                val now = missions(week, java.time.LocalDate.ofEpochDay(week * 7).monthValue, past.toSet())
+                assertEquals(3, now.map { it.theme }.toSet().size, "Woche $week: ${now.map { it.id }}")
+                assertTrue(now.count { it.luck } < 2, "Woche $week")
+                for (m in now) last.put(m.id, week)?.let { assertTrue(week - it >= 10, "${m.id} nach ${week - it} Wochen") }
+                past = past - now.map { it.id }.toSet() + now.map { it.id }
+            }
+        }
+    }
+
+    @Test
     fun `erst wenn alles dran war, faengt es vorn wieder an`() {
         val done = LinkedHashSet<String>()
         val usual = Mission.all.filter { 3 in it.months }
