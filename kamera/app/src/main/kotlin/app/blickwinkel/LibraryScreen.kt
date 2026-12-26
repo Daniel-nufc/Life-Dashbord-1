@@ -40,8 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -100,6 +104,16 @@ private fun DrawScope.stackMark() {
     drawRect(Soft, Offset(s * 0.3f, 0f), Size(s * 0.7f, s * 0.7f))
     drawRect(Panel, Offset(s * 0.1f, s * 0.12f), Size(s * 0.78f, s * 0.78f))
     drawRect(Yellow, Offset(0f, s * 0.24f), Size(s * 0.76f, s * 0.76f))
+}
+
+/** Ein Kästchen mit Haken, wie auf einer Liste. */
+private fun DrawScope.tickMark() {
+    val s = size.width
+    drawRect(Soft, Offset(s * 0.07f, s * 0.17f), Size(s * 0.76f, s * 0.76f), style = Stroke(s * 0.1f))
+    val tick = Path().apply { moveTo(s * 0.26f, s * 0.48f); lineTo(s * 0.46f, s * 0.7f); lineTo(s * 0.95f, s * 0.08f) }
+    // Erst breit in der Farbe der Fläche: So liegt der Haken vor dem Kästchen
+    drawPath(tick, Panel, style = Stroke(s * 0.3f))
+    drawPath(tick, Yellow, style = Stroke(s * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 /** Drei mal drei Felder, eins davon gelb. */
@@ -165,6 +179,9 @@ fun LibraryScreen(
     go: (Place) -> Unit,
     /** Ändert sich, wenn Vorschaubilder neu entstehen müssen. */
     version: Int = 0,
+    /** Stand der Aufträge in Worten. */
+    missions: String = "",
+    onMissions: () -> Unit = {},
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -183,6 +200,7 @@ fun LibraryScreen(
         // Flach gehalten, damit darunter noch viele Fotos Platz haben
         if (picked == null) {
             FlatWay("Ausflüge", "Das Beste aus einem Tag", { stackMark() }, onOutings)
+            FlatWay("Aufträge", missions, { tickMark() }, onMissions)
             if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Video, Collage", { gridMark() }) { onPicked(emptyList()) }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }

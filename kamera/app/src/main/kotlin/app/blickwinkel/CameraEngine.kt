@@ -77,6 +77,7 @@ import app.blickwinkel.composer.PeopleFinder
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.Seen
 import app.blickwinkel.composer.Session
 import app.blickwinkel.composer.Stroke
 import app.blickwinkel.composer.Suggestion
@@ -1287,6 +1288,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val at = if (near.size < 2) h.index else near[best(near.map { photos[it] })]
             photos[at] to h
         } to found.suggested
+    }
+
+    /** Was auf einem Foto zu sehen ist, für die Aufträge; null, wenn es sich nicht öffnen lässt. Ein Vorschaubild reicht nicht: Der Vogel darauf wäre nur ein Punkt. */
+    suspend fun sees(uri: Uri): Seen? = withContext(Dispatchers.Default) {
+        val composer = checkNotNull(ai()) { "Die KI fehlt" }
+        val photo = try {
+            PhotoStore.load(context, uri, 1600)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // beschädigt oder gelöscht
+            return@withContext null
+        }
+        composer.sees(PhotoStore.rgb(photo))
     }
 
     /** Welcher Teil eines Fotos in dieses Seitenverhältnis passt; ohne KI die Mitte. */
