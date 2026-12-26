@@ -62,7 +62,10 @@ class MissionStore(private val context: Context) {
         }
         val now = list(NOW).mapNotNull(Mission::byId)
         // Ein Update hat einen Auftrag gestrichen: Dann rückt ein anderer nach
-        val all = if (now.size == Mission.WEEKLY) now else (now + missions(number, month, (past + list(NOW)).toSet())).distinct().take(Mission.WEEKLY).also { a -> prefs.edit().putString(NOW, a.joinToString(",") { it.id }).apply() }
+        val all = if (now.size == Mission.WEEKLY) now else (now + missions(number, month, (past + list(NOW)).toSet())).distinct().take(Mission.WEEKLY).also { a ->
+            val ids = a.map { it.id }
+            prefs.edit().putString(NOW, ids.joinToString(",")).putString(PAST, (past - ids.toSet() + ids).joinToString(",")).apply()
+        }
         val ticks = all.mapNotNull { m -> prefs.getString(DONE + m.id, null)?.let { m.id to Tick(if (it == BY_HAND) null else Uri.parse(it)) } }.toMap()
         return MissionWeek(number, all, ticks, total())
     }
@@ -105,7 +108,7 @@ class MissionStore(private val context: Context) {
 class MissionWatch(
     private val context: Context, private val sees: suspend (Uri) -> Seen?,
     private val shots: suspend () -> List<Shot> = { Library.all(context) },
-    /** Wann ein Foto aus der Galerie aufgenommen wurde. */
+    /** Wann ein Foto aufgenommen wurde; steht es nicht darin, „jetzt“. */
     private val taken: suspend (Uri) -> Long = { u -> withContext(Dispatchers.IO) { PhotoStore.info(context, u).date.time } },
     private val today: () -> LocalDate = LocalDate::now, private val zone: ZoneId = ZoneId.systemDefault(),
     private val hot: () -> Boolean = { (context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE },
@@ -140,8 +143,10 @@ class MissionWatch(
             for (s in shots().filter { it.time >= start && it.uri.toString() !in known }.sortedByDescending { it.time }) {
                 if (week.complete || hot()) break
                 val seen = try {
-                    // Bei Geholtem zählt nicht, wann es herkam. Ohne Angabe gilt es als alt: Die Zeit ist dann „jetzt“, also später als das Holen
-                    val fresh = !s.imported || taken(s.uri) in start..s.time
+                    // Es zählt nicht, wann ein Foto herkam: Auch ein geteiltes, aufgeräumtes oder vom alten Handy kopiertes sieht aus wie gerade
+                    // aufgenommen. Fehlt die Angabe („jetzt“, also später als das Holen), gilt Geholtes als alt und eine eigene Aufnahme als neu
+                    val at = taken(s.uri)
+                    val fresh = at >= start && (!s.imported || at <= s.time)
                     if (fresh) {
                         looking = true
                         sees(s.uri)
