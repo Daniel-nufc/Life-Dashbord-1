@@ -271,7 +271,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
         }
 
         /** Je Bildpunkt und Kanal das, was meistens zu sehen ist. */
-        private fun middle(all: List<IntArray>, n: Int, only: ((Int, Int) -> Boolean)? = null): IntArray {
+        internal fun middle(all: List<IntArray>, n: Int, only: ((Int, Int) -> Boolean)? = null): IntArray {
             val step = max(1, (all.size + VOICES - 1) / VOICES)
             val some = all.indices.step(step).toList()
             val out = IntArray(n)
@@ -292,7 +292,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
         }
 
         /** Gerade durch die Punkte „hier so hell, im Hintergrund so hell“; was sich bewegt, zählt dabei nicht. */
-        private fun tune(px: IntArray, back: IntArray, tone: Tone) {
+        internal fun tune(px: IntArray, back: IntArray, tone: Tone) {
             for (c in 0..2) {
                 val shift = 16 - 8 * c
                 var a = 1f
@@ -328,7 +328,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
             }
         }
 
-        private fun tint(p: Int, from: Tone, to: Tone? = null): Int {
+        internal fun tint(p: Int, from: Tone, to: Tone? = null): Int {
             if (p == 0) return 0
             fun one(c: Int): Int {
                 val v = from.gain[c] * (p ushr (16 - 8 * c) and 255) + from.lift[c]
@@ -338,7 +338,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
         }
 
         /** Wie verschieden zwei Farben sind; Helles und Buntes zählt zusammen. */
-        private fun far(p: Int, q: Int): Float {
+        internal fun far(p: Int, q: Int): Float {
             if (p == 0 || q == 0) return 0f
             val r = (p ushr 16 and 255) - (q ushr 16 and 255)
             val g = (p ushr 8 and 255) - (q ushr 8 and 255)
@@ -714,7 +714,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
             return listOf(path[n / 2])
         }
 
-        private fun smooth(k: Float) = k.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        internal fun smooth(k: Float) = k.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
         /** Weicher Rand um die Figur, um [by] Punkte größer oder kleiner. */
         private fun soft(mask: ByteArray, w: Int, h: Int, by: Int): FloatArray {
@@ -729,9 +729,9 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
             return 255 shl 24 or (one(16) shl 16) or (one(8) shl 8) or one(0)
         }
 
-        private fun grow(m: ByteArray, w: Int, h: Int, r: Int) = spread(m, w, h, r, 1)
+        internal fun grow(m: ByteArray, w: Int, h: Int, r: Int) = spread(m, w, h, r, 1)
 
-        private fun shrink(m: ByteArray, w: Int, h: Int, r: Int) = spread(m, w, h, r, 0)
+        internal fun shrink(m: ByteArray, w: Int, h: Int, r: Int) = spread(m, w, h, r, 0)
 
         /** Dehnt alles mit dem Wert [what] um [r] Punkte aus, erst waagerecht, dann senkrecht. */
         private fun spread(m: ByteArray, w: Int, h: Int, r: Int, what: Int): ByteArray {
@@ -744,7 +744,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
         }
 
         /** Mittelwert über ein Quadrat, an Ort und Stelle. */
-        private fun blur(v: FloatArray, w: Int, h: Int, r: Int) {
+        internal fun blur(v: FloatArray, w: Int, h: Int, r: Int) {
             val line = FloatArray(max(w, h))
             fun run(start: Int, step: Int, n: Int) {
                 for (i in 0 until n) line[i] = v[start + i * step]

@@ -119,7 +119,7 @@ class ScreenshotTest {
         ui = ui.copy(view = GuideView(Phase.STEADY, Hint.WIDER, 0.6f))
         shot("2_weiter_blick")
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
-        ui = ui.copy(view = v, motif = Motif.HORIZON, place = 1 to 4, tip = Tip.TURN_TO_LIGHT)
+        ui = ui.copy(view = v, motif = Motif.HORIZON, place = 1 to 4, tip = Tip.TURN_TO_LIGHT, closer = true, wider = true)
         shot("3_fuehren")
         // Ziel außerhalb: Der Ring wartet am Rand
         ui = ui.copy(view = v.copy(x = 1.5f, y = 0.7f, hint = Hint.RIGHT))
@@ -1069,10 +1069,13 @@ class ScreenshotTest {
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<Pair<Together, List<Shot>>>()
         var moves = 0
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }) }
+        var living = 0
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }) }
         shot("22_bibliothek")
         rule.onNodeWithText("Bewegungsbild").performClick()
         assertEquals(1, moves)
+        rule.onNodeWithText("Lebendes Foto").performClick()
+        assertEquals(1, living)
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()
         for (t in Together.entries) rule.onNodeWithText(t.title).assertIsNotEnabled()
@@ -1231,6 +1234,163 @@ class ScreenshotTest {
         rule.waitUntil(5_000) { clip.closed }
     }
 
+    /** Das Foto als Film, 15 Bilder je Sekunde: Die Kamera wackelt, in der Mitte rauscht Wasser. */
+    private inner class River(val still: Boolean = false, val by: Int = 1) : Clip {
+        override val count = 48
+        override val fps = 15
+        @Volatile var closed = false
+        val big = mutableListOf<Int>()
+
+        // Erst klein, sonst flimmern feine Linien beim Wackeln
+        private val back = Bitmap.createScaledBitmap(photo, 1200, 1600, true).let { Bitmap.createScaledBitmap(it, 640, 840, true) }.let { if (by == 1) Bitmap.createScaledBitmap(it, 320, 420, true) else it }
+        fun paint(i: Int): app.blickwinkel.composer.RgbImage {
+            val b = Bitmap.createBitmap(300 * by, 400 * by, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(b)
+            c.scale(by.toFloat(), by.toFloat())
+            val dx = 3 * kotlin.math.sin(i * 0.8f)
+            c.drawBitmap(back, null, android.graphics.RectF(-10 + dx, -10f, 310 + dx, 410f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            val p = android.graphics.Paint()
+            if (!still) for (x in 0 until 26) for (y in 0 until 20) {
+                val k = (120 + 60 * kotlin.math.sin(x * 0.9f + i * 0.33f) * kotlin.math.cos(y * 1.1f - i * 0.21f) + 40 * kotlin.math.sin(y * 0.7f + x * 0.5f + i * 0.47f)).toInt()
+                p.color = Color.rgb(k / 3, k * 3 / 4, k)
+                c.drawRect(90 + 5f * x + dx, 230 + 5f * y, 95 + 5f * x + dx, 235 + 5f * y, p)
+            }
+            return app.blickwinkel.composer.RgbImage(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
+        }
+        override fun each(side: Int, all: Boolean, step: (Float, app.blickwinkel.composer.RgbImage) -> Unit) = repeat(count) { i -> check(!closed); step(i.toFloat(), paint(i).let { if (by == 1) it else it.resample(Frame.FULL, 300, 400) }) }
+        override fun some(which: Collection<Int>, side: Int, step: (Int, app.blickwinkel.composer.RgbImage) -> Unit) = which.sorted().forEach { i -> check(!closed); big += i; step(i, paint(i)) }
+        override fun close() { closed = true }
+    }
+
+    @Test
+    fun lebendesFoto() {
+        val said = mutableListOf<String>()
+        var clip = River(still = true)
+        var key by mutableStateOf(0)
+        var left = 0
+        rule.setContent {
+            BlickwinkelTheme { androidx.compose.runtime.key(key) { LivingRoute({ _, _ -> clip }, { _, t -> said += t }, android.net.Uri.parse("content://film")) { left++ } } }
+        }
+        rule.waitUntil(60_000) { said.isNotEmpty() }
+        assertTrue(said.single(), "nichts, das sich bewegt" in said.single())
+        rule.waitUntil(5_000) { clip.closed }
+        shot("88_lebend_start")
+        clip = River(by = 2)
+        key = 1
+        fun ready() = rule.waitUntil(90_000) { rule.onAllNodes(hasText("Weiter") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        assertEquals("nur das eine Bild, das steht, in voller Größe", 1, clip.big.size)
+        shot("89_lebend_bereich")
+        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        val area = rule.onNodeWithContentDescription("Vorschau zum Malen")
+        // Tippen zeigt nur, malen ändert
+        area.performTouchInput { click(Offset(width * 0.2f, height * 0.2f)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        rule.onNodeWithText("Steht").performClick()
+        area.performTouchInput {
+            down(Offset(width * 0.6f, height * 0.5f))
+            for (k in 1..12) moveTo(Offset(width * (0.6f + 0.012f * k), height * (0.5f + 0.03f * k)))
+        }
+        shot("90_lebend_malen")
+        area.performTouchInput { up() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Vorschlag").fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        rule.mainClock.advanceTimeBy(300)
+        shot("91_lebend_weniger")
+        rule.onNodeWithText("Vorschlag").performClick()
+        rule.waitForIdle()
+        ready()
+        rule.onNodeWithText("Vorschlag").assertDoesNotExist()
+        rule.onNodeWithText("Weiter").performClick()
+        rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Sekunden, läuft ohne Naht weiter", substring = true).assertExists()
+        shot("92_lebend_film")
+        rule.onNodeWithText("Hin und zurück").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Instagram").assertExists()
+        // Zurück geht es zum Malen, das Video ist noch offen
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        ready()
+        assertFalse(clip.closed)
+        rule.onNodeWithText("Anderes Video").performClick()
+        rule.onNodeWithText("Video aufnehmen").assertExists()
+        rule.waitUntil(5_000) { clip.closed }
+        assertEquals(1, said.size)
+        assertEquals(0, left)
+        app.blickwinkel.composer.LivingShot.Trouble.entries.forEach { assertTrue(it.text.count { c -> c == '.' } == 2) }
+    }
+
+    @Test
+    fun lebendesFotoAlsFilm() {
+        val clip = River(by = 2)
+        val s = app.blickwinkel.composer.LivingShot.of((0 until clip.count).map { clip.paint(it).resample(Frame.FULL, 300, 400) }, clip.fps).shot!!
+        val a = s.suggestion
+        val l = s.loop(a)
+        val (w, h) = filmSize(600, 800)
+        assertEquals(600 to 800, w to h)
+        fun big(i: Int) = s.big(i, clip.paint(s.first + i).pixels, 600, 800, w, h)
+        val base = big(s.still(a))
+        val part = a.bounds(w, h)
+        assertTrue("nur der bewegte Teil wird behalten: $part", part.width() < 0.7f * w && part.height() < 0.5f * h)
+        val stock = Stock(part, w, h)
+        for (i in l.needs) stock.put(i, big(i))
+        val film = LivingFilm(Bitmap.createBitmap(base, w, h, Bitmap.Config.ARGB_8888), a, l, s.fps, stock.open(half = false))
+        assertTrue("lang genug für Instagram: ${film.seconds}", film.seconds in 6f..10f)
+        assertEquals("nur ganze Runden", 0, (film.seconds * film.fps).toInt() % l.round)
+        val page = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        fun frame(k: Int) = IntArray(w * h).also { film.draw(android.graphics.Canvas(page), k / film.fps.toFloat()); page.getPixels(it, 0, w, 0, 0, w, h) }
+        // Punkte, um die herum der Bereich ganz zu Ende ist oder ganz zählt
+        fun around(i: Int) = ((i / w) * a.height / h to (i % w) * a.width / w).let { (y, x) -> (-1..1).flatMap { v -> (-1..1).map { u -> a.v[(y + v).coerceIn(0, a.height - 1) * a.width + (x + u).coerceIn(0, a.width - 1)] } } }
+        val fixed = base.indices.filter { around(it).all { v -> v == 0f } }
+        val moving = base.indices.filter { around(it).all { v -> v == 1f } }
+        assertTrue(fixed.size > base.size / 2 && moving.size > base.size / 20)
+        val all = (0..l.round).map(::frame)
+        for (f in all) assertTrue("draußen steht jeder Punkt genau", fixed.all { f[it] == base[it] })
+        assertTrue("eine Runde später genau dasselbe Bild", all[0].contentEquals(all[l.round]))
+        fun step(p: IntArray, q: IntArray) = moving.sumOf { kotlin.math.abs((p[it] ushr 8 and 255) - (q[it] ushr 8 and 255)) } / moving.size.toDouble()
+        val steps = (0 until l.round).map { step(all[it], all[it + 1]) }
+        val usual = steps.sorted()[steps.size / 2]
+        assertTrue("es bewegt sich: $usual", usual > 3)
+        assertTrue("Sprung ${steps.last()}, sonst $usual", steps.last() < 1.2 * usual)
+        // Drinnen ist vom stehenden Bild nichts mehr übrig: Es sieht aus wie das große Einzelbild
+        val k = (l.fade until l.round).first()
+        assertTrue(step(all[k], big(l.at(k).frame)) < 3)
+        assertEquals(1080 to 1920, filmSize(1080, 1920))
+        assertEquals(1920 to 1080, filmSize(3840, 2160))
+        assertEquals(1080 to 1440, filmSize(3000, 4000))
+        assertEquals(960 to 540, filmSize(960, 540))
+        assertEquals("vier Sekunden aus der Mitte", listOf(90, 91, 209, 120), VideoClip.fluent(300, 10_000).let { listOf(it[0], it[1], it.last(), it.size) })
+        assertEquals("60 Bilder je Sekunde: jedes zweite", listOf(180, 182, 418), VideoClip.fluent(600, 10_000).let { listOf(it[0], it[1], it.last()) })
+        assertEquals((0 until 60).toList(), VideoClip.fluent(60, 2_000))
+        assertTrue(VideoClip.fluent(1, 40) == listOf(0))
+    }
+
+    private fun waysFit(scale: Float) {
+        rule.show {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
+                LibraryScreen(emptyList(), { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1 von 3")
+            }
+        }
+        for (word in listOf("Bewegungsbild", "Lebendes Foto")) {
+            val all = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(all) }
+            val t = all.single()
+            assertTrue("$word: ${t.size.width} breit, gebraucht ${t.multiParagraph.intrinsics.maxIntrinsicWidth}", t.size.width >= t.multiParagraph.intrinsics.maxIntrinsicWidth - 1 && t.getLineEnd(0) == word.length)
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w384dp-h832dp-xxhdpi")
+    fun wegeSindGanzZuLesen() {
+        waysFit(1.5f)
+        shot("93_wege_384")
+    }
+
+    @Test
+    fun wegeSindGanzZuLesenSchmal() = waysFit(1f)
+
     @Test
     fun goldenesLicht() {
         val berlin = City.pick(null, java.time.ZoneId.of("Europe/Berlin"))
@@ -1288,7 +1448,7 @@ class ScreenshotTest {
         var onward by mutableStateOf(false)
         rule.show {
             when (page) {
-                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", { page = 1 }, {}, { page = 2 }, {})
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, { page = 1 }, {}, { page = 2 }, {})
                 1 -> IntroScreen("Verstanden") { page = 0 }
                 else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
             }

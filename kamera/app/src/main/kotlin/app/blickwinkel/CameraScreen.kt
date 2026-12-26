@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -97,6 +99,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -157,6 +160,9 @@ data class CameraUi(
     val timer: Int = 0,
     val count: Int = 0,
     val wish: Wish = Wish.ALL,
+    /** Der Vorschlag ist auch enger oder mit mehr drumherum zu haben. */
+    val closer: Boolean = false,
+    val wider: Boolean = false,
 )
 
 enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTLINE("Umriss") }
@@ -184,6 +190,8 @@ data class ProLimits(val iso: ClosedFloatingPointRange<Float>? = null, val time:
 class CameraActions(
     val shoot: () -> Unit = {},
     val next: () -> Unit = {},
+    /** Den Vorschlag enger (true) oder mit mehr drumherum. */
+    val size: (Boolean) -> Unit = {},
     val zoom: (Float) -> Unit = {},
     val flash: () -> Unit = {},
     val focus: (Float, Float) -> Unit = { _, _ -> },
@@ -735,15 +743,26 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
             }
         }
         val place = ui.place
-        if (place != null && ui.view.phase == Phase.GUIDING) Row(
-            Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 48.dp).clip(Corner).background(Ink.copy(alpha = 0.72f)).clickable(onClick = actions.next).padding(horizontal = 14.dp),
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-            Text("Anderer Vorschlag", style = Label)
-            Text("${place.first}/${place.second}", color = Yellow, style = Label)
+        // Bricht bei großer Schrift um, statt dass sich die Knöpfe überdecken
+        if (ui.view.phase == Phase.GUIDING) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (ui.closer) Over({ actions.size(true) }) { Text("Näher", style = Label) }
+                if (ui.wider) Over({ actions.size(false) }) { Text("Weiter weg", style = Label) }
+            }
+            if (place != null) Over(actions.next) {
+                Text("Anderer Vorschlag", style = Label)
+                Text("${place.first}/${place.second}", color = Yellow, style = Label)
+            }
         }
     }
 }
+
+/** Knopf mitten auf dem Sucherbild. */
+@Composable
+private fun Over(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.heightIn(min = 48.dp).clip(Corner).background(Ink.copy(alpha = 0.72f)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+    Arrangement.spacedBy(8.dp), Alignment.CenterVertically, content,
+)
 
 /** Aus einer Wischbewegung wird ein Rahmen im Fotoformat; zu kleine Rahmen zählen nicht. */
 internal fun drawnFrame(a: Offset, b: Offset, w: Float, h: Float): Frame? {

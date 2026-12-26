@@ -17,7 +17,7 @@ internal class Drift(val a: Float = 0f, val b: Float = 0f, val x: Float = 0f, va
  *
  * Erst alle Bilder klein ([of]), das gibt die Lage und eine Vorschau. Danach jedes noch einmal groß durch [Stack].
  */
-class LongShot private constructor(private val small: List<RgbImage>, private val drifts: List<Drift?>) {
+class LongShot private constructor(private val small: List<RgbImage>, internal val drifts: List<Drift?>) {
     enum class Kind { SOFT, LIGHTS, EMPTY }
 
     val width = small[0].width

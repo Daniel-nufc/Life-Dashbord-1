@@ -44,6 +44,9 @@ data class Suggestion(
     val size: Float = 0f,
     /** Danach entscheidet die Endrunde, siehe [Composer.ranks]. Nur innerhalb einer Suche vergleichbar, [score] gilt überall. */
     val rank: Float = score,
+    /** Dasselbe enger gefasst und dasselbe mit mehr drumherum, falls die Endrunde etwas Brauchbares hatte. Sie selbst haben keine weiteren. */
+    val closer: Suggestion? = null,
+    val wider: Suggestion? = null,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in SCENERY
@@ -97,7 +100,8 @@ enum class Wish {
  * 2. Für jedes Motiv und für die ganze Szene Ausschnitte bilden und nach Fotoregeln vorsortieren
  * 3. Zwei KIs vergeben Noten: Ist es gut gestaltet, und würde man es posten? Sie entscheiden hauptsächlich
  */
-class Composer(private val models: Models) {
+/** [near]: wie nah es jemand mag, siehe [Habit]; 0 = keine Vorliebe. */
+class Composer(private val models: Models, private val near: () -> Float = { 0f }) {
 
     /** Ergebnis einer Suche. [far] rechnet den Fernblick erst auf Wunsch: Er steht nie vorn, also muss niemand auf ihn warten. */
     class Search(val list: List<Suggestion>, /** false = nichts Gewünschtes im Bild, [list] zeigt das Übliche. */ val granted: Boolean, private val further: () -> Suggestion?) {
@@ -197,10 +201,10 @@ class Composer(private val models: Models) {
     private fun inLight(img: RgbImage, clear: RgbImage, segments: IntArray, found: List<Suggestion>): List<Suggestion> {
         if (clear === img || found.isEmpty()) return found
         val real = plain(img, segments)
-        return found.map {
-            // Aufgehellt sieht angeleuchteter Nachthimmel aus wie Abendrot
-            it.copy(exposure = real.exposureFor(it.frame), motif = if (it.motif == Motif.SUNSET) real.motifOf(it.frame) else it.motif)
-        }
+        // Aufgehellt sieht angeleuchteter Nachthimmel aus wie Abendrot
+        fun truly(s: Suggestion): Suggestion =
+            s.copy(exposure = real.exposureFor(s.frame), motif = if (s.motif == Motif.SUNSET) real.motifOf(s.frame) else s.motif, closer = s.closer?.let(::truly), wider = s.wider?.let(::truly))
+        return found.map(::truly)
     }
 
     /** Nur Licht und Himmel, ohne Motive. */
@@ -280,7 +284,8 @@ class Composer(private val models: Models) {
         if (field.isEmpty()) return emptyList()
         // Die Gestaltungs-KI ist mit Abstand die langsamste und verschiebt nur noch wenig: Sie sieht nur, wer ohne sie vorn liegt
         val before = ranks(img, scene, format, field)
-        val ranked = field.indices.sortedByDescending { before[it] }
+        val reach = near()
+        val ranked = field.indices.sortedByDescending { before[it] - reach * ln(field[it].frame.width) }
         // Zuerst verschiedene, sonst fehlen nachher die weiteren Vorschläge
         val varied = mutableListOf<Int>()
         for (i in ranked) if (varied.none { field[it].frame.overlap(field[i].frame) > VARIED }) varied += i
@@ -297,12 +302,13 @@ class Composer(private val models: Models) {
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
             ) to c.subject
-        }.filter { good(it.first) }.sortedByDescending { it.first.rank }.let(::preferLife)
+        }.filter { good(it.first) }.sortedByDescending { it.first.rank - reach * ln(it.first.frame.width) }.let(::preferLife)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val views = finalists.associate { it.frame to it.impression }
         val seen = mutableListOf<Impression>()
         val out = mutableListOf<Pair<Suggestion, Subject?>>()
+        val rough = mutableListOf<Pair<Suggestion, Subject?>>()
         for (b in best) {
             if (out.any { same(it, b) }) continue
             // Dasselbe Feld ein Stück weiter links ist auch dasselbe Foto
@@ -322,6 +328,7 @@ class Composer(private val models: Models) {
                 n.copy(first = n.first.copy(frame = f)).takeIf { torn(format.crop(f), scene.writing) < TEAR && crowned(f, scene, format) == null && out.none { o -> same(o, it) } }
             } ?: continue
             out += whole
+            rough += b
             seen += impression!!
             if (out.size == count) break
         }
@@ -339,7 +346,15 @@ class Composer(private val models: Models) {
             val moved = o.copy(first = o.first.copy(frame = g))
             if (out.withIndex().none { (j, other) -> if (j < i) same(other, moved) else j > i && same(moved, other) }) out[i] = moved
         }
-        return out.map { (s, subject) -> finished(img, s, subject, format) }
+        return out.mapIndexed { i, (s, subject) ->
+            // Der Vorschlag selbst vor dem Feinschliff ist nichts Neues
+            fun other(size: ClosedFloatingPointRange<Float>) = best.firstOrNull { b ->
+                val f = b.first.frame
+                val c = format.crop(f)
+                b !== rough[i] && f.width / s.frame.width in size && f.nested(s.frame) > WITHIN && fits(f) && crowned(f, scene, format) == null && torn(c, scene.writing) < TEAR && halved(c, scene.people) < TEAR
+            }?.let { (o, about) -> finished(img, o, about, format) }
+            finished(img, s, subject, format).copy(closer = other(0f..CLOSER_BY), wider = other(WIDER_BY..100f))
+        }
     }
 
     private fun finished(img: RgbImage, s: Suggestion, subject: Subject?, format: Format): Suggestion {
@@ -1157,6 +1172,11 @@ class Composer(private val models: Models) {
 
         /** Ab hier zeigen zwei Rahmen dieselbe Stelle. */
         const val SAME_PLACE = 0.45f
+
+        /** Ab hier ist ein Ausschnitt deutlich enger oder weiter als der gezeigte, und so viel müssen beide gemeinsam haben. */
+        const val CLOSER_BY = 0.88f
+        const val WIDER_BY = 1.14f
+        const val WITHIN = 0.7f
 
         /** Ab hier wirken zwei Ausschnitte wie dasselbe Foto, auch von verschiedenen Stellen. */
         const val TWIN = 0.93f

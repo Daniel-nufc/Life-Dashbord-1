@@ -26,12 +26,15 @@ interface Clip : Closeable {
     /** Nur die Bilder [which] aus [each], der Reihe nach. */
     fun some(which: Collection<Int>, side: Int, step: (Int, RgbImage) -> Unit) = each(side) { i, b -> if (i.roundToInt() in which) step(i.roundToInt(), b) }
 
+    /** So viele von [count] gehören zu einer Sekunde. */
+    val fps: Int get() = 30
+
     /** Das Video ist länger, nur ein Stück aus der Mitte zählt. */
     val cut: Boolean get() = false
 }
 
-/** Nimmt höchstens zehn Sekunden aus der Mitte des Videos, gleichmäßig verteilt. */
-class VideoClip(context: Context, uri: Uri) : Clip {
+/** Nimmt höchstens zehn Sekunden aus der Mitte des Videos, gleichmäßig verteilt. [fluent]: lieber ein kürzeres Stück, dafür flüssig, etwa 30 Bilder je Sekunde. */
+class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
     private val video = MediaMetadataRetriever()
     private val picked: List<Int>
     private val every: Int
@@ -40,6 +43,7 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     private val batch: Int
     private val counted: Boolean
     override val cut: Boolean
+    override val fps: Int
 
     /** Bilder, die das Video verspricht, aber nicht hat, und welches davor stattdessen gilt. */
     private val holes = HashMap<Int, Int>()
@@ -57,8 +61,10 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             cut = millis > 11_000
             // Nicht jedes Video verrät, wie viele Bilder es hat; dann wird nach der Zeit gesucht
             counted = frames > 0
-            picked = pick(if (counted) frames else (millis * GUESSED_FPS / 1000).toInt().coerceAtLeast(1), millis)
+            val all = if (counted) frames else (millis * GUESSED_FPS / 1000).toInt().coerceAtLeast(1)
+            picked = if (fluent) fluent(all, millis) else pick(all, millis)
             every = if (picked.size > 1) picked[1] - picked[0] else 1
+            fps = (all * 1000f / millis / every).roundToInt().coerceIn(5, 60)
             turn = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt()
             rawWide = w > h
             // Rückt der Reihe nach vor, das ist viel schneller, als jedes Bild einzeln anzuspringen; so viele passen gut in den Speicher
@@ -125,6 +131,14 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             val start = (frames - use) / 2
             val step = (use + LongShot.MOST - 1) / LongShot.MOST
             return (0 until use step step).map { start + it }
+        }
+
+        /** Etwa 30 je Sekunde, aus der Mitte, höchstens [LongShot.MOST] Stück. */
+        internal fun fluent(frames: Int, millis: Long): List<Int> {
+            val step = (frames * 1000f / millis / 30).roundToInt().coerceAtLeast(1)
+            val n = min(LongShot.MOST, (frames + step - 1) / step)
+            val start = (frames - (n - 1) * step - 1) / 2
+            return (0 until n).map { start + it * step }
         }
     }
 }

@@ -186,7 +186,7 @@ class TogetherTest {
                 2 -> CameraScreen(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f), CameraActions(gold = { "In 2 Std 10 Min, ab 14:43" })) { Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 3 -> SortScreen(SortUi(Gallery.Access.ALL, rest = List(5) { media }, total = 4210), { photo }, { false }, SortActions())
                 4 -> TrashScreen(List(5) { Gallery.Gone(Uri.parse("content://t/$it"), 4_100_000, 1) }, { small }, {}, {}, {})
-                5 -> SettingsScreen(true, {}, app.blickwinkel.composer.Grid.GOLDEN, {}, false, {}, "3.8", null, {}, {}, {}, {})
+                5 -> SettingsScreen(true, {}, app.blickwinkel.composer.Grid.GOLDEN, {}, false, {}, "3.8", null, app.blickwinkel.composer.Reach.EVEN, {}, app.blickwinkel.composer.Habit(), {}, {}, {}, {}, {})
                 else -> PostScreen(List(3) { small }, listOf(0.5f, null, null), PostShape.TALL, listOf(Look.AUTO to 0.9f, Look.KINO to 0.8f), null, false, null, { _, _ -> }, {}, {}, {}, {}, {}, {}, {})
             }
         }

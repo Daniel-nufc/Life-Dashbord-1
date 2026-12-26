@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Grid
+import app.blickwinkel.composer.Habit
+import app.blickwinkel.composer.Reach
 
 /** Kopf einer Unterseite mit Weg zurück. */
 @Composable
@@ -61,6 +63,7 @@ private fun Entry(title: String, text: String, onClick: () -> Unit) = Column(Mod
 @Composable
 fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
+    reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit,
     onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
@@ -71,6 +74,15 @@ fun SettingsScreen(
                 Text("Die Suche startet, sobald du das Handy ruhig hältst. Aus: nur, wenn du auf „Suchen“ tippst.", Modifier.padding(top = 2.dp))
             }
             Switch(auto, null, colors = SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = Yellow, uncheckedThumbColor = Soft, uncheckedTrackColor = Panel, uncheckedBorderColor = Edge))
+        }
+        Line()
+        Column(Modifier.padding(vertical = 14.dp)) {
+            Text("Wie nah ran", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)
+            if (reach == Reach.LEARN) Text(Likes.summary(habit), Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp))
+            OptionRow(Modifier.padding(top = 10.dp)) {
+                Reach.entries.forEach { r -> Option(r.title, r == reach) { onReach(r) } }
+                if (reach == Reach.LEARN && habit.count > 0) Option("Vergessen", false, onClick = onForget)
+            }
         }
         Line()
         Column(Modifier.padding(vertical = 14.dp)) {

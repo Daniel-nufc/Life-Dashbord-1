@@ -300,9 +300,20 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Welcher Vorschlag von wie vielen gerade zu sehen ist; null, wenn es nur einen gibt. */
     val place get() = if (suggestions.size > 1) suggestionIndex + 1 to suggestions.size else null
 
+    /** Statt des Vorschlags selbst gerade zu sehen: der engere oder der weitere. */
+    private var variant by mutableStateOf<Suggestion?>(null)
+
+    /** Was aus dieser Suche schon zu sehen war; daraus lernt [Likes], sobald eins davon fotografiert ist. */
+    private val viewed = mutableListOf<Suggestion>()
+
+    /** Wohin es von hier aus näher heran und weiter weg geht. */
+    val tighter get() = suggestions.getOrNull(suggestionIndex)?.let { s -> if (variant == null || variant === s) s.closer else s.takeIf { variant === it.wider } }
+    val looser get() = suggestions.getOrNull(suggestionIndex)?.let { s -> if (variant == null || variant === s) s.wider else s.takeIf { variant === it.closer } }
+
     init {
         scope.launch(Dispatchers.Default) {
             try {
+                Likes.apply(context)
                 composer = Brain.load(files)
             } catch (e: CancellationException) {
                 throw e
@@ -1033,11 +1044,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** [other]: was der normale Blick vorher gefunden hatte. Sein bester Fund kommt als weiterer Vorschlag dazu. */
     private fun offer(f: Found, other: Found? = null) {
         insisted = false
-        val before = other?.takeIf { it !== f }?.let { o -> guide.carry(o.best.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { o.best.copy(frame = it) } }
+        val before = other?.takeIf { it !== f }?.let { o -> guide.carry(o.best.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { o.best.copy(frame = it, closer = null, wider = null, rank = Float.NaN) } }
         suggestions = f.list + listOfNotNull(before?.takeIf { b -> f.list.none { it.frame.overlap(b.frame) > 0.4f } })
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0
+        variant = null
+        viewed.clear()
         seenUpTo = 0
         show(f.best, f.pose, f.zoom)
         (f.takeIf { it.search != null } ?: other)?.let(::lookFar)
@@ -1102,6 +1115,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
+        viewed += s
         motif = s.motif
         motifName = s.name
         lines = s.lines
@@ -1121,8 +1135,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = suggestionPose ?: return
         if (suggestions.isEmpty()) return
         suggestionIndex = (suggestionIndex + 1) % suggestions.size
+        variant = null
         seenUpTo = maxOf(seenUpTo, suggestionIndex)
         show(suggestions[suggestionIndex], r, suggestionZoom)
+    }
+
+    /** Denselben Vorschlag enger ([nearer]) oder mit mehr drumherum. */
+    fun changeSize(nearer: Boolean) {
+        val r = suggestionPose ?: return
+        val to = (if (nearer) tighter else looser) ?: return
+        variant = to
+        show(to, r, suggestionZoom)
     }
 
     /** Selbst gezogener Rahmen (Anteile des Vorschaubilds). */
@@ -1482,6 +1505,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val format = format
         val lens = guide.lens
         val subject = motif
+        val taken = (variant ?: suggestions.getOrNull(suggestionIndex))?.takeIf { view.phase == Phase.READY && template == null }
+        val seen = viewed.toList()
         val how = when {
             template != null -> "mit Vorbild"
             view.phase != Phase.READY && view.phase != Phase.GUIDING -> "frei, Zoom %.1f".format(Locale.GERMANY, zoom)
@@ -1495,6 +1520,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             r?.let { Tilt.of(it, lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
             if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
             template?.let { Library.saveTemplate(context, uri, it.id, flipped) }
+            taken?.let { Likes.learn(context, it, seen) }
             r?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
             journal.add(Journal.SHOT, how)
             lastPhoto = uri

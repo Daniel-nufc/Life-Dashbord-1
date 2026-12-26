@@ -23,20 +23,25 @@ import kotlinx.coroutines.withContext
 abstract class Film {
     abstract val seconds: Float
 
-    /** Zeichnet den Augenblick [t] (Sekunden) auf [WIDTH] mal [HEIGHT]. Vorschau und Video benutzen dieselben Stifte, darum immer nur einer. */
+    /** Größe in Punkten, gerade Zahlen, und Bilder je Sekunde. */
+    open val width get() = WIDTH
+    open val height get() = HEIGHT
+    open val fps get() = FPS
+
+    /** Zeichnet den Augenblick [t] (Sekunden) auf [width] mal [height]. Vorschau und Video benutzen dieselben Stifte, darum immer nur einer. */
     abstract fun draw(c: Canvas, t: Float)
 
     /** Rechnet das Video Bild für Bild. [progress]: 0 bis 1. */
     suspend fun write(file: File, progress: (Float) -> Unit) = withContext(Dispatchers.Default) {
-        val frames = (seconds * FPS).roundToInt()
+        val frames = (seconds * fps).roundToInt()
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         var muxer: MediaMuxer? = null
         try {
             codec.configure(
-                MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
+                MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
                     setInteger(MediaFormat.KEY_BIT_RATE, 12_000_000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
@@ -48,9 +53,9 @@ abstract class Film {
             val out = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
             val info = MediaCodec.BufferInfo()
             var track = -1
-            val page = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            val page = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(page)
-            val pixels = IntArray(WIDTH * HEIGHT)
+            val pixels = IntArray(width * height)
             var sent = 0
             var ended = false
             var idle = 0
@@ -62,11 +67,11 @@ abstract class Film {
                     val i = codec.dequeueInputBuffer(10_000)
                     if (i >= 0) {
                         idle = 0
-                        val time = sent * 1_000_000L / FPS
+                        val time = sent * 1_000_000L / fps
                         if (sent == frames) codec.queueInputBuffer(i, 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         else {
-                            draw(canvas, sent / FPS.toFloat())
-                            page.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
+                            draw(canvas, sent / fps.toFloat())
+                            page.getPixels(pixels, 0, width, 0, 0, width, height)
                             yuv(pixels, checkNotNull(codec.getInputImage(i)))
                             codec.queueInputBuffer(i, 0, codec.getInputBuffer(i)!!.capacity(), time, 0)
                             progress(sent / frames.toFloat())
@@ -102,18 +107,18 @@ abstract class Film {
         val y = yp.buffer
         val u = up.buffer
         val v = vp.buffer
-        val row = ByteArray(max(yp.rowStride, WIDTH * yp.pixelStride))
-        for (j in 0 until HEIGHT) {
-            for (i in 0 until WIDTH) row[i * yp.pixelStride] = luma(px[j * WIDTH + i])
+        val row = ByteArray(max(yp.rowStride, width * yp.pixelStride))
+        for (j in 0 until height) {
+            for (i in 0 until width) row[i * yp.pixelStride] = luma(px[j * width + i])
             y.position(j * yp.rowStride)
-            y.put(row, 0, (WIDTH - 1) * yp.pixelStride + 1)
+            y.put(row, 0, (width - 1) * yp.pixelStride + 1)
         }
-        for (j in 0 until HEIGHT / 2) for (i in 0 until WIDTH / 2) {
-            val o = 2 * j * WIDTH + 2 * i
+        for (j in 0 until height / 2) for (i in 0 until width / 2) {
+            val o = 2 * j * width + 2 * i
             val a = px[o]
             val b = px[o + 1]
-            val c = px[o + WIDTH]
-            val d = px[o + WIDTH + 1]
+            val c = px[o + width]
+            val d = px[o + width + 1]
             val r = (a shr 16 and 255) + (b shr 16 and 255) + (c shr 16 and 255) + (d shr 16 and 255)
             val g = (a shr 8 and 255) + (b shr 8 and 255) + (c shr 8 and 255) + (d shr 8 and 255)
             val l = (a and 255) + (b and 255) + (c and 255) + (d and 255)

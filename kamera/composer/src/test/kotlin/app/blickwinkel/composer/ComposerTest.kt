@@ -217,6 +217,31 @@ class ComposerTest {
     }
 
     @Test
+    fun `wer es näher mag, bekommt keinen weiteren Rahmen und umgekehrt`() = loadModels().use { m ->
+        var reach = 0f
+        val c = Composer(m) { reach }
+        fun widest() = c.suggest(cliff(), count = 1).first().frame.width
+        val even = widest()
+        reach = 8f
+        val near = widest()
+        reach = -6f
+        val wide = widest()
+        assertTrue(near <= even && even <= wide && near < wide, "$near $even $wide")
+    }
+
+    @Test
+    fun `näher und weiter weg zeigen dieselbe Stelle, nur enger oder mit mehr drumherum`() = loadModels().use { m ->
+        var closer = 0
+        for (wish in listOf(Wish.ALL, Wish.WIDE, Wish.DETAIL)) for (s in Composer(m).search(cliff(), wish = wish).list) {
+            s.closer?.let { closer++; assertTrue(it.frame.width < 0.9f * s.frame.width && it.frame.nested(s.frame) > 0.7f, "$wish: ${s.frame} -> ${it.frame}") }
+            s.wider?.let { assertTrue(it.frame.width > 1.1f * s.frame.width && it.frame.nested(s.frame) > 0.7f, "$wish: ${s.frame} -> ${it.frame}") }
+            // Wer sich Details oder Weite wünscht, bekommt auch hier nichts anderes
+            for (o in listOfNotNull(s.closer, s.wider)) assertTrue(if (wish == Wish.WIDE) o.frame.width >= 0.6f else if (wish == Wish.DETAIL) o.frame.width <= 0.5f else true, "$wish: ${o.frame}")
+        }
+        assertTrue(closer > 0, "nie geht es näher")
+    }
+
+    @Test
     fun `das Ausschnitt-Netz mag das Motiv ganz im Bild`() = loadModels().use { m ->
         val img = RgbImage(300, 400, IntArray(300 * 400) { i ->
             val x = i % 300 - 150

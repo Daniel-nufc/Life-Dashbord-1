@@ -333,7 +333,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
 | `pick.bin` | wie `taste.bin`, aber gelernt an der Frage „Welcher Ausschnitt ist der beste **dieser** Szene?“, siehe 4.1 | eigen |
 | `fit.onnx` | wie `place.onnx`, weiter gelernt für den Feinschliff, siehe 4.2 | eigen |
-| `place.onnx` | drei kleine Netze (zusammen 0,6 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
+| `place.onnx` | drei kleine Netze (zusammen 0,3 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
@@ -346,6 +346,8 @@ export BLICKWINKEL_KEYSTORE_PATH=/pfad/blickwinkel-release.jks BLICKWINKEL_KEYST
 ```
 Seit 4.1 lässt R8 beim Bauen weg, was niemand benutzt (`app/proguard-rules.pro`): 40 MB weniger. Namen bleiben lesbar, `ai.onnxruntime` muss ganz bleiben.
 `-Pabi=x86_64` baut die App für den Emulator im Rechner; ohne KVM braucht eine Suche dort viele Minuten, zum Ansehen der Oberfläche reicht er.
+Seit 4.3 liegen die großen Gewichte von zwölf Netzen als float16 in der Datei, dahinter je ein `Cast` zurück auf float32 (siehe 4.3). Wer ein Netz neu lernt, macht das wieder so.
+
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
 ## Umfang (seit 0.3, Vorbild: Funktionsliste der iPhone-App „Framed“ 2.0.1)
@@ -465,6 +467,15 @@ Von einem Bewerter, linke und rechte Fassung gemischt. Ganz blind ist das hier n
 - **`fit.onnx`** ist `place.onnx`, an diesen Szenen weiter gelernt. Dazu kommen Zuschnitt-Netz, Geschmack, Regeln und drei einfache Größen: Wie viel vom Interessanten ist drin, wie weit wird geschoben, wird ein anderes Motiv halbiert (`FIT_…` in `Composer.polish`). Er vergleicht rund 340 Fassungen, der Geschmack sieht nur die besten 16.
 - **Schlussprobe** mit der ganzen Suche an 122 frischen Szenen, blind, jedes Paar von zwei Bewertern: 27 fast gleich, 95 anders, davon **51 besser, 26 schlechter, 18 gleich**. Note 3,34 statt 3,16.
 - **Suche schneller:** `place` benotete jede Stelle im Raster und brauchte dafür ein Fünftel der ganzen Suche, dadurch war 4.1 langsamer als 4.0 (die Angabe „Schneller“ bei 4.1 stimmt nur für die Gestaltungs-KI allein). Jetzt schaut es erst auf jede zweite Stelle und dann nur rund um die besten genauer. In 62 Szenen blieb der erste Vorschlag 56-mal gleich oder fast gleich, die übrigen sechs waren im Ganzen gleich gut.
+
+### 4.3: „Näher“ und „Weiter weg“, und was nichts gebracht hat
+
+Neue Notensammlung: 238 gewöhnliche Szenen (PD12M), je neun Ausschnitte **aus der Endrunde**, von Agenten benotet (38 Szenen doppelt, Übereinstimmung 0,84). Die App wählt im Schnitt 3,60, der beste der neun hat 4,05. Alles Folgende ist daran gemessen.
+
+- **Näher / Weiter weg:** Beim Führen holt ein Tipp denselben Vorschlag enger oder mit mehr drumherum. Das ist kein bloßes Zoomen, sondern der beste passende Ausschnitt aus der Endrunde, kostet also keine Rechenzeit. Blind an 56 Szenen (zwei Runden, je zwei Bewerter): Einen engeren gibt es in drei von vier Vorschlägen, einen weiteren in jedem zweiten. Im Schnitt sind sie schwächer als der gezeigte, aber in **knapp einem Drittel der Szenen ist einer davon besser**. Nimmt man immer den besten der drei, steigt die Note um 0,13, und starke Fotos (ab 4) werden 24 statt 17. Den Nachbarn auch noch den Feinschliff zu geben, änderte nichts.
+- **Verworfen, erst schleifen, dann wählen:** An 113 Szenen sah es gut aus (24 besser, 16 schlechter), an 337 weiteren nicht mehr: 125 verschieden, davon 48 besser, 52 schlechter, 25 gleich.
+- **Verworfen, Endrunde neu lernen:** Gewichte neu bestimmt, `pick` und `place` mit den neuen Noten weiter gelernt, `fit` als Stimme dazu, Vorteil für Enges, Abzug für halbe Motive, jeden Finalisten auch gespiegelt, enger und weiter ansehen. Der größte Gewinn war 0,04, das meiste lag unter 0,02. Mit dem, was die Netze heute sehen, ist die Endrunde ausgereizt.
+- **App 40 MB kleiner:** Zwölf Netze speichern ihre Gewichte mit halber Genauigkeit und wandeln sie beim Laden um. Gerechnet wird wie vorher, das Laden dauert gleich lang. In 21 von 23 Szenen blieb der erste Vorschlag gleich, die zwei anderen waren Gleichstände. `spot`, `depth` und `taste` bleiben, wie sie sind: Sie rechnen mit 8 Bit, dort kippt schon die kleinste Änderung Rundungen, und neun von 23 Szenen bekamen einen anderen Vorschlag.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.

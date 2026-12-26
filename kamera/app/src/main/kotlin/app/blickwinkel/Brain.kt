@@ -18,9 +18,13 @@ object Brain {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loading: Deferred<Composer>? = null
 
+    /** Wie nah es jemand mag, siehe [Likes]. */
+    @Volatile
+    var near = 0f
+
     /** Lädt sie beim ersten Mal; alle anderen warten mit. Nach einem Fehler gibt es beim nächsten Aufruf einen neuen Versuch. */
     @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun load(files: ModelFiles): Composer = synchronized(this) {
-        loading?.takeUnless { it.isCompleted && it.getCompletionExceptionOrNull() != null } ?: scope.async { Composer(Models(files)) }.also { loading = it }
+        loading?.takeUnless { it.isCompleted && it.getCompletionExceptionOrNull() != null } ?: scope.async { Composer(Models(files)) { near } }.also { loading = it }
     }.await()
 }

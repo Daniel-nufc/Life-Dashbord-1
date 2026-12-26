@@ -125,6 +125,14 @@ private fun DrawScope.leapMark() {
     listOf(0.12f to 0.78f, 0.36f to 0.34f, 0.8f to 0.42f).forEachIndexed { i, (x, y) -> drawCircle(if (i == 2) Yellow else Soft, s * (0.11f + 0.04f * i), Offset(s * x, s * y)) }
 }
 
+/** Ein Foto, darin eine gelbe Welle. */
+private fun DrawScope.waveMark() {
+    val s = size.width
+    drawRect(Soft, Offset(s * 0.06f, s * 0.12f), Size(s * 0.88f, s * 0.76f), style = Stroke(s * 0.1f))
+    val wave = Path().apply { moveTo(s * 0.2f, s * 0.56f); quadraticTo(s * 0.35f, s * 0.3f, s * 0.5f, s * 0.5f); quadraticTo(s * 0.65f, s * 0.7f, s * 0.8f, s * 0.44f) }
+    drawPath(wave, Yellow, style = Stroke(s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
 /** Drei mal drei Felder, eins davon gelb. */
 private fun DrawScope.gridMark() {
     val gap = size.width * 0.08f
@@ -192,6 +200,7 @@ fun LibraryScreen(
     missions: String = "",
     onMissions: () -> Unit = {},
     onMoves: () -> Unit = {},
+    onLiving: () -> Unit = {},
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -213,7 +222,13 @@ fun LibraryScreen(
                 FlatWay("Ausflüge", null, { stackMark() }, Modifier.weight(1f), onOutings)
                 FlatWay("Aufträge", missions, { tickMark() }, Modifier.weight(1f), onMissions)
             }
-            FlatWay("Bewegungsbild", "Der ganze Sprung", { leapMark() }, onMoves)
+            // Beide Wörter müssen auch auf schmalen Handys und bei großer Schrift ganz zu lesen sein
+            Tight {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+                    FlatWay("Bewegungsbild", null, { leapMark() }, Modifier.weight(1f), onMoves)
+                    FlatWay("Lebendes Foto", null, { waveMark() }, Modifier.weight(1f), onLiving)
+                }
+            }
             if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Feed, …", { gridMark() }) { onPicked(emptyList()) }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }

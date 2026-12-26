@@ -23,7 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -58,16 +58,16 @@ fun FilmScreen(
     val playing = film != null && part == null && start == 0f
     LaunchedEffect(film, playing) {
         if (film == null || !playing) return@LaunchedEffect
-        val begin = withFrameNanos { it }
-        while (true) withFrameNanos { time = ((it - begin) / 1e9f) % (film.seconds + pause) }
+        val begin = withInfiniteAnimationFrameNanos { it }
+        while (true) withInfiniteAnimationFrameNanos { time = ((it - begin) / 1e9f) % (film.seconds + pause) }
     }
     // Was darunter liegt, soll keine Berührungen bekommen
     Column(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()) {
         BackHead(title, onBack)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
             if (film == null) CircularProgressIndicator(color = Yellow)
-            else Canvas(Modifier.aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).clipToBounds().semantics { contentDescription = "Vorschau des Videos" }) {
-                scale(size.width / Film.WIDTH, size.height / Film.HEIGHT, androidx.compose.ui.geometry.Offset.Zero) { drawIntoCanvas { film.draw(it.nativeCanvas, time) } }
+            else Canvas(Modifier.aspectRatio(film.width / film.height.toFloat(), matchHeightConstraintsFirst = true).clipToBounds().semantics { contentDescription = "Vorschau des Videos" }) {
+                scale(size.width / film.width, size.height / film.height, androidx.compose.ui.geometry.Offset.Zero) { drawIntoCanvas { film.draw(it.nativeCanvas, time) } }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {

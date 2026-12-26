@@ -198,6 +198,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var long by rememberSaveable { mutableStateOf(false) }
     // Und für „Bewegungsbild“
     var moves by rememberSaveable { mutableStateOf(false) }
+    // Und für „Lebendes Foto“
+    var living by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(engine) { onDispose { engine.close() } }
     LaunchedEffect(engine.message) {
@@ -334,6 +336,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             page = null
             long = false
             moves = false
+            living = false
             digging = false
             trips = false
             tasks = false
@@ -344,6 +347,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             page = null
             long = false
             moves = false
+            living = false
             digging = false
             trips = false
             tasks = false
@@ -432,12 +436,20 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         }) { moves = false }
         return
     }
+    if (living) {
+        BackHandler { living = false }
+        LivingRoute { living = false }
+        return
+    }
     when (page) {
         Page.SETTINGS -> {
             BackHandler { page = null }
             val journal = remember { Journal(context) }
+            var reach by remember { mutableStateOf(Likes.reach(context)) }
+            var habit by remember { mutableStateOf(Likes.habit(context)) }
             SettingsScreen(
                 engine.auto, ::changeAuto, grid, ::changeGrid, onward, { onward = it; prefs.edit().putBoolean("onward", it).apply() }, versionOf(context), remember { journal.summary() },
+                reach, { reach = it; Likes.set(context, it) }, habit, { Likes.forget(context); habit = Likes.habit(context) },
                 onHelp = { page = Page.HELP },
                 onReport = {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journal.report(versionOf(context)))
@@ -475,7 +487,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
         else if (tasks) MissionsRoute(missions, { open = it }, { tasks = false; go(Place.CAMERA) }) { tasks = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go) { moves = true } }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go, { moves = true }) { living = true } }
         return
     }
 
@@ -514,11 +526,12 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.place, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.place, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
                 next = engine::nextSuggestion,
+                size = engine::changeSize,
                 zoom = engine::zoomTo,
                 flash = engine::toggleFlash,
                 focus = { x, y -> engine.tapFocus(x, y) },
