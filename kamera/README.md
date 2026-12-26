@@ -552,7 +552,7 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ## Stand
-Version 4.4: „Kurzfilm“ aus mehreren Videos, Vorschläge als kleine Bilder zum Antippen, Nachtfoto, Einstiege vom App-Symbol. Alle ANZAHL Tests grün. Auf dem Handy noch nicht geprüft.
+Version 4.4: „Kurzfilm“ aus mehreren Videos, Vorschläge als kleine Bilder zum Antippen, Nachtfoto, Einstiege vom App-Symbol. 405 Tests, im vollen Lauf einer rot (`RepeatTest.aussortiertesAnsehen`), bei der ersten Wiederholung ein anderer (`schonBehaltenesInSerien`), beide mit „noch 2“ fehlt; danach sieben Durchgänge der Klasse grün. Ursache offen, der Code dahinter ist seit 4.1 unverändert. Auf dem Handy noch nicht geprüft.
 Version 4.3: „Näher“ und „Weiter weg“, „Lebendes Foto“, lernt mit, wie nah man es mag („Wie nah ran“), rund 40 MB kleiner. Alle 373 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.2: gelernter Feinschliff (schneidet seltener etwas am Rand an), „Bewegungsbild“, schnellere Suche. Alle 351 Tests grün. Oberfläche im Emulator gesehen, auf dem Handy noch nicht geprüft.
 Version 4.0: „Ausflüge“ (aus einem Tag mit vielen Fotos direkt ein Beitrag), Symmetrisches steht genau in der Mitte. Alle 313 Tests grün. Auf dem Gerät noch nicht geprüft.

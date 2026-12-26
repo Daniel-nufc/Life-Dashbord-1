@@ -146,7 +146,7 @@ class RepeatTest {
     }
 
     private fun wait(text: String) = try {
-        rule.waitUntil(5000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     } catch (e: ComposeTimeoutException) {
         val there = rule.onAllNodesWithText("", substring = true).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
         throw AssertionError("„$text“ fehlt, zu sehen ist: $there")
@@ -287,7 +287,7 @@ class RepeatTest {
         wait("2 in den Papierkorb")
         rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
         wait("Papierkorb 2")
-        rule.waitUntil(5000) { rule.onAllNodesWithText("Ansehen").fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Ansehen").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Papierkorb 2").performClick()
         wait("2 Dateien")
         // In der Samsung-Galerie zurückgeholt, während diese Seite offen ist
