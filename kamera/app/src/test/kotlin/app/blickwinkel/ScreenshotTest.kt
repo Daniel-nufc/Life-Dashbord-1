@@ -1208,7 +1208,7 @@ class ScreenshotTest {
         journal.add(Journal.SHOT, "frei, Zoom 1,0")
         journal.add("Fehler", "Suche: ${Journal.trace(IllegalStateException("kaputt\nzweite Zeile"))}")
         assertEquals("1 Suche, im Mittel 1,8 Sekunden. 1 von 2 Fotos nach einem Vorschlag.", journal.summary())
-        assertTrue(journal.report("1.3").let { "kaputt | zweite Zeile" in it && "ScreenshotTest.kt" in it })
+        assertTrue(journal.report("1.3").let { "kaputt | zweite Zeile" in it && "ScreenshotTest.einstellungen:" in it })
         repeat(3000) { journal.add("Test", "x".repeat(60)) }
         assertTrue("bleibt klein", file.length() < 150_000)
 
