@@ -675,6 +675,37 @@ class Composer(private val models: Models) {
         return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject, sky = sky)
     }
 
+    /**
+     * Was auf einem fertigen Foto zu sehen ist, für die Aufträge. Anders als bei der Suche zählt auch, was fast das ganze Bild füllt:
+     * Dort lohnt sich kein Ausschnitt mehr, hier ist es ein Treffer. Hingesehen wird bei wenig Licht im aufgehellten Bild, Farben und
+     * Helligkeit kommen vom echten.
+     */
+    fun sees(img: RgbImage): Seen {
+        val clear = img.lit()
+        val segments = models.segment(clear)
+        val words = models.spot(clear)
+        val found = models.believe(clear, models.detect(clear), words)
+        val scene = Scene.analyse(img, models.saliency(clear), segments, found, words)
+        val traits = traitsOf(img)
+        val screens = words.filter { it.name == SCREEN }.map { it.box }
+        val n = sqrt(segments.size.toFloat()).roundToInt()
+        val small = img.resample(Frame.FULL, n, n).pixels
+        val sky = segments.indices.filter { segments[it] == SKY }
+        fun share(count: Int) = count / segments.size.toFloat()
+        // Eine dunkle Jacke macht noch keine Nacht: Ist Himmel im Bild, entscheidet er
+        val above = sky.map { small[it].let { p -> 0.299f * (p shr 16 and 255) + 0.587f * (p shr 8 and 255) + 0.114f * (p and 255) } / 255f }.average().toFloat()
+        val dark = if (share(sky.size) > 0.05f) above < Seen.BLACK_SKY || above < Seen.DARK_SKY && traits.light < Seen.DARK else clear !== img
+        val things = words.filter { it.value > 0f } + found
+        // Brücken kennt die Aufteilung in Flächen besser als die Wortsuche
+        val bridges = scene.subjects.filter { it.motif == Motif.BRIDGE && it.name == null }
+        return Seen(
+            // Was auf einem Bildschirm läuft, hat niemand draußen gefunden
+            things.filter { d -> screens.none { Scene.covered(d.box, it) > 0.8f } }.map { Thing(it.name, it.motif, it.score, it.box.area) } + bridges.map { Thing(null, it.motif, it.strength, it.box.area) },
+            moodOf(traits, segments, scene), sky = share(sky.size), water = share(segments.count { it in SEA }),
+            glow = scene.skyWorth && share(sky.size) > 0.1f, dark = dark, symmetric = Symmetry(img).axis(Frame.FULL)?.let { abs(it - 0.5f) < Seen.MIDDLE } == true,
+        )
+    }
+
     private fun traitsOf(img: RgbImage) = Look.traits(img.resample(Frame.FULL, 192, max(8, 192 * img.height / img.width)))
 
     /** Um welche Art Foto geht es? Hier zählt, was die KI sieht: Ort, Motiv und Licht zusammen. Danach richten sich die Filter. */

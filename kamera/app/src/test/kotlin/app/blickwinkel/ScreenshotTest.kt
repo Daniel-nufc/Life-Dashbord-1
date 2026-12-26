@@ -395,6 +395,39 @@ class ScreenshotTest {
     }
 
     @Test
+    fun auftraege() {
+        val looks = runBlocking { listOf(Look.GOLD, Look.KINO).map { PhotoStore.applyLook(Bitmap.createScaledBitmap(photo, 240, 320, true), it) } }
+        val all = listOf("vogel", "laterne", "symmetrie").map { app.blickwinkel.composer.Mission.byId(it)!! }
+        val found = android.net.Uri.parse("content://x/1")
+        var ticks by mutableStateOf(emptyMap<String, Tick>())
+        var looking by mutableStateOf(true)
+        val done = mutableListOf<String>()
+        rule.show {
+            MissionsScreen(
+                MissionWeek(1, all, ticks, 7 + ticks.size), looking, { looks[it.lastPathSegment!!.toInt()] },
+                { m -> ticks = if (m.id in ticks) ticks - m.id else ticks + (m.id to Tick(null)) }, { done += "auf $it" }, { done += "Kamera" }, {},
+            )
+        }
+        rule.onNodeWithText("0 von 3 diese Woche").assertExists()
+        shot("96_auftraege_suche")
+        ticks = mapOf("laterne" to Tick(found))
+        looking = false
+        rule.onAllNodesWithText("Selbst abhaken")[1].performClick()
+        rule.onNodeWithText("2 von 3 diese Woche").assertExists()
+        shot("97_auftraege")
+        rule.onNodeWithContentDescription("Dein Foto").performClick()
+        rule.onNodeWithText("Rückgängig").performClick()
+        assertEquals(setOf("laterne"), ticks.keys)
+        rule.onNodeWithText("Stimmt nicht").performClick()
+        assertTrue(ticks.isEmpty())
+        ticks = mapOf("vogel" to Tick(android.net.Uri.parse("content://x/0")), "laterne" to Tick(found), "symmetrie" to Tick(null))
+        rule.onNodeWithText("Neue Aufträge gibt es am Montag.").assertExists()
+        shot("98_auftraege_fertig")
+        rule.onNodeWithText("Zur Kamera").performClick()
+        assertEquals(listOf("auf $found", "Kamera"), done)
+    }
+
+    @Test
     fun schaetze() {
         val found = listOf(Look.GOLD, Look.KINO, Look.AUTO, Look.DIA).mapIndexed { i, l ->
             Treasure(android.net.Uri.parse("content://x/$i"), 1_700_000_000_000L + i * 86_400_000L * 40, 0.8f - i * 0.02f, listOf("Laterne", "Weite Landschaft", "Starkes Detail", "Boot")[i], Edit(look = l, format = Format.CLASSIC, cropX = -0.5f + i * 0.3f, cropY = 0.3f, cropZoom = 1.8f + i * 0.3f))
@@ -1033,7 +1066,7 @@ class ScreenshotTest {
         var picked by mutableStateOf<List<Shot>?>(null)
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<Pair<Together, List<Shot>>>()
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3 geschafft") }
         shot("22_bibliothek")
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()

@@ -190,6 +190,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var filming by rememberSaveable { mutableStateOf(false) }
     // Und bei den Ausflügen
     var trips by rememberSaveable { mutableStateOf(false) }
+    // Und bei den Aufträgen
+    var tasks by rememberSaveable { mutableStateOf(false) }
+    val missions = remember { MissionWatch(context.applicationContext, engine::sees) }
     val hunt = remember { MomentHunt(context.applicationContext, scope, engine::moments) }
     // Beim Filmen für „Langzeit“ ist eine andere Kamera-App vorn. Räumt Android derweil auf, geht es danach trotzdem hier weiter
     var long by rememberSaveable { mutableStateOf(false) }
@@ -330,6 +333,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             long = false
             digging = false
             trips = false
+            tasks = false
             place = Place.PHOTOS
             filming = true
             hunt.start(s.images[0])
@@ -338,6 +342,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             long = false
             digging = false
             trips = false
+            tasks = false
             filming = false
             hunt.leave()
             place = Place.PHOTOS
@@ -359,6 +364,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             filming = false
             digging = false
             trips = false
+            tasks = false
             hunt.leave()
             addTemplate(s.images[0])
         }
@@ -455,7 +461,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (digging) TreasuresRoute(engine::glance, engine::treasure, { open = it }) { digging = false }
         else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, ::go) }
+        else if (tasks) MissionsRoute(missions, { open = it }, { tasks = false; go(Place.CAMERA) }) { tasks = false }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go) }
         return
     }
 
