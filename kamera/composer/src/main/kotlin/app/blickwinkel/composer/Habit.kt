@@ -26,8 +26,8 @@ class Habit private constructor(private val pairs: List<Pair<Float, Float>>) {
     /** Über 0: lieber näher, darunter lieber weiter. So viel zählt in der Endrunde ein um das e-Fache engerer Rahmen. */
     val near: Float by lazy {
         // Die Steigung fällt überall, also reicht Halbieren
-        var low = -MOST
-        var high = MOST
+        var low = WIDEST
+        var high = NEAREST
         repeat(20) {
             val x = (low + high) / 2
             var slope = -x / LOOSE
@@ -40,8 +40,9 @@ class Habit private constructor(private val pairs: List<Pair<Float, Float>>) {
     /** [taken] wurde fotografiert, [seen] war in derselben Suche auch zu sehen. */
     fun chose(taken: Suggestion, seen: Collection<Suggestion>): Habit {
         // Der Fernblick und Übernommenes aus einer anderen Suche haben keine vergleichbare Note
+        val others = seen.distinctBy { it.frame }
         val fresh = if (taken.far || !taken.rank.isFinite()) emptyList() else
-            seen.filter { it.frame != taken.frame && !it.far && it.rank.isFinite() }.map { taken.rank - it.rank to ln(it.frame.width / taken.frame.width) }
+            others.filter { it.frame != taken.frame && !it.far && it.rank.isFinite() }.map { taken.rank - it.rank to ln(it.frame.width / taken.frame.width) }
         return if (fresh.isEmpty()) this else Habit((pairs + fresh).takeLast(KEPT))
     }
 
@@ -63,6 +64,7 @@ class Habit private constructor(private val pairs: List<Pair<Float, Float>>) {
         private const val LOOSE = 8f
 
         /** Weiter geht es nie: Bis hierhin bleiben die Vorschläge so gut wie ohne Vorliebe. */
-        private const val MOST = 8f
+        private const val WIDEST = -4f
+        private const val NEAREST = 6f
     }
 }

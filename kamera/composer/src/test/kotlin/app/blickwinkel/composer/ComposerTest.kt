@@ -222,7 +222,7 @@ class ComposerTest {
         val c = Composer(m) { reach }
         fun widest() = c.suggest(cliff(), count = 1).first().frame.width
         val even = widest()
-        reach = 8f
+        reach = 6f
         val near = widest()
         reach = -6f
         val wide = widest()

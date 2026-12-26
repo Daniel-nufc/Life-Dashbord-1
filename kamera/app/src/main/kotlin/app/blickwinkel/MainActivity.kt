@@ -374,6 +374,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             trips = false
             tasks = false
             hunt.leave()
+            long = false
+            moves = false
+            living = false
             addTemplate(s.images[0])
         }
         onShared()

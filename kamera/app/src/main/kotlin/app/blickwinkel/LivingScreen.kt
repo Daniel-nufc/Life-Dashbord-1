@@ -251,7 +251,7 @@ internal fun LivingScreen(
         OptionRow {
             Option("Bewegt", moves) { onMoves(true) }
             Option("Steht", !moves) { onMoves(false) }
-            if (changed) QuietButton("Vorschlag", onClick = onReset)
+            if (changed) QuietButton("Zurücksetzen", onClick = onReset)
         }
         Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton("Weiter", Modifier.fillMaxWidth(), strong = true, enabled = ready, onClick = onNext) }
     }
@@ -321,6 +321,9 @@ private class Ready(val still: Bitmap, val area: LivingShot.Area, val loop: Livi
     /** Unter dieser Nummer merkt sich die App, was schon gespeichert ist; die Bilder selbst soll sie nicht festhalten. */
     val number = System.nanoTime()
 
+    /** Anfang und Ende passen nicht genau, der Übergang ist zu sehen. */
+    val rough get() = loop.fade > 0.17f * fps
+
     fun film(swing: Boolean, half: Boolean) = LivingFilm(still, area, loop.copy(swing = swing), fps, stock.open(half))
 }
 
@@ -332,7 +335,6 @@ internal fun LivingRoute(
     first: Uri? = null, onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val source = remember { PhotoStore.filmFile(context) }
     var from by remember { mutableStateOf(first) }
     // Zweimal dasselbe Video ist trotzdem ein neuer Anlauf
@@ -474,6 +476,9 @@ internal fun LivingRoute(
             return@LaunchedEffect
         }
         try {
+            // Nichts geändert: Dann gibt es den Film schon, und gespeichert ist er vielleicht auch
+            if (ready?.let { it.area === a && it.loop === l && it.still === b } == true) return@LaunchedEffect
+            ready = null
             state = "Ich hole die Bilder in voller Größe …"
             ready = withContext(Dispatchers.Default) { videoBench.withLock {
                 val job = currentCoroutineContext()
@@ -494,13 +499,15 @@ internal fun LivingRoute(
     }
     if (making) {
         val r = ready
+        // Wer zurückgeht, will nichts mehr teilen. Gespeichert wird trotzdem zu Ende
+        val here = rememberCoroutineScope()
         val work = rememberFilmWork("Lebendes Foto" to (r?.number ?: 0L))
         val light = remember(r, swing) { r?.film(swing, half = true) }
         fun full() = r?.film(swing, half = false)
         FilmScreen(
-            "Lebendes Foto", light, 0f, if (light == null) state.orEmpty() else "${light.seconds.roundToInt()} Sekunden, läuft ohne Naht weiter", work.part,
-            onSave = { full()?.let { work.save(swing, it) } }, onShare = { full()?.let { work.share(scope, swing, it, null) } }, onInstagram = { full()?.let { work.share(scope, swing, it, "com.instagram.android") } },
-            onBack = { making = false; ready = null },
+            "Lebendes Foto", light, 0f, if (light == null) state.orEmpty() else "${light.seconds.roundToInt()} Sekunden, läuft endlos" + (if (!swing && r?.rough == true) ". Doppelt zu sehen? Nimm „Hin und zurück“." else ""), work.part,
+            onSave = { full()?.let { work.save(swing, it) } }, onShare = { full()?.let { work.share(here, swing, it, null) } }, onInstagram = { full()?.let { work.share(here, swing, it, "com.instagram.android") } },
+            onBack = { making = false },
         ) {
             Option("Endlos", !swing) { if (work.part == null) swing = false }
             Option("Hin und zurück", swing) { if (work.part == null) swing = true }
@@ -522,7 +529,7 @@ internal fun LivingRoute(
     LivingScreen(
         film, a, moves, s != null && a !== s.suggestion,
         when {
-            a == null || s == null || !a.empty && s.alive(a) -> "Nur das Gelbe bewegt sich. Mal mit dem Finger dazu oder weg."
+            a == null || s == null || !a.empty && s.alive(a) -> "Nur das Gelbe bewegt sich. Tippen zeigt es, malen ändert es."
             a.empty -> "Nichts ist ausgewählt. Mal an, was sich bewegen soll."
             else -> "Hier war im Video alles ruhig. Mal etwas anderes an."
         },

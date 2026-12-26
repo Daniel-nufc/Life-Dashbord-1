@@ -81,8 +81,8 @@ fun SettingsScreen(
             if (reach == Reach.LEARN) Text(Likes.summary(habit), Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp))
             OptionRow(Modifier.padding(top = 10.dp)) {
                 Reach.entries.forEach { r -> Option(r.title, r == reach) { onReach(r) } }
-                if (reach == Reach.LEARN && habit.count > 0) Option("Vergessen", false, onClick = onForget)
             }
+            if (reach == Reach.LEARN && habit.count > 0) QuietButton("Gelerntes vergessen", Modifier.padding(start = 4.dp), Soft, onForget)
         }
         Line()
         Column(Modifier.padding(vertical = 14.dp)) {

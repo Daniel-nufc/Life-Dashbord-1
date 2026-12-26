@@ -13,9 +13,9 @@ class HabitTest {
     fun `wer das Enge nimmt, bekommt es enger, und umgekehrt`() {
         val near = after(12, crop(0.3f), crop(0.6f, 5.2f), crop(0.3f)).near
         val wide = after(12, crop(0.6f), crop(0.3f, 5.2f), crop(0.6f)).near
-        assertTrue(near in 1f..8f, "$near")
-        assertTrue(wide in -8f..-1f, "$wide")
-        assertTrue(after(200, crop(0.3f), crop(0.6f, 5.2f)).near <= 8f)
+        assertTrue(near in 1f..6f, "$near")
+        assertTrue(wide in -4f..-1f, "$wide")
+        assertTrue(after(200, crop(0.3f), crop(0.6f, 5.2f)).near <= 6f)
     }
 
     @Test
@@ -31,6 +31,8 @@ class HabitTest {
     fun `wo es nichts zu vergleichen gab, wird nichts gelernt`() {
         val t = crop(0.3f)
         assertEquals(0, Habit().chose(t, listOf(t)).count)
+        // Hin und her geblättert ist trotzdem nur einmal gesehen
+        assertEquals(1, Habit().chose(t, listOf(crop(0.5f), t, crop(0.5f))).count)
         assertEquals(0, Habit().chose(t, listOf(crop(0.5f, far = true), crop(0.5f, Float.NaN))).count)
         assertEquals(0, Habit().chose(crop(0.3f, far = true), listOf(crop(0.5f))).count)
         assertEquals(0, Habit().chose(crop(0.3f, Float.NaN), listOf(crop(0.5f))).count)

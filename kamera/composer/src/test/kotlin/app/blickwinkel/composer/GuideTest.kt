@@ -103,6 +103,21 @@ class GuideTest {
     }
 
     @Test
+    fun `schon am Ziel geht es auf Wunsch enger und wieder weiter`() {
+        val g = Guide()
+        val still = pose(0f, 0f)
+        var t = 0L
+        for (width in listOf(0.4f, 0.25f, 0.5f)) {
+            g.lock(Frame.centered(0.5f, 0.5f, width), still, 1f, 10f, t)
+            assertEquals(Phase.GUIDING, g.phase)
+            val end = t + 6000
+            while (g.phase != Phase.READY && t < end) { t += 16; g.update(still, t) }
+            assertEquals(Phase.READY, g.phase, "$width")
+            assertEquals(1 / width, g.zoom, 0.05f)
+        }
+    }
+
+    @Test
     fun `am fernen Ziel noch einmal hinschauen und weiterführen`() {
         val g = Guide()
         val still = pose(0f, 0f)

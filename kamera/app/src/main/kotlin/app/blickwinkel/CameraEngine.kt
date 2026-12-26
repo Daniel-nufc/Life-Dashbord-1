@@ -306,9 +306,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Was aus dieser Suche schon zu sehen war; daraus lernt [Likes], sobald eins davon fotografiert ist. */
     private val viewed = mutableListOf<Suggestion>()
 
+    /** Der Rahmen ist nicht mehr der vorgeschlagene: von Hand geändert oder am Ziel nachgebessert. */
+    private var touched by mutableStateOf(false)
+
     /** Wohin es von hier aus näher heran und weiter weg geht. */
-    val tighter get() = suggestions.getOrNull(suggestionIndex)?.let { s -> if (variant == null || variant === s) s.closer else s.takeIf { variant === it.wider } }
-    val looser get() = suggestions.getOrNull(suggestionIndex)?.let { s -> if (variant == null || variant === s) s.wider else s.takeIf { variant === it.closer } }
+    val tighter get() = shown?.let { s -> if (variant == null || variant === s) s.closer else s.takeIf { variant === it.wider } }
+    val looser get() = shown?.let { s -> if (variant == null || variant === s) s.wider else s.takeIf { variant === it.closer } }
+
+    private val shown get() = suggestions.getOrNull(suggestionIndex)?.takeIf { !touched && template == null }
 
     init {
         scope.launch(Dispatchers.Default) {
@@ -927,6 +932,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             motif = s.motif
             motifName = s.name
             tip = Tip.HIDDEN
+            touched = true
             guide.refine(s.frame, r, zoomRange.endInclusive, SystemClock.uptimeMillis())
             aim(s)
             exposure(s.exposure)
@@ -1116,6 +1122,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun show(s: Suggestion, r: FloatArray, zoom: Float) {
         viewed += s
+        touched = false
         motif = s.motif
         motifName = s.name
         lines = s.lines
@@ -1152,7 +1159,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun lockOwn(frame: Frame) {
         searchId++
         stopTour()
-        suggestions = emptyList()
+        forgetShown()
         distant = false
         lines = emptyList()
         heart = null
@@ -1168,6 +1175,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun adjust(dx: Float, dy: Float, scale: Float) {
         // Wer selbst Hand anlegt, will nicht mehr umgelenkt werden: auch ein laufender zweiter Blick zählt nicht mehr
         distant = false
+        touched = true
         lines = emptyList()
         searchId++
         guide.adjust(dx, dy, scale, zoomRange.endInclusive)
@@ -1191,7 +1199,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (composer == null) message = "Einen Moment, die Bilderkennung lädt noch."
     }
 
-    /** Von selbst suchen, sobald das Handy ruhig ist? */
     /** Wonach die Suche schaut. Gilt, bis die App zugeht: Wer morgen wiederkommt, soll nicht rätseln, warum sie nur noch Tiere findet. */
     var wish by mutableStateOf(Wish.ALL)
         private set
@@ -1230,6 +1237,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         clearTarget()
     }
 
+    private fun forgetShown() {
+        suggestions = emptyList()
+        variant = null
+        viewed.clear()
+    }
+
     private fun clearTarget() {
         insisted = false
         stopTour()
@@ -1245,7 +1258,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         motif = null
         motifName = null
         tip = null
-        suggestions = emptyList()
+        forgetShown()
         exposure(0f)
         camera?.cameraControl?.cancelFocusAndMetering()
     }
@@ -1505,7 +1518,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val format = format
         val lens = guide.lens
         val subject = motif
-        val taken = (variant ?: suggestions.getOrNull(suggestionIndex))?.takeIf { view.phase == Phase.READY && template == null }
+        val taken = shown?.let { variant ?: it }?.takeIf { view.phase == Phase.READY }
         val seen = viewed.toList()
         val how = when {
             template != null -> "mit Vorbild"

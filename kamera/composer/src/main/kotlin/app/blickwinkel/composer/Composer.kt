@@ -100,7 +100,7 @@ enum class Wish {
  * 2. Für jedes Motiv und für die ganze Szene Ausschnitte bilden und nach Fotoregeln vorsortieren
  * 3. Zwei KIs vergeben Noten: Ist es gut gestaltet, und würde man es posten? Sie entscheiden hauptsächlich
  */
-/** [near]: wie nah es jemand mag, siehe [Habit]; 0 = keine Vorliebe. */
+/** [near]: wie nah es jemand mag, siehe [Habit]; 0 = keine Vorliebe. Gilt nur für die Suche durch die Kamera, in fertigen Fotos zählt allein der beste Fund. */
 class Composer(private val models: Models, private val near: () -> Float = { 0f }) {
 
     /** Ergebnis einer Suche. [far] rechnet den Fernblick erst auf Wunsch: Er steht nie vorn, also muss niemand auf ihn warten. */
@@ -110,16 +110,16 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
 
     /** [scenery] wird gerufen, sobald feststeht, dass kein bestimmtes Motiv im Bild ist, lange bevor die Vorschläge fertig sind. */
     fun search(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f, scenery: () -> Unit = {}): Search =
-        search(img, maxZoom, count, format, signs = true, wish, zoom, scenery = scenery)
+        search(img, maxZoom, count, format, signs = true, wish, zoom, near(), scenery = scenery)
 
-    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, wish: Wish = Wish.ALL, zoom: Float = 1f, quick: Boolean = false, good: (Suggestion) -> Boolean = { true }, scenery: () -> Unit = {}): Search {
+    private fun search(img: RgbImage, maxZoom: Float, count: Int, format: Format, signs: Boolean, wish: Wish = Wish.ALL, zoom: Float = 1f, reach: Float = 0f, quick: Boolean = false, good: (Suggestion) -> Boolean = { true }, scenery: () -> Unit = {}): Search {
         var further: () -> Suggestion? = { null }
         var granted = true
         val list = inLight(img) { clear, segments ->
             val scene = understand(clear, segments, signs, quick)
             if (scene.subjects.take(MAX_SUBJECTS).all { it.motif in SCENERY }) scenery()
             // Niemand da oder zu weit weg für ein Detail: dann eben das Übliche
-            val usual = suggest(clear, scene, maxZoom, count, format, wish, zoom, good).ifEmpty { granted = false; if (wish == Wish.ALL) emptyList() else suggest(clear, scene, maxZoom, count, format) }
+            val usual = suggest(clear, scene, maxZoom, count, format, wish, zoom, reach, good).ifEmpty { granted = false; if (wish == Wish.ALL) emptyList() else suggest(clear, scene, maxZoom, count, format, reach = reach) }
             if (wish == Wish.ALL || wish == Wish.DETAIL) further = { inLight(img, clear, segments, listOfNotNull(faraway(clear, scene, maxZoom, format, usual))).firstOrNull() }
             usual
         }
@@ -248,9 +248,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         return suggest(img, scene, min(CLOSER_ZOOM, maxZoom), 1, format, good = ::good).firstOrNull()?.takeIf(::good)
     }
 
-    /** [good]: Was hier durchfällt, kommt nicht in die Auswahl und verdrängt dort auch nichts Ähnliches. */
+    /** [reach]: wie nah es jemand mag, siehe [Habit]. [good]: Was hier durchfällt, kommt nicht in die Auswahl und verdrängt dort auch nichts Ähnliches. */
     internal fun suggest(
-        img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f, good: (Suggestion) -> Boolean = { true },
+        img: RgbImage, scene: Scene, maxZoom: Float, count: Int, format: Format = Format.CLASSIC, wish: Wish = Wish.ALL, zoom: Float = 1f, reach: Float = 0f, good: (Suggestion) -> Boolean = { true },
     ): List<Suggestion> {
         fun fits(f: Frame) = wish.fits(f, zoom)
         val chosen = mutableListOf<Candidate>()
@@ -284,7 +284,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         if (field.isEmpty()) return emptyList()
         // Die Gestaltungs-KI ist mit Abstand die langsamste und verschiebt nur noch wenig: Sie sieht nur, wer ohne sie vorn liegt
         val before = ranks(img, scene, format, field)
-        val reach = near()
+        fun liked(s: Suggestion) = s.rank - reach * ln(s.frame.width)
         val ranked = field.indices.sortedByDescending { before[it] - reach * ln(field[it].frame.width) }
         // Zuerst verschiedene, sonst fehlen nachher die weiteren Vorschläge
         val varied = mutableListOf<Int>()
@@ -302,7 +302,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
                 c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
             ) to c.subject
-        }.filter { good(it.first) }.sortedByDescending { it.first.rank - reach * ln(it.first.frame.width) }.let(::preferLife)
+        }.filter { good(it.first) }.sortedByDescending { liked(it.first) }.let { preferLife(it, ::liked) }
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val views = finalists.associate { it.frame to it.impression }
@@ -372,9 +372,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
      * Dann lieber das Lebendige. Ist es im weiten Bild aber schon gut zu sehen, etwa ein Paar im Nebel unter Palmen,
      * bleibt es dabei: Die Stimmung drumherum macht das Foto.
      */
-    private fun preferLife(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
+    private fun preferLife(all: List<Pair<Suggestion, Subject?>>, liked: (Suggestion) -> Float): List<Pair<Suggestion, Subject?>> {
         val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
-        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && s.rank > top.first.rank - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
+        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && liked(s) > liked(top.first) - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
         return listOf(life) + (all - life)
     }
 

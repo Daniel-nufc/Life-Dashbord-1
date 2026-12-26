@@ -744,12 +744,13 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
         }
         val place = ui.place
         // Bricht bei großer Schrift um, statt dass sich die Knöpfe überdecken
-        if (ui.view.phase == Phase.GUIDING) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
+        val there = ui.view.phase == Phase.READY
+        if (ui.view.phase == Phase.GUIDING || there) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (ui.closer) Over({ actions.size(true) }) { Text("Näher", style = Label) }
                 if (ui.wider) Over({ actions.size(false) }) { Text("Weiter weg", style = Label) }
             }
-            if (place != null) Over(actions.next) {
+            if (place != null && !there) Over(actions.next) {
                 Text("Anderer Vorschlag", style = Label)
                 Text("${place.first}/${place.second}", color = Yellow, style = Label)
             }
