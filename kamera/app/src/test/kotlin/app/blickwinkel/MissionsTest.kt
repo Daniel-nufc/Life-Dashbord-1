@@ -105,6 +105,26 @@ class MissionsTest {
     }
 
     @Test
+    fun `am Montag wird vom Wochenende nachgetragen`() = runBlocking {
+        given("hund", "turm", "uhr")
+        watch().toggle(watch().week.missions[1])
+        day = LocalDate.of(2026, 5, 18)
+        shots += listOf(shot(1, at(LocalDate.of(2026, 5, 17))), shot(2, at(LocalDate.of(2026, 5, 16))), shot(3, at(LocalDate.of(2026, 5, 9))))
+        pictures[1] = ::dog
+        pictures[3] = ::dog
+        val w = watch()
+        assertEquals(1, w.week.total)
+        w.look()
+        assertEquals(listOf("hund"), w.week.late.map { it.id })
+        assertEquals("zaehlt mit, aber nicht zur neuen Woche", 2 to 0, w.week.total to w.week.done)
+        assertEquals("aelter als die Vorwoche bleibt liegen", listOf(1, 2), asked)
+        watch().look()
+        assertEquals(listOf(1, 2), asked)
+        day = LocalDate.of(2026, 5, 25)
+        assertEquals(2 to emptyList<Any>(), watch().week.let { it.total to it.late })
+    }
+
+    @Test
     fun `stimmt ein Foto nicht, kommt es nicht noch einmal`() = runBlocking {
         given("hund", "turm", "uhr")
         shots += shot(1)

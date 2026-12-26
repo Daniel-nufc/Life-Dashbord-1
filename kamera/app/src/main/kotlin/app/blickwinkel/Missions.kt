@@ -30,8 +30,8 @@ import kotlinx.coroutines.withContext
 /** Wie ein Auftrag geschafft wurde. [photo] null = selbst abgehakt. */
 data class Tick(val photo: Uri?)
 
-/** Die Aufträge einer Woche. [ticks]: was davon geschafft ist, [total]: alle je geschafften. */
-data class MissionWeek(val number: Long, val missions: List<Mission>, val ticks: Map<String, Tick>, val total: Int) {
+/** Die Aufträge einer Woche. [ticks]: was davon geschafft ist, [total]: alle je geschafften, [late]: davon aus der Vorwoche nachgetragen. */
+data class MissionWeek(val number: Long, val missions: List<Mission>, val ticks: Map<String, Tick>, val total: Int, val late: List<Mission> = emptyList()) {
     val done get() = missions.count { it.id in ticks }
     val complete get() = done == missions.size
 }
@@ -50,8 +50,13 @@ class MissionStore(private val context: Context) {
         val past = list(PAST)
         if (prefs.getLong(WEEK, Long.MIN_VALUE) != number) {
             val fresh = missions(number, month, past.toSet()).map { it.id }
+            // Wer am Sonntag fotografiert und erst am Montag nachsieht, soll seinen Haken noch bekommen
+            val open = if (prefs.getLong(WEEK, Long.MIN_VALUE) == number - 1) list(NOW).filter { DONE + it !in prefs } else emptyList()
             prefs.edit().apply {
                 putInt(TOTAL, total())
+                putString(OPEN, open.joinToString(","))
+                remove(LATE)
+                putStringSet(LOOKED_BEFORE, prefs.getStringSet(LOOKED, null).orEmpty().toSet())
                 prefs.all.keys.filter { it.startsWith(DONE) }.forEach(::remove)
                 remove(LOOKED)
                 putLong(WEEK, number)
@@ -67,17 +72,23 @@ class MissionStore(private val context: Context) {
             prefs.edit().putString(NOW, ids.joinToString(",")).putString(PAST, (past - ids.toSet() + ids).joinToString(",")).apply()
         }
         val ticks = all.mapNotNull { m -> prefs.getString(DONE + m.id, null)?.let { m.id to Tick(if (it == BY_HAND) null else Uri.parse(it)) } }.toMap()
-        return MissionWeek(number, all, ticks, total())
+        return MissionWeek(number, all, ticks, total(), list(LATE).mapNotNull(Mission::byId))
     }
 
     fun tick(id: String, photo: Uri?) = prefs.edit().putString(DONE + id, photo?.toString() ?: BY_HAND).apply()
 
     fun untick(id: String) = prefs.edit().remove(DONE + id).apply()
 
-    /** Schon angesehene Fotos dieser Woche. */
-    fun looked(): Set<String> = prefs.getStringSet(LOOKED, null).orEmpty()
+    /** Was in der Vorwoche offen blieb. */
+    fun open() = list(OPEN).mapNotNull(Mission::byId)
 
-    fun looked(all: List<Uri>) = prefs.edit().putStringSet(LOOKED, looked() + all.map { it.toString() }).apply()
+    /** Aus der Vorwoche nachgetragen: zählt mit, steht aber nicht mehr bei den dreien. */
+    fun late(id: String) = prefs.edit().putInt(TOTAL, prefs.getInt(TOTAL, 0) + 1).putString(OPEN, (list(OPEN) - id).joinToString(",")).putString(LATE, (list(LATE) + id).joinToString(",")).apply()
+
+    /** Schon angesehene Fotos dieser und der vorigen Woche. */
+    fun looked(): Set<String> = prefs.getStringSet(LOOKED, null).orEmpty() + prefs.getStringSet(LOOKED_BEFORE, null).orEmpty()
+
+    fun looked(all: List<Uri>) = prefs.edit().putStringSet(LOOKED, prefs.getStringSet(LOOKED, null).orEmpty() + all.map { it.toString() }).apply()
 
     /** Die Haken der laufenden Woche zählen erst fest, wenn sie vorbei ist: Bis dahin lassen sie sich zurücknehmen. */
     private fun total() = prefs.getInt(TOTAL, 0) + prefs.all.keys.count { it.startsWith(DONE) }
@@ -96,6 +107,9 @@ class MissionStore(private val context: Context) {
         private const val DONE = "done:"
         private const val BY_HAND = "hand"
         private const val LOOKED = "looked"
+        private const val LOOKED_BEFORE = "looked before"
+        private const val OPEN = "open"
+        private const val LATE = "late"
         private const val TOTAL = "total"
     }
 }
@@ -130,50 +144,63 @@ class MissionWatch(
     }
 
     /**
-     * Sieht sich neue Fotos dieser Woche an, das neueste zuerst, bis alles geschafft ist. Lässt sich jederzeit abbrechen und macht beim
-     * nächsten Mal dort weiter. Immer nur einer zugleich: Wer schnell hin und her wechselt, soll nicht zwei Suchen anstoßen.
+     * Sieht sich neue Fotos dieser Woche an, das neueste zuerst, bis alles geschafft ist, danach die letzten der Vorwoche. Lässt sich
+     * jederzeit abbrechen und macht beim nächsten Mal dort weiter. Immer nur einer zugleich: Wer schnell hin und her wechselt, soll nicht
+     * zwei Suchen anstoßen.
      */
     suspend fun look() {
         refresh()
         turn.lock()
         try {
-            val start = MissionStore.startOf(week.number).atStartOfDay(zone).toInstant().toEpochMilli()
-            val known = store.looked()
-            val odd = mutableListOf<Uri>()
-            for (s in shots().filter { it.time >= start && it.uri.toString() !in known }.sortedByDescending { it.time }) {
-                if (week.complete || hot()) break
-                val seen = try {
-                    // Es zählt nicht, wann ein Foto herkam: Auch ein geteiltes, aufgeräumtes oder vom alten Handy kopiertes sieht aus wie gerade
-                    // aufgenommen. Fehlt die Angabe („jetzt“, also später als das Holen), gilt Geholtes als alt und eine eigene Aufnahme als neu
-                    val at = taken(s.uri)
-                    val fresh = at >= start && (!s.imported || at <= s.time)
-                    if (fresh) {
-                        looking = true
-                        sees(s.uri)
-                    } else null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w("Blickwinkel", "Aufträge", e)
-                    // Einmal kann am Foto liegen, dreimal hintereinander liegt es an etwas anderem. Dann beim nächsten Mal wieder
-                    odd += s.uri
-                    if (odd.size == 3) break
-                    continue
-                } catch (e: OutOfMemoryError) {
-                    break
-                }
-                // Über Mitternacht am Sonntag: Die Fotos gehören zur alten Woche
-                if (MissionStore.weekOf(today()) != week.number) break
-                if (seen != null) for (m in week.missions) if (week.ticks[m.id]?.photo == null && m.met(seen)) store.tick(m.id, s.uri)
-                // Klappt es danach wieder, lag es am Foto, und das kommt nicht noch mal dran
-                store.looked(odd + s.uri)
-                odd.clear()
-                refresh()
+            val start = startOf(week.number)
+            val all = shots()
+            val on = look(all, start, Long.MAX_VALUE, { week.complete }) { seen, photo ->
+                for (m in week.missions) if (week.ticks[m.id]?.photo == null && m.met(seen)) store.tick(m.id, photo)
             }
+            if (on) look(all, startOf(week.number - 1), start, { store.open().isEmpty() }) { seen, _ -> store.open().filter { it.met(seen) }.forEach { store.late(it.id) } }
         } finally {
             looking = false
             turn.unlock()
         }
+    }
+
+    private fun startOf(week: Long) = MissionStore.startOf(week).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /** Fotos von [from] bis vor [until]. false = für jetzt ist Schluss, auch mit anderen. */
+    private suspend fun look(all: List<Shot>, from: Long, until: Long, complete: () -> Boolean, met: (Seen, Uri) -> Unit): Boolean {
+        val known = store.looked()
+        val odd = mutableListOf<Uri>()
+        for (s in all.filter { it.time in from until until && it.uri.toString() !in known }.sortedByDescending { it.time }) {
+            if (complete()) return true
+            if (hot()) return false
+            val seen = try {
+                // Es zählt nicht, wann ein Foto herkam: Auch ein geteiltes, aufgeräumtes oder vom alten Handy kopiertes sieht aus wie gerade
+                // aufgenommen. Fehlt die Angabe („jetzt“, also später als das Holen), gilt Geholtes als alt und eine eigene Aufnahme als neu
+                val at = taken(s.uri)
+                if (at >= from && (!s.imported || at <= s.time)) {
+                    looking = true
+                    sees(s.uri)
+                } else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Blickwinkel", "Aufträge", e)
+                // Einmal kann am Foto liegen, dreimal hintereinander liegt es an etwas anderem. Dann beim nächsten Mal wieder
+                odd += s.uri
+                if (odd.size == 3) return false
+                continue
+            } catch (e: OutOfMemoryError) {
+                return false
+            }
+            // Über Mitternacht am Sonntag: Beim nächsten Öffnen gehören die Fotos zur Vorwoche
+            if (MissionStore.weekOf(today()) != week.number) return false
+            if (seen != null) met(seen, s.uri)
+            // Klappt es danach wieder, lag es am Foto, und das kommt nicht noch mal dran
+            store.looked(odd + s.uri)
+            odd.clear()
+            refresh()
+        }
+        return true
     }
 }
 

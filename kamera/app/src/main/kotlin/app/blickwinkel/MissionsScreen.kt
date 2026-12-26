@@ -53,6 +53,7 @@ fun MissionsScreen(
             Text(if (week.complete) "Alle drei geschafft. Stark!" else "${week.done} von ${week.missions.size} diese Woche", style = Heading, fontSize = 24.sp, lineHeight = 29.sp)
             Text(if (week.complete) "Neue Aufträge gibt es am Montag." else "Fotografier einfach. Passt ein Foto, hake ich den Auftrag ab.", Modifier.padding(top = 4.dp))
         }
+        if (week.late.isNotEmpty()) Text("Von letzter Woche noch geschafft: ${week.late.joinToString { "„${it.title}“" }}", Modifier.padding(horizontal = 4.dp).padding(bottom = 6.dp), style = Label, color = Soft)
         week.missions.forEach { m -> key(m.id) { MissionCard(m, week.ticks[m.id], thumb, { onToggle(m) }, onOpen) } }
         if (looking) Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(18.dp), color = Yellow, trackColor = Panel, strokeWidth = 2.dp)
