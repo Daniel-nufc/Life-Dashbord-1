@@ -691,7 +691,7 @@ class Composer(private val models: Models) {
     fun sees(img: RgbImage): Seen {
         val clear = img.lit()
         val segments = models.segment(clear)
-        val words = models.spot(clear)
+        val words = models.spot(clear).found
         val found = models.believe(clear, models.detect(clear), words)
         val scene = Scene.analyse(img, models.saliency(clear), segments, found, words)
         val traits = traitsOf(img)
