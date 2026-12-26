@@ -3,6 +3,7 @@ package app.blickwinkel.composer
 import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -41,6 +42,8 @@ data class Suggestion(
     val far: Boolean = false,
     /** So groß ist das Motiv im Sucherbild, die längere Seite (0..1). */
     val size: Float = 0f,
+    /** Danach entscheidet die Endrunde, siehe [Composer.ranks]. Nur innerhalb einer Suche vergleichbar, [score] gilt überall. */
+    val rank: Float = score,
 ) {
     /** Nur Stimmung oder Umgebung, kein bestimmtes Motiv: Aus der Nähe könnte sich noch etwas Neues zeigen. */
     val open get() = motif in SCENERY
@@ -211,12 +214,14 @@ class Composer(private val models: Models) {
         val rest = runCatching { Triple(models.spot(img, quick), models.saliency(img), models.depth(img)) }
         // Immer zu Ende warten, sonst könnten die Modelle geschlossen werden, während noch gerechnet wird
         val found = runCatching { detected.get() }.getOrElse { throw it.cause ?: it }
-        val (words, saliency, depth) = rest.getOrThrow()
+        val (spotted, saliency, depth) = rest.getOrThrow()
+        val words = spotted.found
         val writing = lazy { models.writing(img) }
         val boards = if (signs) signs(writing.value, words, img.width.toFloat() / img.height) else emptyList()
         return Scene.analyse(img, saliency, segments, models.believe(img, found, words), words + boards).also { s ->
             s.look(depth)
             s.text = writing
+            s.sense = spotted.sense
             s.subjects.take(MAX_SUBJECTS).filter { it.motif == Motif.PERSON && it.box.height > 0.08f }.forEach { it.gaze = models.gaze(img, it.box) }
         }
     }
@@ -264,21 +269,24 @@ class Composer(private val models: Models) {
         val seats = left / SEATS
         if (wish != Wish.LIFE) pick(listOf(open.filter { it.frame.width >= WIDE } to seats, open.filter { it.frame.width >= MIDDLE && it.frame.width < WIDE } to seats, open to left - 2 * seats), 0.62f)
         // Endrunde: von jedem Motiv und jeder Entfernung die besten, dann der Reihe nach. Mehr Plätze ändern den Sieger fast nie, kosten aber viel Zeit
-        val finalists = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
+        val rest = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
+        val own = if (wish == Wish.ALL) placed(scene, maxZoom, format) else emptyList()
+        models.impressions(img, own.map { format.crop(it.frame) }).forEachIndexed { i, s -> own[i].impression = s }
+        val finalists = own + rest
         if (finalists.isEmpty()) return emptyList()
-
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
         fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else MISSED * max(0f, star.strength - (s?.strength ?: 0.3f))
         val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
+        val ranks = ranks(img, scene, format, finalists, marks)
         val best = finalists.mapIndexed { i, c ->
             val beauty = marks[i]
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste,
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = ranks[i] - missed(c.subject),
             ) to c.subject
-        }.sortedByDescending { it.first.score }.let(::preferLife)
+        }.sortedByDescending { it.first.rank }.let(::preferLife)
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val views = finalists.associate { it.frame to it.impression }
@@ -340,7 +348,7 @@ class Composer(private val models: Models) {
      */
     private fun preferLife(all: List<Pair<Suggestion, Subject?>>): List<Pair<Suggestion, Subject?>> {
         val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
-        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && s.score > top.first.score - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
+        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && s.rank > top.first.rank - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
         return listOf(life) + (all - life)
     }
 
@@ -716,7 +724,7 @@ class Composer(private val models: Models) {
 
     private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var impression: Impression? = null) {
         val taste get() = impression?.taste ?: 0f
-        val promise get() = rule + TASTE_WEIGHT * taste
+        val promise get() = RANK_RULE * rule + RANK_PICK * (impression?.pick ?: 0f) - RANK_WIDE * ln(frame.width)
     }
 
     /** Die ersten [n] aus [all], die sich untereinander und mit [taken] nicht zu sehr überdecken. */
@@ -727,6 +735,48 @@ class Composer(private val models: Models) {
             if (taken.none { it.frame.overlap(c.frame) > maxOverlap } && out.none { it.frame.overlap(c.frame) > maxOverlap }) out += c
         }
         return out
+    }
+
+    /**
+     * Wer gewinnt die Endrunde? Die Gewichte sind an 380 gewöhnlichen Szenen gelernt, in denen Fotografen und Bewerter 3400 Ausschnitte verglichen haben:
+     * Am meisten zählt, was man in genau diesem Bild nehmen würde, dazu ein wenig der Sitz im ganzen Bild, das Zuschnitt-Netz und die Gestaltung.
+     */
+    private fun ranks(img: RgbImage, scene: Scene, format: Format, all: List<Candidate>, beauty: FloatArray): FloatArray {
+        val frames = all.map { format.crop(it.frame) }
+        val places = scene.sense?.let { models.place(it, frames) } ?: return FloatArray(all.size) { BEAUTY_WEIGHT * (beauty[it] + soft(all[it].frame)) + TASTE_WEIGHT * all[it].taste + RULE_WEIGHT * all[it].rule }
+        val crops = models.crops(img, Frame.FULL, frames)
+        return FloatArray(all.size) {
+            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * places[it] + RANK_CROP * crops[it] + RANK_BEAUTY * beauty[it] + RANK_RULE * all[it].rule - RANK_WIDE * ln(all[it].frame.width)
+        }
+    }
+
+    /**
+     * Was [Models.place] unter allen Ausschnitten des Bildes am besten gefällt, jeder woanders oder deutlich anders groß.
+     * So kommt auch in die Endrunde, was kein erkanntes Motiv ist: ein Lichtfleck, eine Spiegelung, der Schornstein vor dem Himmel.
+     */
+    private fun placed(scene: Scene, maxZoom: Float, format: Format): List<Candidate> {
+        val sense = scene.sense ?: return emptyList()
+        val all = everywhere(maxZoom)
+        val marks = models.place(sense, all.map(format::crop))
+        val out = mutableListOf<Frame>()
+        for (i in all.indices.sortedByDescending { marks[it] }) {
+            if (out.none { it.overlap(all[i]) > PLACE_OVERLAP }) out += all[i]
+            if (out.size == PLACED) break
+        }
+        return out.map { f ->
+            val c = format.crop(f)
+            val subject = scene.subjects.firstOrNull { inside(c, it.box) > 0.8f && it.box.area > 0.08f * c.area }
+            Candidate(f, subject, rate(c, scene, subject))
+        }
+    }
+
+    private fun everywhere(maxZoom: Float): List<Frame> = buildList {
+        var size = 1f / MIN_ZOOM
+        while (size >= max(1f / maxZoom, PLACE_SMALLEST)) {
+            val steps = ceil((1f - size) / (size * PLACE_STEP)).toInt()
+            for (iy in 0..steps) for (ix in 0..steps) add(Frame((1f - size) * ix / steps, (1f - size) * iy / steps, size, size))
+            size /= 1.14f
+        }
     }
 
     private fun grid(maxZoom: Float): Sequence<Frame> = sequence {
@@ -974,6 +1024,22 @@ class Composer(private val models: Models) {
         /** Vorliebe für Platz in Blickrichtung. */
         const val GAZE = 0.8f
 
+        /** So viele eigene Vorschläge darf [Models.place] in die Endrunde schicken, und wie weit sie sich decken dürfen. */
+        const val PLACED = 6
+        const val PLACE_OVERLAP = 0.5f
+        const val PLACE_STEP = 0.143f
+
+        /** Kleiner hat das Netz beim Lernen keine Ausschnitte gesehen. */
+        const val PLACE_SMALLEST = 0.18f
+
+        /** Siehe [ranks]. */
+        const val RANK_PICK = 9f
+        const val RANK_PLACE = 0.7f
+        const val RANK_CROP = 2f
+        const val RANK_BEAUTY = 9f
+        const val RANK_RULE = 0.3f
+        const val RANK_WIDE = 3f
+
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
         const val CHOSEN = 24
@@ -1112,6 +1178,9 @@ class Scene(
             s.view = View(HeatMap(W, H, front), free(interest), free(dark), free(clutter))
         }
     }
+
+    /** Was OWL-ViT an jeder Stelle innen sieht, siehe [Models.place]; null, wenn es das Bild nicht kennt. */
+    internal var sense: FloatArray? = null
 
     /** Lesbare Schriftzeilen, erst gesucht, wenn jemand sie braucht. */
     internal var text: Lazy<List<Frame>> = lazyOf(emptyList())

@@ -69,6 +69,6 @@ class Journal(private val file: File) {
         private const val MAX_BYTES = 120_000L
         private const val KEEP = 500
 
-        fun trace(e: Throwable) = generateSequence(e) { it.cause }.take(3).joinToString(" <- ") { c -> "$c " + c.stackTrace.take(8).joinToString(" ") { "${it.fileName}:${it.lineNumber}" } }
+        fun trace(e: Throwable) = generateSequence(e) { it.cause }.take(3).joinToString(" <- ") { c -> "$c " + c.stackTrace.take(8).joinToString(" ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" } }
     }
 }

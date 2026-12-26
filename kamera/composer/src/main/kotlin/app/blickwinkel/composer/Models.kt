@@ -34,7 +34,7 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. */
-internal class Impression(val taste: Float, private val view: FloatArray) {
+internal class Impression(val taste: Float, private val view: FloatArray, /** Wie gern man ihn unter allen Ausschnitten DIESES Bildes nähme, siehe [Models.impressions]. */ val pick: Float = 0f) {
     private val length = sqrt(view.fold(0f) { a, v -> a + v * v })
 
     /** Wie ähnlich zwei Ausschnitte wirken, 1 = gleich; zwei beliebige Fotos liegen um 0,6. */
@@ -80,12 +80,15 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val beauty = env.createSession(files.read("beauty.onnx"), single)
     private val taster = env.createSession(files.read("taste.onnx"), single)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
+    private val placer = env.createSession(files.read("place.onnx"), options)
     private val depth = env.createSession(files.read("depth.onnx"), options)
     private val writing = env.createSession(files.read("text.onnx"), options)
     private val reader = env.createSession(files.read("read.onnx"), single)
     private val positions = floats(files.read("beauty_pos.bin"))
     /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
     private val likes = floats(files.read("taste.bin"))
+    /** Dasselbe, gelernt an 3200 Ausschnitten aus 356 gewöhnlichen Szenen: Welcher ist der beste dieser Szene? */
+    private val picks = floats(files.read("pick.bin"))
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
     private class Word(val name: String, val motif: Motif, val value: Float)
@@ -161,9 +164,11 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * folgt ein zweiter aus der Nähe: Eine Kerze auf dem Küchentisch ist im ganzen Bild oft zu klein.
      * [quick]: Ein Blick genügt.
      */
-    fun spot(img: RgbImage, quick: Boolean = false): List<Detection> {
-        val found = spotOnce(img).toMutableList()
-        if (quick || found.any { it.score * it.value > 0.28f }) return distinct(found)
+    fun spot(img: RgbImage, quick: Boolean = false): Spotted {
+        var sense: FloatArray? = null
+        val found = spotOnce(img) { sense = it }.toMutableList()
+        val s = sense!!
+        if (quick || found.any { it.score * it.value > 0.28f }) return Spotted(distinct(found), s)
         // Drei überlappende Streifen, fast quadratisch: im Vergleich die beste Ausbeute für die wenigste Zeit
         for (n in 0..2) {
             val tile = Frame(0.05f, n * 0.2f, 0.9f, 0.6f)
@@ -174,10 +179,30 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
                 if (!cut && d.value > 0f && d.score > 0.12f) found += d.copy(score = d.score * 0.95f, box = Frame(tile.left + b.left * tile.width, tile.top + b.top * tile.height, b.width * tile.width, b.height * tile.height))
             }
         }
-        return distinct(found)
+        return Spotted(distinct(found), s)
     }
 
-    private fun spotOnce(img: RgbImage): List<Detection> {
+    /** Was OWL-ViT erkennt, und [sense]: was es an jeder von 24 × 24 Stellen des Bildes innen sieht, je [SENSE] Werte. Daraus macht [place] Noten. */
+    class Spotted(val found: List<Detection>, val sense: FloatArray)
+
+    /**
+     * Wie gut sitzt jeder Ausschnitt im ganzen Bild? Das Netz sieht auch, was gleich hinter dem Rand weitergeht, also ob etwas zerschnitten wird
+     * oder ob nebenan das Bessere liegt. Vergleichbar nur innerhalb eines Bildes.
+     */
+    fun place(sense: FloatArray, frames: List<Frame>): FloatArray {
+        val boxes = FloatArray(frames.size * 4)
+        frames.forEachIndexed { i, f -> boxes[i * 4] = f.left; boxes[i * 4 + 1] = f.top; boxes[i * 4 + 2] = f.width; boxes[i * 4 + 3] = f.height }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(sense), longArrayOf(1, (sense.size / SENSE).toLong(), SENSE.toLong())).use { map ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(boxes), longArrayOf(frames.size.toLong(), 4)).use { b ->
+                placer.run(mapOf("map" to map, "frames" to b)).use { r ->
+                    val buf = (r[0] as OnnxTensor).floatBuffer
+                    return FloatArray(buf.remaining()).also { buf.get(it) }
+                }
+            }
+        }
+    }
+
+    private fun spotOnce(img: RgbImage, sense: ((FloatArray) -> Unit)? = null): List<Detection> {
         val n = SPOT_SIZE
         val small = img.resample(Frame.FULL, n, n)
         val data = FloatArray(3 * n * n)
@@ -185,7 +210,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         val found = mutableListOf<Detection>()
         OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, n.toLong(), n.toLong())).use { image ->
             OnnxTensor.createTensor(env, FloatBuffer.wrap(wordVectors), longArrayOf(words.size.toLong(), (wordVectors.size / words.size).toLong())).use { w ->
-                spotter.run(mapOf("image" to image, "words" to w), setOf("boxes", "scores")).use { r ->
+                spotter.run(mapOf("image" to image, "words" to w), setOfNotNull("boxes", "scores", "sense".takeIf { sense != null })).use { r ->
+                    if (sense != null) (r["sense"].get() as OnnxTensor).floatBuffer.let { b -> sense(FloatArray(b.remaining()).also { b.get(it) }) }
                     val boxes = (r["boxes"].get() as OnnxTensor).floatBuffer
                     val scores = (r["scores"].get() as OnnxTensor).floatBuffer
                     for (i in 0 until boxes.remaining() / 4) {
@@ -425,8 +451,12 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         for (i in 0 until size) for (c in 0..2) data[c * size + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
         val out = run(taster, data, longArrayOf(1, 3, TASTE_H.toLong(), TASTE_W.toLong()))
         var sum = likes[out.size]
-        for (i in out.indices) sum += likes[i] * out[i]
-        return Impression(sum, out)
+        var pick = picks[out.size]
+        for (i in out.indices) {
+            sum += likes[i] * out[i]
+            pick += picks[i] * out[i]
+        }
+        return Impression(sum, out, pick)
     }
 
     /**
@@ -476,6 +506,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         reader.close()
         depth.close()
         cropper.close()
+        placer.close()
         taster.close()
         spotter.close()
         saliency.close()
@@ -486,6 +517,9 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
 
     companion object {
         const val TEXT_SIZE = 576
+
+        /** So viele Werte hat OWL-ViT innen je Stelle. */
+        const val SENSE = 768
 
         /** So viele Zeichen kennt read.onnx, dazu „kein Zeichen“ und Leerzeichen. */
         private const val CHARACTERS = 838

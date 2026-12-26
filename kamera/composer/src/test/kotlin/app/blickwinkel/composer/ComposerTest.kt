@@ -201,7 +201,7 @@ class ComposerTest {
             assertTrue(f.looks.size in 4..5 && f.looks.any { it.first == Look.AUTO } && f.looks.all { it.second in 0.3f..1f })
             f.crop?.let { k ->
                 assertTrue(k.zoom <= 1.3f && k.frame.left >= 0 && k.frame.top >= 0 && k.frame.right <= 1.0001f && k.frame.bottom <= 1.0001f)
-                val scene = Scene.analyse(img, m.saliency(img), m.segment(img), m.detect(img), m.spot(img))
+                val scene = Scene.analyse(img, m.saliency(img), m.segment(img), m.detect(img), m.spot(img).found)
                 for (s in scene.subjects) assertTrue(s.box.left >= k.frame.left && s.box.right <= k.frame.right && s.box.top >= k.frame.top && s.box.bottom <= k.frame.bottom)
             }
         }

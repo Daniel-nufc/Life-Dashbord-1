@@ -62,8 +62,9 @@ fun TreasuresScreen(
     val found = ui.found
     val finished = found != null && ui.seen >= ui.total && ui.waiting == 0
     if (found.isNullOrEmpty()) Notice(
-        if (finished) "Kein Schatz dabei" else "In alten Fotos steckt mehr",
-        if (finished) "Ich habe alle ${ui.total} Fotos durchsucht. Mach neue, dann schaue ich wieder nach."
+        if (finished && ui.total == 0) "Noch nichts zu durchsuchen" else if (finished) "Kein Schatz dabei" else "In alten Fotos steckt mehr",
+        if (finished && ui.total == 0) "Schätze suche ich nur in scharfen Fotos mit genug Bildpunkten zum Heranzoomen. Davon ist hier noch keins."
+        else if (finished) "Ich habe alle ${ui.total} Fotos durchsucht. Mach neue, dann schaue ich wieder nach."
         else "Ich schaue kurz über alle Fotos und suche in den besten ganz genau. Du siehst nur Ausschnitte, die man sofort posten könnte, die stärksten kommen meist zuerst.",
         Modifier.weight(1f),
     )
@@ -98,6 +99,7 @@ fun TreasuresScreen(
             found == null -> "Ich lese deine Galerie …"
             ui.searching && ui.seen >= ui.total -> if (ui.waiting == 1) "Alle angesehen. Bei einem schaue ich noch genau hin." else "Alle angesehen. Bei den besten ${ui.waiting} schaue ich noch genau hin."
             ui.searching -> "${ui.seen} von ${ui.total} Fotos angesehen. Lass die App offen."
+            finished && ui.total == 0 -> "Keine passenden Fotos gefunden."
             finished -> "Alle ${ui.total} Fotos durchsucht."
             ui.seen > 0 -> "${ui.seen} von ${ui.total} Fotos angesehen."
             else -> if (ui.total == 1) "1 Foto ist groß genug" else "${ui.total} Fotos sind groß genug für einen Ausschnitt"

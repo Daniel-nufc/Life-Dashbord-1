@@ -46,7 +46,7 @@ class PhotoLab {
                     ImageIO.write(cut, "png", File(out, "schnitt").apply { mkdirs() }.resolve(file.nameWithoutExtension + ".png"))
                     g.drawImage(img, w, 0, 2 * w, h, (f.left * img.width).toInt(), (f.top * img.height).toInt(), (f.right * img.width).toInt(), (f.bottom * img.height).toInt(), null)
                 }
-                val scene = img.toRgb().let { Scene.analyse(it, models.saliency(it), models.segment(it), models.detect(it), models.spot(it)) }
+                val scene = img.toRgb().let { Scene.analyse(it, models.saliency(it), models.segment(it), models.detect(it), models.spot(it).found) }
                 for (y in 0 until h) for (x in 0 until w) {
                     val v = (scene.interest.v[(y * Scene.H / h) * Scene.W + x * Scene.W / w] * 160).toInt().coerceIn(0, 255)
                     sheet.setRGB(2 * w + x, y, v * 0x10101)
@@ -120,7 +120,7 @@ class PhotoLab {
     fun find() {
         val dir = System.getProperty("find.dir") ?: return
         loadModels(1).use { m ->
-            System.getProperty("find.debug")?.let { f -> val i = ImageIO.read(File(f)).toRgb(); m.spot(i).filter { it.value > 0 }.forEach { println("SPOT ${it.name} ${it.score} ${it.box}") }; Scene.analyse(i, m.saliency(i), m.segment(i), m.detect(i), m.spot(i)).subjects.forEach { println("SUBJ ${it.name} ${it.motif} ${it.strength} ${it.box}") } }
+            System.getProperty("find.debug")?.let { f -> val i = ImageIO.read(File(f)).toRgb(); m.spot(i).found.filter { it.value > 0 }.forEach { println("SPOT ${it.name} ${it.score} ${it.box}") }; Scene.analyse(i, m.saliency(i), m.segment(i), m.detect(i), m.spot(i).found).subjects.forEach { println("SUBJ ${it.name} ${it.motif} ${it.strength} ${it.box}") } }
             val lines = File(dir).listFiles()!!.filter { it.isFile }.sorted().parallelStream().map { file ->
                 file.name + "\t" + Composer(m).suggest(ImageIO.read(file).toRgb()).joinToString("\t") { with(it.frame) { "$left;$top;$width;$height;${it.name ?: it.motif};${it.score}" } }
             }.toList()

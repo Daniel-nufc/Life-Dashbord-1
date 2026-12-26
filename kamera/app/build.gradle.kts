@@ -26,7 +26,7 @@ android {
         targetSdk = 35
         versionCode = 41
         versionName = "4.0"
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") } // -Pabi=x86_64 für den Emulator
     }
     // Unkomprimiert, damit die App die Dateien direkt einblenden kann (CameraEngine)
     androidResources { noCompress += listOf("onnx", "bin", "txt") }
@@ -44,7 +44,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Wirft unbenutzten Bibliothekscode hinaus (allein die Symbole wären über 30 MB) und macht den Start schneller
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
         }
         debug { applicationIdSuffix = ".debug" }
