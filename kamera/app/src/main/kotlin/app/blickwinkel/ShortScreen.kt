@@ -158,6 +158,7 @@ internal fun ShortRoute(
     }
     fun failed(e: Throwable, text: String) {
         if (e is CancellationException) throw e
+        Journal(context).add("Kurzfilm", Journal.trace(e))
         toast(context, if (e is OutOfMemoryError) Errands.NO_MEMORY else text)
     }
     fun restart(text: String? = null) {
@@ -177,7 +178,7 @@ internal fun ShortRoute(
                 val tapes = withContext(Dispatchers.IO) {
                     order.map { i ->
                         job.ensureActive()
-                        try { read(context, uris[i]) } catch (e: Exception) { if (e is CancellationException) throw e; null }
+                        try { read(context, uris[i]) } catch (e: Exception) { if (e is CancellationException) throw e; Journal(context).add("Kurzfilm", "Video ${i + 1}: " + Journal.trace(e)); null }
                     }.toMutableList()
                 }
                 val cutter = Cutter(critic())
@@ -188,6 +189,7 @@ internal fun ShortRoute(
                     } catch (e: Exception) {
                         // Mitten drin kaputt: ohne dieses Video weiter
                         if (e is CancellationException) throw e
+                        Journal(context).add("Kurzfilm", "Ansehen, Video ${i + 1}: " + Journal.trace(e))
                         tapes[i] = null
                         null
                     }
@@ -212,10 +214,10 @@ internal fun ShortRoute(
         val s = source ?: return@LaunchedEffect
         try {
             state = "Ich suche die besten Stellen" to 0f
-            val c = withContext(Dispatchers.Default) { videoBench.withLock {
+            val c = s.choices[pace] ?: withContext(Dispatchers.Default) { videoBench.withLock {
                 val job = currentCoroutineContext()
                 s.cutter.takes(s.scans, s.tapes, pace) { p -> job.ensureActive(); state = "Ich suche die besten Stellen" to p }
-            } }
+            } }.also { s.choices[pace] = it }
             if (c.chosen.isEmpty()) return@LaunchedEffect restart("Hier finde ich keine gute Stelle. Nimm Videos, die hell und ruhig sind.")
             used = c.chosen.toSet()
             choice = s to (c.chosen + c.spare).sortedWith(compareBy({ it.film }, { it.from }))
@@ -229,6 +231,7 @@ internal fun ShortRoute(
         try {
             val want = all.filter { it in used }
             val missing = want.filter { s.scenes[it] == null }
+            val bad = mutableSetOf<Take>()
             if (missing.isNotEmpty()) withContext(Dispatchers.Default) { videoBench.withLock {
                 val job = currentCoroutineContext()
                 missing.forEachIndexed { i, t ->
@@ -236,9 +239,21 @@ internal fun ShortRoute(
                         job.ensureActive()
                         state = "Ich schneide Stelle ${i + 1} von ${missing.size}" to (i + p) / missing.size
                     }
-                    s.scenes[t] = Scene.of(s.cutter.plan(s.tapes[t.film]!!, t) { step(0.7f * it) }, s.tapes, s.fps) { step(0.7f) }
+                    try {
+                        s.scenes[t] = Scene.of(s.cutter.plan(s.tapes[t.film]!!, t) { step(0.7f * it) }, s.tapes, s.fps) { step(0.7f) }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Journal(context).add("Kurzfilm", "Schneiden: " + Journal.trace(e))
+                        bad += t
+                    }
                 }
             } }
+            if (bad.isNotEmpty()) {
+                if (bad.size == want.size) return@LaunchedEffect restart("Keine Stelle ließ sich schneiden. Versuch es mit anderen Videos.")
+                toast(context, if (bad.size == 1) "Eine Stelle ließ sich nicht schneiden, ich lasse sie weg." else "${bad.size} Stellen ließen sich nicht schneiden, ich lasse sie weg.")
+                used = used - bad
+                return@LaunchedEffect
+            }
             val scenes = want.map { s.scenes.getValue(it) }
             looks = withContext(Dispatchers.Default) { Feed.looks(want.map { Look.traits(it.image).mood }, 5).filter { it.first != Look.ORIGINAL } + (Look.ORIGINAL to 1f) }
             shown = scenes
@@ -254,7 +269,7 @@ internal fun ShortRoute(
         if (shown.isEmpty()) return@LaunchedEffect
         // Gibt es den Filter nach einem anderen Tempo nicht mehr zur Wahl, bleibt er trotzdem
         val amount = looks.find { it.first == look }?.second ?: 0.8f
-        film = withContext(Dispatchers.Default) { ShortFilm(shown, s.tapes, s.fps, Toning.of(look, amount, shown.map { it.cut.take.image }), loud) }
+        film = withContext(Dispatchers.Default) { ShortFilm(shown, s.tapes, s.fps, Toning.of(look, amount, shown.map { it.cut.take.image }), loud, look) { Journal(context).add("Kurzfilm", "Ton: " + Journal.trace(it)) } }
         if (shown.map { it.cut.take }.toSet() == used) state = null
     }
 
@@ -263,9 +278,10 @@ internal fun ShortRoute(
     val takes = choice?.second
     if (now == null || takes == null) return ShortWait("${state?.first ?: "Gleich fertig"}, ${percent(state?.second ?: 1f)}", state?.second ?: 1f, onBack)
     val here = rememberCoroutineScope()
-    val work = rememberFilmWork("Kurzfilm" to (source to turn))
+    val work = rememberFilmWork("Kurzfilm" to from)
     val idle = work.part == null
-    val key = listOf(shown, look, loud)
+    // Vom gezeigten Film, nicht von den Knöpfen: Eben Angetipptes ist vielleicht noch nicht darin
+    val key = now.key
     FilmScreen(
         "Kurzfilm", now, 0.4f, state?.let { "${it.first}, ${percent(it.second)}" } ?: "${now.seconds.roundToInt()} Sekunden. Stelle antippen: weg oder wieder dazu.", work.part,
         onSave = { work.save(key, now) }, onShare = { work.share(here, key, now, null) }, onInstagram = { work.share(here, key, now, "com.instagram.android") }, onBack = onBack,
@@ -287,4 +303,7 @@ internal fun ShortRoute(
 /** Die gelesenen Videos, schon in der Reihenfolge des Films, und was daraus fertig geschnitten ist. */
 private class Source(val cutter: Cutter, val tapes: List<Recording?>, val scans: List<Cutter.Scan?>, val fps: Int) {
     val scenes = java.util.concurrent.ConcurrentHashMap<Take, Scene>()
+
+    /** Je Tempo nur einmal suchen: So bleiben es beim Hin und Her dieselben Stellen, und nichts wird doppelt geschnitten. */
+    val choices = java.util.concurrent.ConcurrentHashMap<Pace, Cutter.Choice>()
 }

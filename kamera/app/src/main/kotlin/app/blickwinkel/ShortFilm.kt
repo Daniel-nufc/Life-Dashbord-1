@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import app.blickwinkel.composer.Cut
+import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Order
 import app.blickwinkel.composer.Projector
 import app.blickwinkel.composer.Sound
@@ -40,7 +41,12 @@ internal class Scene(val cut: Cut, private val small: List<ByteArray>) {
  * Der Kurzfilm: Die Vorschau zeigt die kleinen Bilder, das Video entsteht in voller Größe frisch aus den Originalen ([tapes]),
  * immer nur ein Bild auf einmal. [loud]: mit Originalton.
  */
-internal class ShortFilm(val scenes: List<Scene>, private val tapes: List<Recording?>, override val fps: Int, private val tone: Toning, private val loud: Boolean) : Film() {
+internal class ShortFilm(
+    val scenes: List<Scene>, private val tapes: List<Recording?>, override val fps: Int, private val tone: Toning, private val loud: Boolean, look: Look = Look.AUTO, private val trouble: (Throwable) -> Unit = {},
+) : Film() {
+    /** Woran man denselben Film wiedererkennt. Nur Zahlen und Namen: Das wird lange aufgehoben und soll keine Bilder festhalten. */
+    val key: Any = listOf(scenes.map { s -> s.cut.take.let { Triple(it.film, it.from, it.until) } }, look, loud)
+
     private val order = Order(scenes.map { it.cut }, fps)
     private val tones = order.tones(tone)
     override val seconds = order.seconds
@@ -82,7 +88,7 @@ internal class ShortFilm(val scenes: List<Scene>, private val tapes: List<Record
             val from = (order.span(k).start * Sound.RATE).toInt()
             val count = minOf((order.span(k).endInclusive * Sound.RATE).toInt(), out.size / 2) - from
             // Fehlt einer Stelle der Ton, bleibt sie still
-            tapes[s.cut.take.film]?.let { t -> runCatching { t.sound(s.cut.take.from, count) }.getOrNull() }?.copyInto(out, 2 * from)
+            tapes[s.cut.take.film]?.let { t -> runCatching { t.sound(s.cut.take.from, count) }.onFailure(trouble).getOrNull() }?.copyInto(out, 2 * from)
         }
         return out
     }

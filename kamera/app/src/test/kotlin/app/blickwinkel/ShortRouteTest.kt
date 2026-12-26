@@ -67,10 +67,11 @@ class ShortRouteTest {
         override val fps = 15f
         private val big = Bitmap.createScaledBitmap(photo, 560, 560 * photo.height / photo.width, true).let { b -> RgbImage(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }) }
         @Volatile var open = 0
+        @Volatile var opened = 0
 
         override fun from(second: Float) = object : Roll {
             private var n = floor(second * fps + 0.01f).toInt() - 1
-            init { open++ }
+            init { open++; opened++ }
             override fun next() = (++n / fps).takeIf { it < seconds }
             override fun picture(): Yuv {
                 val dx = (30 + 3 * n / fps + 2 * sin(n * 1.3f)).toInt()
@@ -136,6 +137,32 @@ class ShortRouteTest {
     }
 
     @Test
+    fun `eine kaputte Stelle faellt weg, der Rest bleibt, und Ruhig bleibt derselbe Film`() {
+        val said = mutableListOf<String>()
+        val good = Wander(0.2f)
+        // Lässt sich ansehen, aber nicht schneiden
+        val bad = object : Recording by Wander(0.8f) {
+            private val inner = Wander(0.8f)
+            override fun from(second: Float): Roll = if (Throwable().stackTrace.any { it.methodName == "plan" }) throw IOException("Dekoder hängt") else inner.from(second)
+        }
+        rule.setContent { BlickwinkelTheme { ShortRoute({ critic }, { _, u -> if (u.lastPathSegment == "0") good else bad }, { _, a -> a.map { null } }, { _, t -> said += t }, List(2) { Uri.parse("content://film/$it") }) {} } }
+        ready()
+        assertTrue("$said", said.isNotEmpty() && said.all { "nicht schneiden" in it && "lasse" in it })
+        assertTrue("steht im Bericht", "Dekoder hängt" in Journal(rule.activity).report("1"))
+        val opened = good.opened
+        rule.onNodeWithText("Zügig").performClick()
+        rule.waitForIdle()
+        ready()
+        val more = good.opened
+        assertTrue(more > opened)
+        // Zurück zu Ruhig: Alles ist noch da, nichts wird neu gerechnet
+        rule.onNodeWithText("Ruhig").performClick()
+        rule.waitForIdle()
+        ready()
+        assertEquals(more, good.opened)
+    }
+
+    @Test
     fun `klare Absagen, und danach geht es von vorn los`() {
         val said = mutableListOf<String>()
         var turn by mutableStateOf(0)
@@ -194,6 +221,10 @@ class ShortRouteTest {
         }
         film.done()
         assertEquals(0, tape.open)
+        // Neu geschnitten ist es derselbe Film, mit anderem Filter nicht
+        fun film(look: app.blickwinkel.composer.Look) = ShortFilm(takes.map { Scene.of(cutter.plan(tape, it), listOf(tape), 30) {} }, listOf(tape), 30, app.blickwinkel.composer.Toning.of(look, 0.8f, emptyList()), true, look)
+        assertEquals(film(app.blickwinkel.composer.Look.KINO).key, film(app.blickwinkel.composer.Look.KINO).key)
+        assertTrue(film(app.blickwinkel.composer.Look.KINO).key != film(app.blickwinkel.composer.Look.AUTO).key)
         assertEquals((film.seconds * 48_000).toInt(), film.sound()!!.size / 2, 2)
     }
 

@@ -97,7 +97,7 @@ abstract class Film {
                     }
                 }
                 val o = codec.dequeueOutputBuffer(info, 10_000)
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && track < 0) {
                     track = out.addTrack(codec.outputFormat)
                     tone?.join(out)
                     out.start()

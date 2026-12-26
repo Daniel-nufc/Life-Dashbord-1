@@ -1,5 +1,6 @@
 package app.blickwinkel.composer
 
+import java.util.concurrent.CancellationException
 import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -129,7 +130,14 @@ class Cutter(private val critic: Critic) {
     private val seen = HashMap<Pair<Int, Int>, View?>()
 
     private fun view(film: Int, tape: Tape, second: Float): View? = seen.getOrPut(film to (second * 5).roundToInt()) {
-        val img = still(tape, second) ?: return@getOrPut null
+        // Lässt sich ein Bild nicht lesen, fehlt nur diese Stelle
+        val img = try {
+            still(tape, second)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return@getOrPut null
         val roles = critic.roles(img)
         val strip = critic.strip(img, Star.of(listOf(roles), min(1f, img.height * RATIO / img.width))?.boxes?.get(0))
         View(strip, img.cut(strip.frame), roles.any { it.kind != Role.Kind.THING && it.box.height > 0.12f })

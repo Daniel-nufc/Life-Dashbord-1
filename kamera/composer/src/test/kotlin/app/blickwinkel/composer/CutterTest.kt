@@ -2,6 +2,9 @@ package app.blickwinkel.composer
 
 import app.blickwinkel.composer.Cutter.Pace
 import app.blickwinkel.composer.Role.Kind
+import kotlin.math.ln
+import kotlin.math.sqrt
+import kotlin.math.pow
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -342,6 +345,74 @@ class CutterTest {
         assertEquals(0 to 100, short[4800].toInt() to short[4801].toInt())
         assertEquals(0, short[12000].toInt())
         assertTrue(Sound.fit(ShortArray(0), 1, 44_100, 10).all { it.toInt() == 0 })
+    }
+
+    @Test
+    fun `aus HDR werden normale Farben`() {
+        // Rückwärts gerechnet: So legt eine Kamera eine Farbe in HLG und in PQ ab
+        fun stored(glow: Glow, rgb: List<Int>): Yuv {
+            val c = rgb.map { (it / 255.0).pow(2.2) }
+            val wide = listOf(0.6274 * c[0] + 0.3293 * c[1] + 0.0433 * c[2], 0.0691 * c[0] + 0.9195 * c[1] + 0.0114 * c[2], 0.0164 * c[0] + 0.0880 * c[1] + 0.8956 * c[2])
+            val e = if (glow == Glow.PQ) wide.map { v -> (v * 203 / 10_000).pow(0.1593017578125).let { ((0.8359375 + 18.8515625 * it) / (1 + 18.6875 * it)).pow(78.84375) } }
+            else {
+                val y = 0.2627 * wide[0] + 0.678 * wide[1] + 0.0593 * wide[2]
+                wide.map { v -> (v * 0.203 * (y * 0.203).pow(-1 / 6.0)).let { if (it <= 1 / 12.0) sqrt(3 * it) else 0.17883277 * ln(12 * it - 0.28466892) + 0.55991073 } }
+            }
+            val y = 0.2627 * e[0] + 0.678 * e[1] + 0.0593 * e[2]
+            fun fill(n: Int, v: Double) = ByteArray(n) { v.roundToInt().toByte() }
+            return Yuv(4, 4, fill(16, 16 + 219 * y), 4, fill(4, 128 + 224 * (e[2] - y) / 1.8814), fill(4, 128 + 224 * (e[0] - y) / 1.4746), 2, 1, paint = Paint.BT2020, glow = glow)
+        }
+        for (glow in Glow.entries) {
+            for (rgb in listOf(listOf(128, 128, 128), listOf(194, 148, 123), listOf(202, 65, 65), listOf(70, 120, 190), listOf(60, 110, 50), listOf(30, 30, 30))) {
+                val p = stored(glow, rgb).small(4).pixels[5]
+                val got = listOf(p shr 16 and 255, p shr 8 and 255, p and 255)
+                for (k in 0..2) assertTrue(abs(rgb[k] - got[k]) <= 9, "$glow $rgb wurde $got")
+            }
+            // Papierweiß ist fast weiß, ohne dass Helleres gleich aussieht
+            val white = stored(glow, listOf(255, 255, 255)).small(4).pixels[5] and 255
+            val sun = stored(glow, listOf(330, 330, 330)).small(4).pixels[5] and 255
+            assertTrue(white in 232..248 && sun > white + 3, "$glow $white $sun")
+        }
+    }
+
+    @Test
+    fun `Tonstuecke schliessen ohne Loch an`() {
+        for (rate in listOf(44_100, 48_000)) for (from in listOf(0f, 0.7f, 1234.56f)) {
+            val start = (from * 1e6).toLong()
+            val tape = SoundTape(start, rate, 2, rate + rate / 5)
+            // Pakete zu 1024 Werten, ihre Zeit auf Mikrosekunden gekürzt; das erste beginnt vor dem Schnitt
+            val first = (from.toDouble() * rate / 1024).toLong()
+            for (n in first..first + 60) tape.add(n * 1024 * 1_000_000 / rate, ShortArray(2048) { 5000 })
+            val s = tape.fit(40_000)
+            assertTrue((2 * 3000 until 2 * 37_000).all { s[it].toInt() == 5000 }, "$rate $from")
+        }
+        // Fehlt wirklich etwas, bleibt es dort still, und danach stimmt die Zeit wieder
+        val gap = SoundTape(0, 48_000, 1, 48_000)
+        gap.add(0, ShortArray(9600) { 5000 })
+        gap.add(400_000, ShortArray(9600) { 7000 })
+        val s = gap.fit(28_800)
+        assertEquals(listOf(5000, 0, 7000), listOf(7000, 14_000, 22_000).map { s[2 * it].toInt() })
+        // Bei Rundumton gehört die Mitte dazu, und es übersteuert nicht
+        val round = Sound.fit(ShortArray(6 * 9600) { if (it % 6 == 2) 10_000 else 0 }, 6, 48_000, 9600)
+        assertEquals(7000, round[9600].toInt())
+        assertEquals(32_767, Sound.fit(ShortArray(6 * 9600) { 30_000 }, 6, 48_000, 9600)[9600].toInt())
+    }
+
+    @Test
+    fun `ein Aussetzer im Video oeffnet es nicht immer wieder neu`() {
+        val whole = Painted(4f, 1, 160, 90, fps = 30f)
+        val torn = object : Tape by whole {
+            override fun from(second: Float) = whole.from(second).let { r -> object : Roll by r { override fun next(): Float? { while (true) { val t = r.next() ?: return null; if (t < 1.4f || t > 1.9f) return t } } } }
+        }
+        val order = Order(listOf(cutter.plan(whole, taken(whole, 1f), 50)), 30)
+        whole.opened = 0
+        val px = IntArray(36 * 64)
+        Projector(listOf(torn), order, null).use { p ->
+            for (n in 0 until order.frames) p.paint(n, 36, 64, px)
+            assertEquals(1, whole.opened)
+            p.paint(0, 36, 64, px)
+            assertEquals(2, whole.opened)
+        }
     }
 
     @Test

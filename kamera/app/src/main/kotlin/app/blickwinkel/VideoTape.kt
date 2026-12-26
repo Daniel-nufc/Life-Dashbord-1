@@ -12,9 +12,11 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
 import app.blickwinkel.composer.Cutter
+import app.blickwinkel.composer.Glow
 import app.blickwinkel.composer.Paint
 import app.blickwinkel.composer.Roll
 import app.blickwinkel.composer.Sound
+import app.blickwinkel.composer.SoundTape
 import app.blickwinkel.composer.Tape
 import app.blickwinkel.composer.Yuv
 import java.io.IOException
@@ -43,6 +45,13 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
     override val seconds: Float
     override val loud: Boolean
 
+    /** Was der Dekoder nicht dazusagt, steht hoffentlich in der Datei. */
+    private val transfer: Int
+    private val standard: Int
+
+    /** Dieses Video gibt der Dekoder nur mit zehn Bit je Farbe her. */
+    private var ten = false
+
     init {
         val file = open()
         try {
@@ -55,10 +64,26 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
             fps = f.number(MediaFormat.KEY_FRAME_RATE, 30).toFloat().takeIf { it in 5f..960f } ?: 30f
             seconds = if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) / 1e6f else 0f
             loud = file.track("audio/") != null
+            transfer = f.number(MediaFormat.KEY_COLOR_TRANSFER, 0)
+            standard = f.number(MediaFormat.KEY_COLOR_STANDARD, 0)
             if (w < 64 || h < 64 || seconds <= 0) throw IOException("leer")
         } finally {
             file.release()
         }
+        // Ein Bild zur Probe: Was sich hier nicht lesen lässt, soll nicht erst mitten in der Arbeit auffallen
+        try {
+            probe()
+        } catch (e: Exception) {
+            Journal(app).add("Video", "$width x $height, Helligkeit $transfer: $e")
+            ten = true
+            probe()
+        }
+    }
+
+    private fun probe() = Pictures(Decoder(open(), "video/", 0f, ten), 0f).use {
+        it.next() ?: throw IOException("kein Bild")
+        it.picture()
+        Journal(app).add("Video", it.about())
     }
 
     private fun open() = MediaExtractor().also { e ->
@@ -70,10 +95,10 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
         }
     }
 
-    override fun from(second: Float): Roll = Pictures(Decoder(open(), "video/", second), second)
+    override fun from(second: Float): Roll = Pictures(Decoder(open(), "video/", second, ten), second)
 
     /** Ein Dekoder bei der Arbeit: Gepacktes hinein, Fertiges heraus. */
-    private class Decoder(private val file: MediaExtractor, kind: String, from: Float) : AutoCloseable {
+    private class Decoder(private val file: MediaExtractor, kind: String, from: Float, ten: Boolean = false) : AutoCloseable {
         lateinit var codec: MediaCodec
         val info = MediaCodec.BufferInfo()
         private var fed = false
@@ -87,7 +112,7 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
                 file.seekTo((from * 1_000_000).toLong(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
                 if (kind == "video/") {
-                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, if (ten) MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 else MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
                     // Aufrichten mache ich selbst; HDR bitte schon umgerechnet, wenn das Handy es kann
                     format.setInteger(MediaFormat.KEY_ROTATION, 0)
                     format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
@@ -143,9 +168,10 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
         private var v = ByteArray(0)
 
         override fun next(): Float? {
-            drop()
             while (true) {
+                // Am Ende bleibt das letzte Bild stehen
                 val o = decoder.next() ?: return null
+                drop()
                 val t = decoder.info.presentationTimeUs / 1e6f
                 // Ab dem letzten Schlüsselbild muss alles mitlaufen; gebraucht wird erst das, was hier zu sehen ist
                 if (t > second - 0.9f / fps) {
@@ -154,6 +180,16 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
                 }
                 decoder.codec.releaseOutputBuffer(o, false)
             }
+        }
+
+        /** Macht der Dekoder aus HDR selbst ein normales Bild? Kann er es nicht, streicht Android die Bitte aus dem Format. */
+        private fun converted() = runCatching { decoder.codec.inputFormat.number(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, 0) }.getOrDefault(0) == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+
+        /** Fürs Tagebuch. */
+        fun about(): String {
+            val f = decoder.codec.getOutputFormat(held)
+            return "${decoder.codec.name}, $width x $height, %.1f Bilder, Drehung $turn, Bildformat ${decoder.codec.getOutputImage(held)?.format}, Farben ${f.number(MediaFormat.KEY_COLOR_STANDARD, 0)}/$standard, ".format(java.util.Locale.GERMANY, fps) +
+                "Helligkeit ${f.number(MediaFormat.KEY_COLOR_TRANSFER, 0)}/$transfer, selbst umgerechnet ${converted()}, zehn Bit $ten"
         }
 
         private fun drop() {
@@ -170,11 +206,16 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
             val x = box.left / 2 * 2
             val z = box.top / 2 * 2
             val (yp, up, vp) = image.planes
-            val paint = when (f.number(MediaFormat.KEY_COLOR_STANDARD, 0)) {
+            val paint = when (f.number(MediaFormat.KEY_COLOR_STANDARD, standard)) {
                 MediaFormat.COLOR_STANDARD_BT2020 -> Paint.BT2020
                 MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC -> Paint.BT601
                 MediaFormat.COLOR_STANDARD_BT709 -> Paint.BT709
                 else -> if (minOf(w, h) >= 720) Paint.BT709 else Paint.BT601
+            }
+            val glow = when (f.number(MediaFormat.KEY_COLOR_TRANSFER, if (converted()) 0 else transfer)) {
+                MediaFormat.COLOR_TRANSFER_HLG -> Glow.HLG
+                MediaFormat.COLOR_TRANSFER_ST2084 -> Glow.PQ
+                else -> null
             }
             val full = f.number(MediaFormat.KEY_COLOR_RANGE, 0) == MediaFormat.COLOR_RANGE_FULL
             if (image.format == ImageFormat.YCBCR_P010) {
@@ -182,12 +223,12 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
                 y = yp.high(x, z, w, h, y)
                 u = up.high(x / 2, z / 2, w / 2, h / 2, u)
                 v = vp.high(x / 2, z / 2, w / 2, h / 2, v)
-                return Yuv(w, h, y, w, u, v, w / 2, 1, turn, paint, full)
+                return Yuv(w, h, y, w, u, v, w / 2, 1, turn, paint, full, glow)
             }
             y = yp.bytes(x, z, y)
             u = up.bytes(x / 2, z / 2, u)
             v = vp.bytes(x / 2, z / 2, v)
-            return Yuv(w, h, y, yp.rowStride, u, v, up.rowStride, up.pixelStride, turn, paint, full)
+            return Yuv(w, h, y, yp.rowStride, u, v, up.rowStride, up.pixelStride, turn, paint, full, glow)
         }
 
         private fun Image.Plane.bytes(x: Int, y: Int, old: ByteArray): ByteArray {
@@ -214,26 +255,18 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
         if (!loud) return ShortArray(2 * count)
         Decoder(open(), "audio/", from).use { d ->
             val end = from + count / Sound.RATE.toFloat()
-            var rate = 0
-            var channels = 1
-            var out = ShortArray(0)
-            var size = 0
+            var tape: SoundTape? = null
             while (true) {
                 val o = d.next() ?: break
                 val f = d.codec.getOutputFormat(o)
-                rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                if (size == 0 && out.isEmpty()) out = ShortArray((count.toLong() * rate / Sound.RATE + rate / 5).toInt() * channels)
-                val t = d.info.presentationTimeUs / 1e6f
+                val t = d.info.presentationTimeUs
                 val part = d.codec.getOutputBuffer(o)!!.samples(d.info, f.number(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT))
                 d.codec.releaseOutputBuffer(o, false)
-                // An die richtige Stelle: Was vor dem Schnitt liegt, fällt weg, was fehlt, bleibt still
-                val at = ((t - from) * rate).toInt() * channels
-                for (i in maxOf(0, -at) until part.size) if (at + i < out.size) out[at + i] = part[i]
-                size = maxOf(size, minOf(out.size, at + part.size))
-                if (t > end) break
+                val to = tape ?: f.getInteger(MediaFormat.KEY_SAMPLE_RATE).let { rate -> SoundTape((from * 1e6).toLong(), rate, f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), (count.toLong() * rate / Sound.RATE + rate / 5).toInt()) }.also { tape = it }
+                to.add(t, part)
+                if (t / 1e6f > end) break
             }
-            return if (rate == 0) ShortArray(2 * count) else Sound.fit(out.copyOf(maxOf(0, size)), channels, rate, count)
+            return tape?.fit(count) ?: ShortArray(2 * count)
         }
     }
 
@@ -248,7 +281,9 @@ class VideoTape(context: Context, private val uri: Uri) : Recording {
     override fun close() = Unit
 
     companion object {
-        private fun MediaExtractor.track(kind: String) = (0 until trackCount).firstOrNull { getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(kind) == true }
+        /** Dolby Vision vom iPhone steckt zweimal in der Datei; die zweite Spur ist gewöhnliches HEVC und lässt sich überall lesen. */
+        private fun MediaExtractor.track(kind: String) = (0 until trackCount).map { it to getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+            .filter { it.second.startsWith(kind) }.minByOrNull { it.second == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION }?.first
         private fun MediaFormat.number(key: String, other: Int) = if (containsKey(key)) getInteger(key) else other
 
         /** Wann diese Videos aufgenommen wurden, in Millisekunden; null = steht nirgends. Alle aus derselben Quelle, sonst gehen die Uhren verschieden. */

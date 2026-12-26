@@ -2,6 +2,7 @@ package app.blickwinkel.composer
 
 import java.util.stream.IntStream
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
@@ -69,16 +70,20 @@ data class Pose(val re: Float = 1f, val im: Float = 0f, val x: Float = 0f, val y
 /** Wie das Video seine Farben ablegt. */
 enum class Paint(internal val red: Float, internal val blue: Float) { BT601(0.299f, 0.114f), BT709(0.2126f, 0.0722f), BT2020(0.2627f, 0.0593f) }
 
+/** Wie HDR-Videos Helligkeit ablegen: HLG, so filmt das Galaxy S25 ab Werk, oder PQ (HDR10). */
+enum class Glow { HLG, PQ }
+
 /**
  * Ein Videobild, wie es aus dem Dekoder kommt: volle Helligkeit, halbe Farbauflösung und noch nicht aufgerichtet.
- * [turn]: um so viel Grad im Uhrzeigersinn gedreht steht es richtig. [full]: Schwarz ist 0 statt 16.
+ * [turn]: um so viel Grad im Uhrzeigersinn gedreht steht es richtig. [full]: Schwarz ist 0 statt 16. [glow]: Es ist ein HDR-Bild und wird erst auf normale Helligkeit gebracht.
  */
 class Yuv(
     private val rawWidth: Int, private val rawHeight: Int,
     private val y: ByteArray, private val yRow: Int,
     private val u: ByteArray, private val v: ByteArray, private val cRow: Int, private val cStep: Int,
-    private val turn: Int = 0, paint: Paint = Paint.BT709, full: Boolean = false,
+    private val turn: Int = 0, paint: Paint = Paint.BT709, full: Boolean = false, glow: Glow? = null,
 ) {
+    private val base = glow?.let(Toning::of)
     val width = if (turn % 180 == 0) rawWidth else rawHeight
     val height = if (turn % 180 == 0) rawHeight else rawWidth
 
@@ -190,6 +195,10 @@ class Yuv(
         val red = (g + cr * redV shr 14).coerceIn(0, 16320)
         val green = (g - cb * greenU - cr * greenV shr 14).coerceIn(0, 16320)
         val blue = (g + cb * blueU shr 14).coerceIn(0, 16320)
+        if (base != null) {
+            val p = base.at(red, green, blue)
+            return tone?.at((p shr 16 and 255) shl 6, (p shr 8 and 255) shl 6, (p and 255) shl 6) ?: p
+        }
         return tone?.at(red, green, blue) ?: (255 shl 24 or (red + 32 shr 6 shl 16) or (green + 32 shr 6 shl 8) or (blue + 32 shr 6))
     }
 }
@@ -244,6 +253,38 @@ class Toning private constructor(private val cube: LongArray, lift: Float) {
 
         /** Rot, Grün und Blau liegen in einer Zahl nebeneinander, je 21 Stellen: 8 und 2 dahinter, dazu 8 zum Mischen. So reicht eine Multiplikation für alle drei. */
         private const val HALF = (512L shl 42) or (512L shl 21) or 512L
+
+        /**
+         * Aus HDR mit den Farben von BT.2020 wird ein normales Bild. Papierweiß (203 nit) kommt fast oben an, was heller ist, läuft weich aus statt auszubrennen.
+         */
+        internal fun of(glow: Glow): Toning = if (glow == Glow.HLG) hlg else pq
+
+        private val hlg by lazy { plain(Glow.HLG) }
+        private val pq by lazy { plain(Glow.PQ) }
+
+        private fun plain(glow: Glow): Toning {
+            val c = DoubleArray(3)
+            return Toning(LongArray(N * NN) { i ->
+                val e = doubleArrayOf(i / NN / (N - 1.0), i / N % N / (N - 1.0), i % N / (N - 1.0))
+                if (glow == Glow.HLG) {
+                    for (k in 0..2) e[k] = if (e[k] <= 0.5) e[k] * e[k] / 3 else (exp((e[k] - 0.55991073) / 0.17883277) + 0.28466892) / 12
+                    val bright = (0.2627 * e[0] + 0.678 * e[1] + 0.0593 * e[2]).pow(0.2) * 1000 / 203
+                    for (k in 0..2) e[k] *= bright
+                } else for (k in 0..2) {
+                    val p = e[k].pow(1 / 78.84375)
+                    e[k] = (max(0.0, p - 0.8359375) / (18.8515625 - 18.6875 * p)).pow(1 / 0.1593017578125) * 10_000 / 203
+                }
+                c[0] = 1.6605 * e[0] - 0.5876 * e[1] - 0.0728 * e[2]
+                c[1] = -0.1246 * e[0] + 1.1329 * e[1] - 0.0083 * e[2]
+                c[2] = -0.0182 * e[0] - 0.1006 * e[1] + 1.1187 * e[2]
+                val top = c.max()
+                val fade = if (top > KNEE) (KNEE + (1 - KNEE) * (1 - exp((KNEE - top) / (1 - KNEE)))) / top else 1.0
+                (0..2).fold(0L) { s, k -> (s shl 21) or ((c[k] * fade).coerceIn(0.0, 1.0).pow(1 / 2.2) * 1020).roundToInt().toLong() }
+            }, 1f)
+        }
+
+        /** Ab hier läuft Helles weich aus. */
+        private const val KNEE = 0.75
 
         /** [frames]: ein paar Bilder aus dem Film. Daraus ergibt sich EINE Einstellung für alle, auch bei [Look.AUTO]. */
         fun of(look: Look, amount: Float, frames: List<RgbImage>): Toning {
