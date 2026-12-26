@@ -272,19 +272,26 @@ class Composer(private val models: Models) {
         val rest = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
         val own = if (wish == Wish.ALL) placed(scene, maxZoom, format) else emptyList()
         models.impressions(img, own.map { format.crop(it.frame) }).forEachIndexed { i, s -> own[i].impression = s }
-        val finalists = own + rest
-        if (finalists.isEmpty()) return emptyList()
+        val field = own + rest
+        if (field.isEmpty()) return emptyList()
+        // Die Gestaltungs-KI ist mit Abstand die langsamste und verschiebt nur noch wenig: Sie sieht nur, wer ohne sie vorn liegt
+        val before = ranks(img, scene, format, field)
+        val ranked = field.indices.sortedByDescending { before[it] }
+        // Zuerst verschiedene, sonst fehlen nachher die weiteren Vorschläge
+        val varied = mutableListOf<Int>()
+        for (i in ranked) if (varied.none { field[it].frame.overlap(field[i].frame) > VARIED }) varied += i
+        val order = (varied.take(FINALISTS / 2) + ranked).distinct().take(FINALISTS)
+        val finalists = order.map(field::get)
         // Steht etwas Schönes da, soll ein gefälliger Ausschnitt vom Drumherum es nicht überstimmen
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
         fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else MISSED * max(0f, star.strength - (s?.strength ?: 0.3f))
         val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
-        val ranks = ranks(img, scene, format, finalists, marks)
         val best = finalists.mapIndexed { i, c ->
             val beauty = marks[i]
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = ranks[i],
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
             ) to c.subject
         }.sortedByDescending { it.first.rank }.let(::preferLife)
 
@@ -770,16 +777,15 @@ class Composer(private val models: Models) {
 
     /**
      * Wer gewinnt die Endrunde? Die Gewichte sind an 209 gewöhnlichen Szenen gelernt, in denen Bewerter 2078 Ausschnitte aus genau dieser Endrunde benotet haben:
-     * Am meisten zählt, was man in genau diesem Bild nehmen würde, dazu ein wenig der Sitz im ganzen Bild, das Zuschnitt-Netz und die Gestaltung.
+     * Am meisten zählt, was man in genau diesem Bild nehmen würde, dazu ein wenig der Sitz im ganzen Bild und das Zuschnitt-Netz. Dazu kommt am Ende [RANK_BEAUTY].
      * Ein Bonus für kleine Ausschnitte half nicht: Dann gewannen Schornsteine und Dachecken.
      */
-    private fun ranks(img: RgbImage, scene: Scene, format: Format, all: List<Candidate>, beauty: FloatArray): FloatArray {
+    private fun ranks(img: RgbImage, scene: Scene, format: Format, all: List<Candidate>): FloatArray {
         val frames = all.map { format.crop(it.frame) }
-        val places = scene.sense?.let { models.place(it, frames) } ?: return FloatArray(all.size) { BEAUTY_WEIGHT * (beauty[it] + soft(all[it].frame)) + TASTE_WEIGHT * all[it].taste + RULE_WEIGHT * all[it].rule }
+        val places = scene.sense?.let { models.place(it, frames) }
         val crops = models.crops(img, Frame.FULL, frames)
         return FloatArray(all.size) {
-            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * places[it] + RANK_CROP * crops[it] +
-                RANK_BEAUTY * beauty[it] + RANK_TASTE * all[it].taste + RANK_RULE * all[it].rule
+            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it] + RANK_TASTE * all[it].taste + RANK_RULE * all[it].rule
         }
     }
 
@@ -1079,6 +1085,7 @@ class Composer(private val models: Models) {
 
         /** So viele benotet am Ende auch die Gestaltungs-KI. */
         const val FINALISTS = 12
+        const val VARIED = 0.4f
         const val SURE = 2
         /** So viele Ausschnitte je Platz der Endrunde sieht sich der Geschmack vorher an. */
         const val HEAT = 2

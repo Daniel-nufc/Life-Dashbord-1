@@ -37,6 +37,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Beste Momente: Einzelbilder aus einem Video | `composer/…/Moments.kt`, `app/…/Moments.kt`, `Clip.kt` (`VideoScan`) |
 | Ausflüge: Tage mit vielen Fotos, daraus die besten verschiedenen | `composer/…/Outing.kt`, `app/…/Outings.kt`, `OutingsScreen.kt` |
 | Spiegelachse finden, Symmetrisches genau in die Mitte | `composer/…/Symmetry.kt` |
+| Aufträge: jede Woche drei Foto-Ideen, die App hakt sie selbst ab | `composer/…/Mission.kt` (Katalog, `Seen`), `app/…/Missions.kt`, `MissionsScreen.kt` |
 | Mehrere Fotos zusammen: Karussell, Video, Feed | `app/…/Series.kt`, `PostScreen.kt`, `ReelRoute.kt`, `FeedScreen.kt`, `composer/…/Show.kt` |
 | Eigene Regler für Motiv, Hintergrund, Himmel | `composer/…/Zones.kt` |
 | Laden, Zuschneiden, Rahmen, Datumsstempel, Export | `app/…/PhotoStore.kt` |
@@ -325,11 +326,13 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `segment.onnx` | PP-MobileSeg-Base ADE20K (PaddleSeg), huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx; Ausgang auf 128×128 Klassen gekürzt | Apache 2.0 |
 | `text.onnx` | PP-OCRv5 mobile det (PaddlePaddle), huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx; Farben in der Folge BGR, beide Seiten durch 32 teilbar | Apache 2.0 |
 | `read.onnx` | PP-OCRv5 mobile rec, lateinische Schrift (PaddlePaddle), huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx; nur die Sicherheit wird benutzt, darum keine Zeichenliste | Apache 2.0 |
-| `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
+| `spot.onnx`, `words.txt`, `words.bin` | OWL-ViT base/32 (Google), huggingface.co/google/owlvit-base-patch32; nur der Bildteil, auf 8 Bit verkleinert (99 MB), seit 4.1 mit einem zweiten Ausgang `sense` (die Werte vor der Wortsuche, 24 × 24 × 768). Die Wörter sind vorab in Vektoren umgerechnet | Apache 2.0 |
 | `beauty.onnx`, `beauty_pos.bin` | Charm (DINOv2-small, AADB), huggingface.co/Miosp/charm-onnx; auf 8 Bit verkleinert, Positionen für 18×24 Kacheln | Apache 2.0 |
 | `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
 | `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
 | `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
+| `pick.bin` | wie `taste.bin`, aber gelernt an der Frage „Welcher Ausschnitt ist der beste **dieser** Szene?“, siehe 4.1 | eigen |
+| `place.onnx` | drei kleine Netze (zusammen 0,6 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
 ## Bauen
@@ -439,6 +442,16 @@ Von einem Bewerter, linke und rechte Fassung gemischt. Ganz blind ist das hier n
 - Schlussprobe mit der fertigen Fassung an 301 Fotos, die dafür unbenutzt waren: 15 Rahmen anders, davon 7 besser, 1 schlechter, 7 gleich. Es betrifft also nur etwa jedes zwanzigste Foto.
 - Beim Bearbeiten fertiger Fotos (`propose`, `fit`) wird nur verschoben, nie enger gemacht. An 225 Fotos ändert das bei `propose` 7 Rahmen: 2 besser, 1 schlechter, 4 gleich. Schadet nicht, bringt dort aber wenig; `fit` ist nicht eigens gemessen.
 - **Ausflüge:** `VARIETY` 0,8 mischt in sechs zusammengestellten Alben (64 bis 105 Fotos, mit künstlichen Serien) besser als 0, ohne schwächere Bilder zu nehmen; 1,6 ändert kaum noch etwas. Nur mit dem Auge beurteilt, echte Alben fehlten. Dauer auf dem Testrechner rund 0,08 s je Foto, ohne das Laden aus der Galerie.
+
+### 4.1: Die Endrunde hat neu gelernt
+
+- **Woran es lag:** Aus allen Kandidaten hätten Bewerter im Schnitt einen mit Note 4,1 gewählt, die App traf 3,5. Gute Ausschnitte waren also da, nur stand der falsche vorn: oft das halbe Bild ein wenig enger, ohne klares Motiv.
+- **Gelernt an eigenen Noten:** 565 gewöhnliche Szenen (PD12M, Poly Haven) mit 5300 von Agenten benoteten Ausschnitten, darunter 2078 aus der echten Endrunde der App. Straßenbilder von Panoramax dienten nur zum Messen. Zwei Bewerter stimmen je Szene zu 0,85 überein.
+- **Drei Teile** (`Composer.ranks`): `pick.bin` auf den vorhandenen Merkmalen von `taste.onnx` (kostet keine Zeit), `place.onnx` auf den Innenwerten von OWL-ViT, dazu wie bisher Zuschnitt-Netz, Gestaltung und Regeln. `place` schickt außerdem bis zu sechs eigene Ausschnitte in die Endrunde. `score` und `taste` bleiben unverändert, denn an ihnen hängen Grenzen in Schätzen, Fernblick und Tour.
+- In der Kreuzprobe steigt die Übereinstimmung mit den Bewertern je Szene von 0,36 auf 0,56.
+- **Schlussprobe** mit der ganzen Suche an 240 frischen Szenen, blind, jedes Paar von zwei Bewertern: 134 fast gleich, 106 anders, davon **62 besser, 34 schlechter, 10 gleich**. Note 3,37 statt 3,12, in allen Größen besser.
+- Der erste Versuch gab kleinen Ausschnitten einen Bonus und gewann nur 61 zu 50: Unter einem Viertel der Breite kamen Schornsteine und Dachecken. Ohne Bonus bleibt das Verhältnis klein/mittel/groß fast wie vorher (30/42/168 statt 29/50/161).
+- Verworfen: SigLIP 2 Base (zehnmal so groß, nicht besser), TinyCLIP 40M, die letzten Schichten von TinyCLIP nachlernen, die Umgebung des Ausschnitts mit ansehen, Tiefen-Merkmale, eine Strafe für Ausschnitte ohne Motiv.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.
