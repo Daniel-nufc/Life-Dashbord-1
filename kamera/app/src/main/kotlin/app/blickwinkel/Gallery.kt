@@ -14,6 +14,9 @@ import android.util.Size
 import app.blickwinkel.composer.SLOW_MS
 import app.blickwinkel.composer.Sight
 import app.blickwinkel.composer.series
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -289,11 +292,21 @@ object Gallery {
             while (c.moveToNext()) {
                 val folder = c.getString(2).orEmpty()
                 if (!video && isScreenshot(folder, c.getString(1).orEmpty()) != (pile == Pile.SCREENSHOTS)) continue
-                val taken = c.getLong(4)
+                val taken = c.getLong(4).takeIf { it > 0 } ?: namedTime(c.getString(1).orEmpty()) ?: 0
                 val time = if (taken > 0) taken else c.getLong(5) * 1000
                 add(Media(ContentUris.withAppendedId(table, c.getLong(0)), c.getString(1).orEmpty(), folder, c.getLong(3), time, video, if (video) (c.getLong(7) / 1000).toInt() else 0, c.getInt(6) == 1, taken > 0))
             }
         }
+    }
+
+    private val STAMP = Regex("(?:^|[^0-9])(20[0-9]{6})[_-]([0-9]{6})(?![0-9]{4})")
+
+    /**
+     * Aufnahmezeit aus dem Dateinamen, etwa „20261220_112010.jpg“ oder „IMG_20261220_112010“. Kopierten Fotos ohne Zeitzone
+     * (altes Handy, Kabel) trägt Android keine Aufnahmezeit ein; ohne diesen Ersatz gälte der Tag des Kopierens.
+     */
+    internal fun namedTime(name: String, zone: ZoneId = ZoneId.systemDefault()): Long? = STAMP.find(name)?.let { m ->
+        runCatching { LocalDateTime.parse(m.groupValues[1] + m.groupValues[2], DateTimeFormatter.ofPattern("yyyyMMddHHmmss")).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
     }
 
     fun isScreenshot(folder: String, name: String) = "screenshot" in folder.lowercase() || name.lowercase().startsWith("screenshot")

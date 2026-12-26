@@ -35,6 +35,12 @@ class OutingsTest {
     }
 
     @Test
+    fun `kopierte Fotos bekommen ihre Aufnahmezeit aus dem Dateinamen`() {
+        for (n in listOf("20260614_103005.jpg", "IMG_20260614_103005.jpg", "PXL_20260614_103005123.jpg", "20260614_103005(0).jpg")) assertEquals(n, at(2026, 6, 14, 10, 30) + 5000, Gallery.namedTime(n, berlin))
+        for (n in listOf("IMG-20260614-WA0012.jpg", "DSC_0815.JPG", "20261399_103005.jpg", "1700000000000.jpg", "")) assertEquals(n, null, Gallery.namedTime(n, berlin))
+    }
+
+    @Test
     fun `der Titel sagt, wann es war`() {
         val today = LocalDate.of(2026, 7, 20)
         fun text(a: Long, b: Long) = outingText(a, b, today, berlin)
