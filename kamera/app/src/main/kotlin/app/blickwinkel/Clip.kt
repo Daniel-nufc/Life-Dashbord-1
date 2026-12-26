@@ -41,8 +41,8 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     private val counted: Boolean
     override val cut: Boolean
 
-    /** Das letzte Bild, das es wirklich gibt. */
-    private var end = Int.MAX_VALUE
+    /** Bilder, die das Video verspricht, aber nicht hat, und welches davor stattdessen gilt. */
+    private val holes = HashMap<Int, Int>()
 
     init {
         try {
@@ -79,22 +79,23 @@ class VideoClip(context: Context, uri: Uri) : Clip {
 
     override fun some(which: Collection<Int>, side: Int, step: (Int, RgbImage) -> Unit) {
         val order = which.sorted()
-        read(order.map { min(picked[it], end) }, side) { k, b -> step(order[k], b) }
+        read(order.map { holes[picked[it]] ?: picked[it] }, side) { k, b -> step(order[k], b) }
     }
 
     /** Holt die Bilder [picked] der Reihe nach; [step] bekommt, das wievielte es ist. */
     private fun read(picked: List<Int>, side: Int, step: (Int, RgbImage) -> Unit) {
         var size: Pair<Int, Int>? = null
         var last: Bitmap? = null
+        var real = 0
         var i = 0
         while (i < picked.size) {
             val from = picked[i]
             val until = picked.indexOfLast { it < from + batch }
             val some = if (counted) video.getFramesAtIndex(from, picked[until] - from + 1) else null
             for (k in i..until) {
-                // Manche Videos haben am Ende weniger Bilder, als sie angeben: Dann zählt das letzte noch einmal, damit die Nummern stimmen
+                // Manche Videos haben weniger Bilder, als sie angeben: Dann zählt das letzte noch einmal, damit die Nummern stimmen
                 val raw = if (some != null) some.getOrNull(picked[k] - from) else video.getFrameAtTime(picked[k] * 1_000_000L / GUESSED_FPS, MediaMetadataRetriever.OPTION_CLOSEST)
-                if (raw == null && k > 0) end = min(end, picked[k - 1])
+                if (raw != null) real = picked[k] else if (last != null) holes[picked[k]] = real
                 val b = raw?.upright(turn, rawWide) ?: checkNotNull(last) { "keine Bilder" }
                 last = b
                 val f = min(1f, side / max(b.width, b.height).toFloat())

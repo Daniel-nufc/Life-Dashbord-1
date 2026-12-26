@@ -220,14 +220,14 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
             val w = long.width
             val h = long.height
             val good = long.good
-            val laid = good.map { lay(long, it, small[it].pixels, w, h) }
-            onStep(0.75f)
+            val laid = good.mapIndexed { k, i -> lay(long, i, small[i].pixels, w, h).also { onStep(0.7f + 0.05f * (k + 1) / good.size) } }
             val tones = good.associateWith { Tone() }
             var back = middle(laid, w * h)
             // Regelt die Kamera die Helligkeit nach, sähe sonst alles nach Bewegung aus
             laid.forEachIndexed { k, px ->
                 tune(px, back, tones.getValue(good[k]))
                 IntStream.range(0, px.size).parallel().forEach { px[it] = tint(px[it], tones.getValue(good[k])) }
+                onStep(0.75f + 0.05f * (k + 1) / good.size)
             }
             back = middle(laid, w * h)
             onStep(0.82f)
@@ -235,6 +235,9 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
             var limit = limit(laid, back, w, h)
             var maps = islands(laid, back, limit, w, h)
             if (repair(laid, maps, back, w, h)) {
+                // Erst weg mit den alten Karten: Beide zusammen passen bei langen Videos kaum in den Speicher
+                maps = emptyList()
+                onStep(0.87f)
                 limit = limit(laid, back, w, h)
                 maps = islands(laid, back, limit, w, h)
             }
@@ -385,7 +388,7 @@ class MotionShot private constructor(private val small: List<RgbImage>, private 
         /** Alle Flecken je Bild. Was sich dauernd rührt, ist keine Figur, sondern ein Baum oder ein Muster, das nicht genau aufeinanderliegt. */
         private fun islands(laid: List<IntArray>, back: IntArray, limit: FloatArray, w: Int, h: Int): List<Marks> {
             // Als Byte, sonst brauchen die Karten aller Bilder zu viel Speicher
-            val all = laid.map { px -> strength(px, back, w, h).let { d -> ByteArray(w * h) { (d[it] / 2).roundToInt().toByte() } } }
+            val all = laid.map { px -> strength(px, back, w, h).let { d -> ByteArray(w * h) { min(127, (d[it] / 2).roundToInt()).toByte() } } }
             val busy = FloatArray(w * h) { i -> all.count { 2 * it[i] > 0.8f * min(MOST, limit[i]) } / all.size.toFloat() }
             blur(busy, w, h, 1)
             return laid.mapIndexed { k, px ->

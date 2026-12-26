@@ -151,6 +151,16 @@ class MotionShotTest {
     }
 
     @Test
+    fun `schwarz vor weiß wird nicht hohl`() {
+        // Schwarze Jacke vor Schnee, unten vom Bildrand angeschnitten: Dort füllt sich ein Loch nicht von selbst
+        fun half(n: Int, u: Float, v: Float) = (u - (40 + 240f * n / 29)).let { x -> hypot(x, v - 75) < 13 || abs(x) < 18 && v > 88 }
+        val img = good(film(shake = 0.35f, wall = { _, u, v -> (240 + 6 * sin(u / 9) * cos(v / 13) + 6 * sin((u + v) / 17)).toInt().coerceAtMost(255) * 0x10101 }) { n, u, v -> if (half(n, u, v)) 0x0A0A0A else null }).preview(Amount.SOME)
+        val one = (0 until w * h).count { half(15, (it % w).toFloat(), (it / w).toFloat()) }
+        val dark = img.pixels.count { (it and 255) < 60 }
+        assertTrue(dark > 5 * one * 0.9, "$dark dunkle Punkte statt 5 mal $one")
+    }
+
+    @Test
     fun `ein kleiner Ball reicht`() {
         val s = good(film { n, u, v -> if (hypot(u - (20 + 9.5f * n), v - (150 - 110 * sin(3.14f * n / 29))) < 8) red else null })
         assertTrue(s.count(Amount.MANY) >= 7, "${s.count(Amount.MANY)}")

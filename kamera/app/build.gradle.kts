@@ -24,8 +24,8 @@ android {
         applicationId = "app.blickwinkel"
         minSdk = 31
         targetSdk = 35
-        versionCode = 42
-        versionName = "4.1"
+        versionCode = 43
+        versionName = "4.2"
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") } // -Pabi=x86_64 für den Emulator
     }
     // Unkomprimiert, damit die App die Dateien direkt einblenden kann (CameraEngine)

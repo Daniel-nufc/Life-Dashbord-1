@@ -67,6 +67,12 @@ private val LongShot.Kind.hint get() = when (this) {
     LongShot.Kind.EMPTY -> "Wer durchs Bild läuft, verschwindet. Wer stehen bleibt, bleibt drauf."
 }
 
+/**
+ * Immer nur ein Video auf einmal auswerten: Wer zurückgeht und sofort neu anfängt, hätte sonst für ein paar Sekunden zwei Berechnungen
+ * mit je einigen hundert MB im Speicher.
+ */
+internal val videoBench = Mutex()
+
 /** Erst wählen: ein Video aufnehmen oder aus der Galerie holen. */
 @Composable
 fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -171,7 +177,7 @@ internal fun LongRoute(
         state = "Ich lese das Video …"
         var open: Clip? = null
         try {
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.Default) { videoBench.withLock {
                 val c = withContext(Dispatchers.IO) { read(context, uri) }
                 open = c
                 val job = currentCoroutineContext()
@@ -186,7 +192,7 @@ internal fun LongRoute(
                     state = "Ich lege die Bilder aufeinander, ${percent(p)}"
                 }
                 shot?.let { s -> kind = s.best }
-            }
+            } }
             clip = open
             if (shot == null) {
                 toast(context, "Die Bilder passen nicht aufeinander. Halt das Handy stiller und nimm etwas Festes mit ins Bild.")
@@ -214,10 +220,12 @@ internal fun LongRoute(
             try {
                 state = "Ich rechne es in voller Größe …"
                 withContext(Dispatchers.Default) {
-                    shown = s.preview(k).bitmap()
                     val job = currentCoroutineContext()
+                    s.preview(k).bitmap().let { job.ensureActive(); shown = it }
                     var stack: LongShot.Stack? = null
                     synchronized(c) {
+                        // Ging es inzwischen zurück, ist das Video schon zu
+                        job.ensureActive()
                         c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
                             job.ensureActive()
                             val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
@@ -225,7 +233,7 @@ internal fun LongRoute(
                             state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
                         }
                     }
-                    stack!!.image().bitmap().let { made[k] = it; shown = it }
+                    stack!!.image().bitmap().let { job.ensureActive(); made[k] = it; shown = it }
                 }
                 state = null
             } catch (e: Throwable) {

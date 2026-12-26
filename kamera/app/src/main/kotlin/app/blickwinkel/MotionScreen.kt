@@ -72,7 +72,8 @@ internal val MotionShot.Trouble.text get() = when (this) {
 internal fun motionHint(shot: MotionShot, amount: MotionShot.Amount, cut: Boolean): String {
     val n = shot.count(amount)
     val less = MotionShot.Amount.entries.getOrNull(amount.ordinal - 1)
-    val full = less != null && shot.count(less) >= n || amount == MotionShot.Amount.FEW && n < 3
+    // Passen mit der nächsten Stufe doch noch mehr hin, wäre der Satz falsch
+    val full = (less != null && shot.count(less) >= n || amount == MotionShot.Amount.FEW && n < 3) && MotionShot.Amount.entries.none { shot.count(it) > n }
     return listOfNotNull(
         if (full) "Mehr als $n passen hier nicht nebeneinander." else "$n-mal im Bild.",
         "Das Video ist lang, ich habe zehn Sekunden aus der Mitte genommen.".takeIf { cut },
@@ -183,7 +184,7 @@ internal fun MotionRoute(
         state = "Ich lese das Video …"
         var open: Clip? = null
         try {
-            val result = withContext(Dispatchers.Default) {
+            val result = withContext(Dispatchers.Default) { videoBench.withLock {
                 val c = withContext(Dispatchers.IO) { read(context, uri) }
                 open = c
                 val job = currentCoroutineContext()
@@ -197,7 +198,7 @@ internal fun MotionRoute(
                     job.ensureActive()
                     state = "Ich suche die Bewegung, ${percent(p)}"
                 }.also { r -> r.shot?.let { MotionShot.Amount.entries.forEach(it::count) } }
-            }
+            } }
             shot = result.shot
             clip = open
             result.trouble?.let {
@@ -226,17 +227,19 @@ internal fun MotionRoute(
             try {
                 state = "Ich setze das Foto zusammen …"
                 withContext(Dispatchers.Default) {
-                    shown = s.preview(a).bitmap()
                     val job = currentCoroutineContext()
+                    s.preview(a).bitmap().let { job.ensureActive(); shown = it }
                     var print: MotionShot.Print? = null
                     synchronized(c) {
+                        // Ging es inzwischen zurück, ist das Video schon zu
+                        job.ensureActive()
                         c.some(s.needs(a), FULL) { i, b ->
                             job.ensureActive()
                             val p = print ?: s.Print(a, b.width, b.height).also { print = it }
                             p.add(i, b.pixels)
                         }
                     }
-                    print!!.image().bitmap().let { made[a] = it; shown = it }
+                    print!!.image().bitmap().let { job.ensureActive(); made[a] = it; shown = it }
                 }
                 state = null
             } catch (e: Throwable) {
