@@ -476,8 +476,34 @@ class Composer(private val models: Models) {
         }
     }
 
-    /** Feinschliff: Rahmen leicht verschieben, enger oder weiter machen. Das Netz entscheidet, die Fotoregeln passen auf. */
+    /** Feinschliff: Rahmen leicht verschieben, enger oder weiter machen. Gelernt an Szenen, deren feine Varianten benotet sind (FIT_…, siehe README 4.2). */
     private fun polish(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
+        val sense = scene.sense ?: return polishPlain(img, scene, f, subject, maxZoom, format)
+        val all = FIT_SIZES.flatMap { k ->
+            val s = (f.width * k).coerceIn(1f / maxZoom, max(f.width, WIDEST))
+            (-3..3).flatMap { x -> (-3..3).map { y ->
+                Frame((f.centerX - s / 2 + x * FIT_STEP * f.width).coerceIn(0f, 1f - s), (f.centerY - s / 2 + y * FIT_STEP * f.height).coerceIn(0f, 1f - s), s, s)
+            } }
+        }.distinct()
+        val cuts = all.map(format::crop)
+        val fits = models.fit(sense, cuts)
+        val crops = models.crops(img, Frame.centered(f.centerX, f.centerY, min(1f, f.width * 1.7f)), cuts)
+        val total = scene.interest.total() + 1e-6f
+        val base = FloatArray(all.size) { i ->
+            val a = all[i]
+            val c = cuts[i]
+            // Wie halb das ist, was sonst noch dasteht: 0 = ganz drin oder ganz draußen, 1 = mitten durch
+            val half = scene.subjects.maxOfOrNull { s -> if (s === subject) 0f else inside(c, s.box).let { 4 * it * (1 - it) * s.strength } } ?: 0f
+            FIT_NET * fits[i] + FIT_CROP * crops[i] + FIT_RULE * rate(c, scene, subject) - FIT_TORN * torn(c, scene.writing) + FIT_SIZE * ln(a.width / f.width) + FIT_INSIDE * scene.interest.sum(c) / total -
+                FIT_AWAY * (abs(a.centerX - f.centerX) + abs(a.centerY - f.centerY)) / a.width - FIT_HALF * half
+        }
+        // Der Geschmack braucht am längsten, er sieht nur die besten
+        val top = all.indices.sortedByDescending { base[it] }.take(FIT_TASTED)
+        val seen = models.impressions(img, top.map(cuts::get))
+        return all[top[top.indices.maxBy { base[top[it]] + FIT_PICK * seen[it].pick + FIT_TASTE * seen[it].taste }]]
+    }
+
+    private fun polishPlain(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
         val size = min(1f, f.width * 1.6f)
         val window = Frame.centered(f.centerX, f.centerY, size)
         val all = floatArrayOf(0.82f, 0.9f, 1f, 1.12f, 1.25f).flatMap { k ->
@@ -800,24 +826,38 @@ class Composer(private val models: Models) {
     private fun placed(scene: Scene, maxZoom: Float, format: Format): List<Candidate> {
         val sense = scene.sense ?: return emptyList()
         val all = everywhere(maxZoom)
-        val marks = models.place(sense, all.map(format::crop))
-        val out = mutableListOf<Frame>()
-        for (i in all.indices.sortedByDescending { marks[it] }) {
-            if (out.none { it.overlap(all[i]) > PLACE_OVERLAP }) out += all[i]
-            if (out.size == PLACED) break
+        val marks = HashMap<Spot, Float>()
+        fun mark(spots: List<Spot>) = models.place(sense, spots.map { format.crop(it.frame) }).forEachIndexed { i, m -> marks[spots[i]] = m }
+        fun best(count: Int): List<Spot> {
+            val out = mutableListOf<Spot>()
+            for (spot in all.filter { it in marks }.sortedByDescending { marks.getValue(it) }) {
+                if (out.none { it.frame.overlap(spot.frame) > PLACE_OVERLAP }) out += spot
+                if (out.size == count) break
+            }
+            return out
         }
-        return out.map { f ->
+        // Erst jede zweite Stelle, dann nur rund um die besten genauer: fast dasselbe Ergebnis in einem Bruchteil der Zeit
+        mark(all.filter { it.x % 2 == 0 && it.y % 2 == 0 })
+        val near = best(PLACED * 7)
+        mark(all.filter { a -> a !in marks && near.any { it.size == a.size && abs(it.x - a.x) <= 1 && abs(it.y - a.y) <= 1 } })
+        return best(PLACED).map { spot ->
+            val f = spot.frame
             val c = format.crop(f)
             val subject = scene.subjects.firstOrNull { inside(c, it.box) > 0.8f && it.box.area > 0.08f * c.area }
             Candidate(f, subject, rate(c, scene, subject))
         }
     }
 
-    private fun everywhere(maxZoom: Float): List<Frame> = buildList {
+    /** Eine Stelle im Raster von [everywhere]: die wievielte Größe, Spalte, Zeile. */
+    private class Spot(val size: Int, val x: Int, val y: Int, val frame: Frame)
+
+    private fun everywhere(maxZoom: Float): List<Spot> = buildList {
+        var n = 0
         var size = 1f / MIN_ZOOM
         while (size >= max(1f / maxZoom, PLACE_SMALLEST)) {
             val steps = ceil((1f - size) / (size * PLACE_STEP)).toInt()
-            for (iy in 0..steps) for (ix in 0..steps) add(Frame((1f - size) * ix / steps, (1f - size) * iy / steps, size, size))
+            for (iy in 0..steps) for (ix in 0..steps) add(Spot(n, ix, iy, Frame((1f - size) * ix / steps, (1f - size) * iy / steps, size, size)))
+            n++
             size /= 1.14f
         }
     }
@@ -1076,6 +1116,19 @@ class Composer(private val models: Models) {
         const val PLACE_SMALLEST = 0.18f
 
         /** Siehe [ranks]. */
+        val FIT_SIZES = floatArrayOf(0.8f, 0.88f, 0.94f, 1f, 1.07f, 1.15f, 1.27f)
+        const val FIT_STEP = 0.055f
+        const val FIT_TASTED = 16
+        const val FIT_NET = 0.169f
+        const val FIT_CROP = 0.254f
+        const val FIT_RULE = 0.067f
+        const val FIT_TORN = 0.506f
+        const val FIT_SIZE = 0.550f
+        const val FIT_INSIDE = 0.370f
+        const val FIT_AWAY = 1.812f
+        const val FIT_HALF = 0.399f
+        const val FIT_PICK = 0.509f
+        const val FIT_TASTE = 0.189f
         const val RANK_PICK = 9f
         const val RANK_PLACE = 2.5f
         const val RANK_CROP = 3.4f

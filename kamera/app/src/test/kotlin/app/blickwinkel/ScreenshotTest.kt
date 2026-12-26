@@ -915,7 +915,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, wish = { ui = ui.copy(wish = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, timer = { ui = ui.copy(timer = it) },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, wish = { ui = ui.copy(wish = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, moves = { log += "bewegungsbild" }, timer = { ui = ui.copy(timer = it) },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -962,7 +962,9 @@ class ScreenshotTest {
         rule.onNodeWithText("Einstellungen").tap()
         tools.tap()
         rule.onNodeWithContentDescription("Langzeit").tap()
-        assertEquals(listOf("rundum", "bewegung", "einstellungen", "langzeit"), log.takeLast(4))
+        tools.tap()
+        rule.onNodeWithContentDescription("Bewegung").tap()
+        assertEquals(listOf("rundum", "bewegung", "einstellungen", "langzeit", "bewegungsbild"), log.takeLast(5))
         tools.tap()
         rule.onNodeWithContentDescription("Timer").tap()
         rule.onNodeWithText("3 Sekunden").tap()
@@ -1066,8 +1068,11 @@ class ScreenshotTest {
         var picked by mutableStateOf<List<Shot>?>(null)
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<Pair<Together, List<Shot>>>()
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3 geschafft") }
+        var moves = 0
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }) }
         shot("22_bibliothek")
+        rule.onNodeWithText("Bewegungsbild").performClick()
+        assertEquals(1, moves)
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()
         for (t in Together.entries) rule.onNodeWithText(t.title).assertIsNotEnabled()
@@ -1155,6 +1160,72 @@ class ScreenshotTest {
         rule.waitUntil(5_000) { done.isNotEmpty() }
         assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)
+        rule.onNodeWithText("Anderes Video").performClick()
+        rule.onNodeWithText("Video aufnehmen").assertExists()
+        rule.waitUntil(5_000) { clip.closed }
+    }
+
+    @Test
+    fun bewegungsbild() {
+        // Das Foto als Film: Die Kamera wackelt, jemand springt quer durchs Bild
+        class Fake(val still: Boolean = false, override val cut: Boolean = false) : Clip {
+            override val count = 30
+            var closed = false
+            var big = 0
+            override fun each(side: Int, all: Boolean, step: (Float, app.blickwinkel.composer.RgbImage) -> Unit) = repeat(count) { i ->
+                val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(b)
+                val dx = 3 * kotlin.math.sin(i * 0.8f)
+                c.drawBitmap(photo, null, android.graphics.RectF(-20 + dx, -20f, 320 + dx, 420f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                val x = 28 + 8.4f * i + dx
+                val y = 300 - 120 * kotlin.math.sin(3.14f * i / 29)
+                if (!still) android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(230, 60, 30); strokeWidth = 7f; strokeCap = android.graphics.Paint.Cap.ROUND }.let { p ->
+                    c.drawCircle(x, y - 32, 9f, p)
+                    c.drawRoundRect(x - 9, y - 21, x + 9, y + 14, 6f, 6f, p)
+                    c.drawLine(x - 5, y + 12, x - 14, y + 38, p)
+                    c.drawLine(x + 5, y + 12, x + 15, y + 34, p)
+                    c.drawLine(x, y - 14, x + 20, y - 26, p)
+                }
+                step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
+            }
+            override fun some(which: Collection<Int>, side: Int, step: (Int, app.blickwinkel.composer.RgbImage) -> Unit) = super.some(which, side) { i, b -> big++; step(i, b) }
+            override fun close() { closed = true }
+        }
+        val said = mutableListOf<String>()
+        val done = mutableListOf<android.net.Uri>()
+        var kept: Bitmap? = null
+        var clip = Fake(still = true)
+        var key by mutableStateOf(0)
+        rule.setContent {
+            BlickwinkelTheme {
+                androidx.compose.runtime.key(key) {
+                    MotionRoute({ _, _ -> clip }, { _, b -> kept = b; android.net.Uri.parse("content://fertig") }, { _, t -> said += t }, android.net.Uri.parse("content://film"), { done += it }) {}
+                }
+            }
+        }
+        rule.waitUntil(60_000) { said.isNotEmpty() }
+        assertTrue(said.single(), "nichts, das sich bewegt" in said.single())
+        rule.waitUntil(5_000) { clip.closed }
+        shot("85_bewegungsbild_start")
+        clip = Fake(cut = true)
+        key = 1
+        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und bearbeiten") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        assertTrue("nur die nötigen Bilder groß: ${clip.big}", clip.big in 3..6)
+        rule.onNodeWithText("zehn Sekunden aus der Mitte", substring = true).assertExists()
+        shot("86_bewegungsbild")
+        rule.onNodeWithText("Wenige").performClick()
+        ready()
+        rule.onNodeWithText("3-mal im Bild.", substring = true).assertExists()
+        rule.onNodeWithText("Viele").performClick()
+        ready()
+        shot("87_bewegungsbild_viele")
+        rule.onNodeWithText("Speichern und bearbeiten").performClick()
+        rule.waitUntil(5_000) { done.isNotEmpty() }
+        assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
+        assertEquals(1, said.size)
+        // Jede Absage sagt, was hilft
+        app.blickwinkel.composer.MotionShot.Trouble.entries.forEach { assertTrue(it.text.count { c -> c == '.' } == 2) }
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
         rule.waitUntil(5_000) { clip.closed }

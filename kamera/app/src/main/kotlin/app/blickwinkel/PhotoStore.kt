@@ -512,7 +512,7 @@ object PhotoStore {
         if (uri.authority == context.packageName + ".teilen" && name.startsWith("momente-")) File(File(context.cacheDir, "teilen"), name).delete()
     }
 
-    /** Wohin „Langzeit“ filmt; das Video wird gleich danach wieder gelöscht. */
+    /** Wohin „Langzeit“ und „Bewegungsbild“ filmen; das Video wird gleich danach wieder gelöscht. */
     fun filmFile(context: Context): File = File(File(context.cacheDir, "teilen").apply { mkdirs() }, "langzeit.mp4")
 
     /** Wie eine eigene Aufnahme: steht unter „Fotos“ und lässt sich dort bearbeiten. */

@@ -107,7 +107,7 @@ fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Hat es 
     }
 
 /** Lässt die Kamera-App filmen, höchstens zwölf Sekunden, und erlaubt ihr ausdrücklich, in unsere Datei zu schreiben. */
-private object FilmShort : ActivityResultContracts.CaptureVideo() {
+internal object FilmShort : ActivityResultContracts.CaptureVideo() {
     override fun createIntent(context: Context, input: Uri): Intent = super.createIntent(context, input)
         .putExtra(MediaStore.EXTRA_DURATION_LIMIT, 12)
         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -256,9 +256,9 @@ internal fun LongRoute(
     )
 }
 
-private fun percent(p: Float) = "${(100 * p).roundToInt().coerceAtMost(100)} %"
+internal fun percent(p: Float) = "${(100 * p).roundToInt().coerceAtMost(100)} %"
 
 /** So groß wird das fertige Foto höchstens; ein 4K-Video wird dafür etwas verkleinert, das nimmt gleich Rauschen mit weg. */
-private const val FULL = 2880
+internal const val FULL = 2880
 
-private fun RgbImage.bitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+internal fun RgbImage.bitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)

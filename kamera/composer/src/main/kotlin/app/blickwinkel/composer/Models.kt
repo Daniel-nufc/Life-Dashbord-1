@@ -81,6 +81,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val taster = env.createSession(files.read("taste.onnx"), single)
     private val cropper = env.createSession(files.read("crop.onnx"), options)
     private val placer = env.createSession(files.read("place.onnx"), options)
+    private val fitter = env.createSession(files.read("fit.onnx"), options)
     private val depth = env.createSession(files.read("depth.onnx"), options)
     private val writing = env.createSession(files.read("text.onnx"), options)
     private val reader = env.createSession(files.read("read.onnx"), single)
@@ -189,13 +190,18 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * Wie gut sitzt jeder Ausschnitt im ganzen Bild? Das Netz sieht auch, was gleich hinter dem Rand weitergeht, also ob etwas zerschnitten wird
      * oder ob nebenan das Bessere liegt. Vergleichbar nur innerhalb eines Bildes.
      */
-    fun place(sense: FloatArray, frames: List<Frame>): FloatArray {
+    fun place(sense: FloatArray, frames: List<Frame>): FloatArray = seated(placer, sense, frames)
+
+    /** Dasselbe für feine Unterschiede: Welche von vielen Fassungen fast desselben Ausschnitts sitzt am besten? */
+    fun fit(sense: FloatArray, frames: List<Frame>): FloatArray = seated(fitter, sense, frames)
+
+    private fun seated(net: OrtSession, sense: FloatArray, frames: List<Frame>): FloatArray {
         if (frames.isEmpty()) return FloatArray(0)
         val boxes = FloatArray(frames.size * 4)
         frames.forEachIndexed { i, f -> boxes[i * 4] = f.left; boxes[i * 4 + 1] = f.top; boxes[i * 4 + 2] = f.width; boxes[i * 4 + 3] = f.height }
         OnnxTensor.createTensor(env, FloatBuffer.wrap(sense), longArrayOf(1, (sense.size / SENSE).toLong(), SENSE.toLong())).use { map ->
             OnnxTensor.createTensor(env, FloatBuffer.wrap(boxes), longArrayOf(frames.size.toLong(), 4)).use { b ->
-                placer.run(mapOf("map" to map, "frames" to b)).use { r ->
+                net.run(mapOf("map" to map, "frames" to b)).use { r ->
                     val buf = (r[0] as OnnxTensor).floatBuffer
                     return FloatArray(buf.remaining()).also { buf.get(it) }
                 }
@@ -508,6 +514,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         depth.close()
         cropper.close()
         placer.close()
+        fitter.close()
         taster.close()
         spotter.close()
         saliency.close()

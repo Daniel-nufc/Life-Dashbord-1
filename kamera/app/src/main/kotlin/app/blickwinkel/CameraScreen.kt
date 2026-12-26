@@ -42,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cameraswitch
@@ -213,6 +214,8 @@ class CameraActions(
     val timer: (Int) -> Unit = {},
     /** Langzeitfoto aus einem kurzen Video. */
     val long: () -> Unit = {},
+    /** Bewegungsbild aus einem kurzen Video. */
+    val moves: () -> Unit = {},
     /** Das letzte Foto bearbeiten. */
     val last: () -> Unit = {},
 )
@@ -431,8 +434,9 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
     }
     Row {
         val w = Modifier.weight(1f)
-        BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Bestes im Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
-        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Weiches Wasser", false, w) { leave(actions.long) }
+        BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Ganzer Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
+        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Wasser, Licht", false, w) { leave(actions.long) }
+        BigTool(Icons.AutoMirrored.Rounded.DirectionsRun, "Bewegung", "Sprung, Wurf", false, w) { leave(actions.moves) }
         BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Mit Ansage", false, w) { leave(actions.motion) }
     }
     Text("Einstellen", Modifier.padding(start = 8.dp, top = 8.dp), style = Small)

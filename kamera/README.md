@@ -332,6 +332,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
 | `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
 | `pick.bin` | wie `taste.bin`, aber gelernt an der Frage „Welcher Ausschnitt ist der beste **dieser** Szene?“, siehe 4.1 | eigen |
+| `fit.onnx` | wie `place.onnx`, weiter gelernt für den Feinschliff, siehe 4.2 | eigen |
 | `place.onnx` | drei kleine Netze (zusammen 0,6 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
 | `crop.onnx` | GAIC (Grid Anchor based Image Cropping) mit MobileNetV2, github.com/bo-zhang-cs/GAIC-Pytorch; Gewichte in halber Genauigkeit, Eingang `image` (beliebige Größe, durch 32 teilbar) und `boxes` (x1 y1 x2 y2 in Bildpunkten) | MIT |
 
@@ -456,6 +457,14 @@ Von einem Bewerter, linke und rechte Fassung gemischt. Ganz blind ist das hier n
 - **Schneller:** Die Gestaltungs-KI (mit Abstand die langsamste) sieht nur noch die zwölf Besten statt achtzehn bis zwanzig, davon zuerst sechs verschiedene. In 60 Szenen blieb der erste Vorschlag immer derselbe.
 - **Grenzen vor der Auswahl** (`good` in `Composer.suggest`): Bei Schätzen, „Suche im Foto“ und dem zweiten Blick zählt weiter die alte Note. Wer sie nicht schafft, darf keinen ähnlichen Ausschnitt verdrängen, sonst bliebe am Ende nichts. An 80 Szenen gegen 4.0: Schätze 4 statt 5, Funde im Foto 52 statt 50, zweiter Blick 26 statt 24.
 - Verworfen: Feinschliff von Hand mit `place` und `pick` gewichtet (51 besser, 42 schlechter, an 96 Szenen kein Beweis), SigLIP 2 Base (zehnmal so groß, nicht besser), TinyCLIP 40M, die letzten Schichten von TinyCLIP nachlernen, die Umgebung des Ausschnitts mit ansehen, Tiefen-Merkmale, eine Strafe für Ausschnitte ohne Motiv.
+
+### 4.2: Der Feinschliff ist gelernt
+
+- **Woran es lag:** Der letzte Schritt (Rahmen etwas schieben, enger, weiter) folgte dem Zuschnitt-Netz und ein paar Regeln. Bewerter störte an den Ergebnissen am häufigsten, dass etwas am Rand angeschnitten war: Spitzen, Köpfe, Autofronten, halbe Schilder.
+- **Gelernt an eigenen Noten:** 321 gewöhnliche Szenen (PD12M), je neun feine Fassungen desselben Ausschnitts, von Agenten benotet (55 Szenen doppelt, Übereinstimmung 0,93). Der beste von neun hat im Schnitt 4,59, der alte Feinschliff traf 3,86, der neue in der Kreuzprobe **4,18**.
+- **`fit.onnx`** ist `place.onnx`, an diesen Szenen weiter gelernt. Dazu kommen Zuschnitt-Netz, Geschmack, Regeln und drei einfache Größen: Wie viel vom Interessanten ist drin, wie weit wird geschoben, wird ein anderes Motiv halbiert (`FIT_…` in `Composer.polish`). Er vergleicht rund 340 Fassungen, der Geschmack sieht nur die besten 16.
+- **Schlussprobe** mit der ganzen Suche an 122 frischen Szenen, blind, jedes Paar von zwei Bewertern: 27 fast gleich, 95 anders, davon **51 besser, 26 schlechter, 18 gleich**. Note 3,34 statt 3,16.
+- **Suche schneller:** `place` benotete jede Stelle im Raster und brauchte dafür ein Fünftel der ganzen Suche, dadurch war 4.1 langsamer als 4.0 (die Angabe „Schneller“ bei 4.1 stimmt nur für die Gestaltungs-KI allein). Jetzt schaut es erst auf jede zweite Stelle und dann nur rund um die besten genauer. In 62 Szenen blieb der erste Vorschlag 56-mal gleich oder fast gleich, die übrigen sechs waren im Ganzen gleich gut.
 
 ## Bearbeiten: Putzen, Suchen, Collage (seit 1.8)
 - **Putzen:** Mit dem Finger über Störendes malen, beim Loslassen ist es weg. `Eraser` rechnet nur rund um die Stelle, höchstens 35 % des Bildes. Die neu gemalten Stücke liegen in `files/geputzt/<Foto>/` (`PatchStore`), das Original bleibt unberührt.

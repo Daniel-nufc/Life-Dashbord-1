@@ -89,13 +89,16 @@ private fun RowScope.Way(title: String, text: String, mark: DrawScope.() -> Unit
 
 /** Dasselbe in einer schmalen Zeile. */
 @Composable
-private fun FlatWay(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+private fun FlatWay(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = FlatWay(title, text, mark, Modifier.fillMaxWidth().padding(horizontal = 12.dp), onClick)
+
+@Composable
+private fun FlatWay(title: String, text: String?, mark: DrawScope.() -> Unit, modifier: Modifier, onClick: () -> Unit) = Row(
+    modifier.padding(bottom = 6.dp).clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Canvas(Modifier.size(22.dp), mark)
     Text(title, style = Label, fontSize = 16.sp, maxLines = 1)
-    Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+    if (text != null) Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
 
 /** Ein Stapel Abzüge, der oberste gelb. */
@@ -114,6 +117,12 @@ private fun DrawScope.tickMark() {
     // Erst breit in der Farbe der Fläche: So liegt der Haken vor dem Kästchen
     drawPath(tick, Panel, style = Stroke(s * 0.3f))
     drawPath(tick, Yellow, style = Stroke(s * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** Ein Ball im Bogen, zuletzt gelb. */
+private fun DrawScope.leapMark() {
+    val s = size.width
+    listOf(0.12f to 0.78f, 0.36f to 0.34f, 0.8f to 0.42f).forEachIndexed { i, (x, y) -> drawCircle(if (i == 2) Yellow else Soft, s * (0.11f + 0.04f * i), Offset(s * x, s * y)) }
 }
 
 /** Drei mal drei Felder, eins davon gelb. */
@@ -182,6 +191,7 @@ fun LibraryScreen(
     /** Stand der Aufträge in Worten. */
     missions: String = "",
     onMissions: () -> Unit = {},
+    onMoves: () -> Unit = {},
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
@@ -199,9 +209,12 @@ fun LibraryScreen(
         }
         // Flach gehalten, damit darunter noch viele Fotos Platz haben
         if (picked == null) {
-            FlatWay("Ausflüge", "Das Beste aus einem Tag", { stackMark() }, onOutings)
-            FlatWay("Aufträge", missions, { tickMark() }, onMissions)
-            if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Video, Collage", { gridMark() }) { onPicked(emptyList()) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+                FlatWay("Ausflüge", null, { stackMark() }, Modifier.weight(1f), onOutings)
+                FlatWay("Aufträge", missions, { tickMark() }, Modifier.weight(1f), onMissions)
+            }
+            FlatWay("Bewegungsbild", "Der ganze Sprung", { leapMark() }, onMoves)
+            if ((shots?.size ?: 0) > 1) FlatWay("Mehrere zusammen", "Karussell, Feed, …", { gridMark() }) { onPicked(emptyList()) }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         if (shots != null && shots.isEmpty()) Notice(

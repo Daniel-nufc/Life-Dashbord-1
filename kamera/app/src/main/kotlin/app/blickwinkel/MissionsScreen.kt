@@ -35,12 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Mission
 
-/** Der Stand für die Zeile unter „Fotos“. */
-internal fun missionText(w: MissionWeek) = when {
-    w.done == 0 -> "Drei Ideen für diese Woche"
-    w.complete -> "Alle drei geschafft"
-    else -> "${w.done} von ${w.missions.size} geschafft"
-}
+/** Der Stand für den Knopf unter „Fotos“, er hat nur Platz für zwei, drei Wörter. */
+internal fun missionText(w: MissionWeek) = if (w.done == 0) "${w.missions.size} offen" else "${w.done} von ${w.missions.size}"
 
 /** Drei Foto-Aufgaben für diese Woche. [looking]: Die App sieht sich gerade neue Fotos an. */
 @Composable

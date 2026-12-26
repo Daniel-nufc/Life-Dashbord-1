@@ -44,7 +44,7 @@ private object LibraryWork {
 
 /** [fit]: welcher Teil eines Fotos in ein Seitenverhältnis passt, [piece]: was in der Collage nicht abgeschnitten werden darf. */
 @Composable
-internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap, Float) -> Frame, depth: suspend (Bitmap) -> Layers?, arriving: Boolean, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, onMoments: () -> Unit, onOutings: () -> Unit, missions: MissionWatch, onMissions: () -> Unit, go: (Place) -> Unit) {
+internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap, Float) -> Frame, depth: suspend (Bitmap) -> Layers?, arriving: Boolean, onOpen: (Uri) -> Unit, onTreasures: () -> Unit, onMoments: () -> Unit, onOutings: () -> Unit, missions: MissionWatch, onMissions: () -> Unit, go: (Place) -> Unit, onMoves: () -> Unit = {}) {
     BackHandler { go(Place.CAMERA) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -131,7 +131,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
         picked, { picked = it }, work.busy ?: "Holt deine Bilder".takeIf { arriving },
         onOpen = { if (work.busy == null) onOpen(it.uri) },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onTogether = ::make, onTreasures = onTreasures, onMoments = onMoments, onOutings = onOutings, go = go, version = work.version, missions = missionText(missions.week), onMissions = onMissions,
+        onTogether = ::make, onTreasures = onTreasures, onMoments = onMoments, onOutings = onOutings, go = go, version = work.version, missions = missionText(missions.week), onMissions = onMissions, onMoves = onMoves,
     )
     making?.let { (what, all) ->
         when (what) {

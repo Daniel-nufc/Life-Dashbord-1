@@ -196,6 +196,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     val hunt = remember { MomentHunt(context.applicationContext, scope, engine::moments) }
     // Beim Filmen für „Langzeit“ ist eine andere Kamera-App vorn. Räumt Android derweil auf, geht es danach trotzdem hier weiter
     var long by rememberSaveable { mutableStateOf(false) }
+    // Und für „Bewegungsbild“
+    var moves by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(engine) { onDispose { engine.close() } }
     LaunchedEffect(engine.message) {
@@ -331,6 +333,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (s.film) {
             page = null
             long = false
+            moves = false
             digging = false
             trips = false
             tasks = false
@@ -340,6 +343,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         } else if (s.edit) {
             page = null
             long = false
+            moves = false
             digging = false
             trips = false
             tasks = false
@@ -419,6 +423,15 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         }) { long = false }
         return
     }
+    if (moves) {
+        BackHandler { moves = false }
+        MotionRoute(onDone = {
+            PhotoStore.learnTilt(context, it)
+            moves = false
+            open = it
+        }) { moves = false }
+        return
+    }
     when (page) {
         Page.SETTINGS -> {
             BackHandler { page = null }
@@ -462,7 +475,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
         else if (tasks) MissionsRoute(missions, { open = it }, { tasks = false; go(Place.CAMERA) }) { tasks = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go) }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go) { moves = true } }
         return
     }
 
@@ -528,6 +541,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },
                 timer = { timer = it; prefs.edit().putInt("timer", it).apply() },
                 long = { long = true },
+                moves = { moves = true },
                 last = { engine.lastPhoto?.let { open = it } ?: go(Place.PHOTOS) },
             )
         },

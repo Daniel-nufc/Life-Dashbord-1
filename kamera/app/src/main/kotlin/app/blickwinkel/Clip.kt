@@ -22,6 +22,12 @@ interface Clip : Closeable {
 
     /** Der Reihe nach die Bilder 0, 1, 2 …, die lange Seite höchstens [side] Punkte. [all]: auch die ausgelassenen dazwischen, etwa 0,33 und 0,67. */
     fun each(side: Int, all: Boolean = false, step: (Float, RgbImage) -> Unit)
+
+    /** Nur die Bilder [which] aus [each], der Reihe nach. */
+    fun some(which: Collection<Int>, side: Int, step: (Int, RgbImage) -> Unit) = each(side) { i, b -> if (i.roundToInt() in which) step(i.roundToInt(), b) }
+
+    /** Das Video ist länger, nur ein Stück aus der Mitte zählt. */
+    val cut: Boolean get() = false
 }
 
 /** Nimmt höchstens zehn Sekunden aus der Mitte des Videos, gleichmäßig verteilt. */
@@ -33,6 +39,10 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     private val rawWide: Boolean
     private val batch: Int
     private val counted: Boolean
+    override val cut: Boolean
+
+    /** Das letzte Bild, das es wirklich gibt. */
+    private var end = Int.MAX_VALUE
 
     init {
         try {
@@ -43,6 +53,8 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             check(millis > 0 && w > 0 && h > 0) { "kein Video" }
+            // Ein paar Bilder mehr als zehn Sekunden sind nicht der Rede wert
+            cut = millis > 11_000
             // Nicht jedes Video verrät, wie viele Bilder es hat; dann wird nach der Zeit gesucht
             counted = frames > 0
             picked = pick(if (counted) frames else (millis * GUESSED_FPS / 1000).toInt().coerceAtLeast(1), millis)
@@ -60,7 +72,18 @@ class VideoClip(context: Context, uri: Uri) : Clip {
     override val count get() = picked.size
 
     override fun each(side: Int, all: Boolean, step: (Float, RgbImage) -> Unit) {
-        val picked = if (all) (picked.first()..picked.last()).toList() else picked
+        val from = picked[0]
+        val list = if (all) (from..picked.last()).toList() else picked
+        read(list, side) { k, b -> step((list[k] - from) / every.toFloat(), b) }
+    }
+
+    override fun some(which: Collection<Int>, side: Int, step: (Int, RgbImage) -> Unit) {
+        val order = which.sorted()
+        read(order.map { min(picked[it], end) }, side) { k, b -> step(order[k], b) }
+    }
+
+    /** Holt die Bilder [picked] der Reihe nach; [step] bekommt, das wievielte es ist. */
+    private fun read(picked: List<Int>, side: Int, step: (Int, RgbImage) -> Unit) {
         var size: Pair<Int, Int>? = null
         var last: Bitmap? = null
         var i = 0
@@ -71,12 +94,13 @@ class VideoClip(context: Context, uri: Uri) : Clip {
             for (k in i..until) {
                 // Manche Videos haben am Ende weniger Bilder, als sie angeben: Dann zählt das letzte noch einmal, damit die Nummern stimmen
                 val raw = if (some != null) some.getOrNull(picked[k] - from) else video.getFrameAtTime(picked[k] * 1_000_000L / GUESSED_FPS, MediaMetadataRetriever.OPTION_CLOSEST)
+                if (raw == null && k > 0) end = min(end, picked[k - 1])
                 val b = raw?.upright(turn, rawWide) ?: checkNotNull(last) { "keine Bilder" }
                 last = b
                 val f = min(1f, side / max(b.width, b.height).toFloat())
                 val (w, h) = size ?: ((b.width * f).roundToInt() to (b.height * f).roundToInt()).also { size = it }
                 val s = Bitmap.createScaledBitmap(half(b, w), w, h, true).let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }
-                step((picked[k] - picked[0]) / every.toFloat(), RgbImage(w, h, IntArray(w * h).also { s.getPixels(it, 0, w, 0, 0, w, h) }))
+                step(k, RgbImage(w, h, IntArray(w * h).also { s.getPixels(it, 0, w, 0, 0, w, h) }))
             }
             i = until + 1
         }
