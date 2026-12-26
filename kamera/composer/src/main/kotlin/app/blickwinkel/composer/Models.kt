@@ -87,7 +87,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val positions = floats(files.read("beauty_pos.bin"))
     /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
     private val likes = floats(files.read("taste.bin"))
-    /** Dasselbe, gelernt an 3200 Ausschnitten aus 356 gewöhnlichen Szenen: Welcher ist der beste dieser Szene? */
+    /** Dasselbe, gelernt an 5300 Ausschnitten aus 565 gewöhnlichen Szenen: Welcher ist der beste dieser Szene? */
     private val picks = floats(files.read("pick.bin"))
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */

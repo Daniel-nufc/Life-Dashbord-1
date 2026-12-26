@@ -284,7 +284,7 @@ class Composer(private val models: Models) {
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
                 c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = ranks[i] - missed(c.subject),
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = ranks[i],
             ) to c.subject
         }.sortedByDescending { it.first.rank }.let(::preferLife)
 
@@ -755,7 +755,7 @@ class Composer(private val models: Models) {
 
     private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var impression: Impression? = null) {
         val taste get() = impression?.taste ?: 0f
-        val promise get() = RANK_RULE * rule + RANK_PICK * (impression?.pick ?: 0f) - RANK_WIDE * ln(frame.width)
+        val promise get() = RANK_RULE * rule + RANK_PICK * (impression?.pick ?: 0f) + RANK_TASTE * taste
     }
 
     /** Die ersten [n] aus [all], die sich untereinander und mit [taken] nicht zu sehr überdecken. */
@@ -769,15 +769,17 @@ class Composer(private val models: Models) {
     }
 
     /**
-     * Wer gewinnt die Endrunde? Die Gewichte sind an 380 gewöhnlichen Szenen gelernt, in denen Fotografen und Bewerter 3400 Ausschnitte verglichen haben:
+     * Wer gewinnt die Endrunde? Die Gewichte sind an 209 gewöhnlichen Szenen gelernt, in denen Bewerter 2078 Ausschnitte aus genau dieser Endrunde benotet haben:
      * Am meisten zählt, was man in genau diesem Bild nehmen würde, dazu ein wenig der Sitz im ganzen Bild, das Zuschnitt-Netz und die Gestaltung.
+     * Ein Bonus für kleine Ausschnitte half nicht: Dann gewannen Schornsteine und Dachecken.
      */
     private fun ranks(img: RgbImage, scene: Scene, format: Format, all: List<Candidate>, beauty: FloatArray): FloatArray {
         val frames = all.map { format.crop(it.frame) }
         val places = scene.sense?.let { models.place(it, frames) } ?: return FloatArray(all.size) { BEAUTY_WEIGHT * (beauty[it] + soft(all[it].frame)) + TASTE_WEIGHT * all[it].taste + RULE_WEIGHT * all[it].rule }
         val crops = models.crops(img, Frame.FULL, frames)
         return FloatArray(all.size) {
-            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * places[it] + RANK_CROP * crops[it] + RANK_BEAUTY * beauty[it] + RANK_RULE * all[it].rule - RANK_WIDE * ln(all[it].frame.width)
+            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * places[it] + RANK_CROP * crops[it] +
+                RANK_BEAUTY * beauty[it] + RANK_TASTE * all[it].taste + RANK_RULE * all[it].rule
         }
     }
 
@@ -1065,11 +1067,11 @@ class Composer(private val models: Models) {
 
         /** Siehe [ranks]. */
         const val RANK_PICK = 9f
-        const val RANK_PLACE = 0.7f
-        const val RANK_CROP = 2f
-        const val RANK_BEAUTY = 9f
-        const val RANK_RULE = 0.3f
-        const val RANK_WIDE = 3f
+        const val RANK_PLACE = 2.5f
+        const val RANK_CROP = 3.4f
+        const val RANK_BEAUTY = 3.3f
+        const val RANK_RULE = 0.8f
+        const val RANK_TASTE = 2.6f
 
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
