@@ -392,4 +392,13 @@ class ComposerTest {
         assertFalse(s(Motif.HORIZON, -0.3f).beats(s(Motif.HORIZON, 0.2f)))
         assertTrue(s(Motif.HORIZON, -0.3f).beats(s(Motif.PERSON, 0.2f, cut = true)), "ganz drauf ist wichtiger")
     }
+
+    @Test
+    fun `die Suche klappt auch, wenn kaum gezoomt werden darf`() = loadModels().use { m ->
+        val img = RgbImage(240, 320, IntArray(240 * 320) { i -> if (i / 240 / 40 % 2 == 0) 0xFF305080.toInt() else 0xFFA08040.toInt() })
+        val c = Composer(m)
+        for (zoom in floatArrayOf(1f, 1.05f, 1.3f)) c.suggest(img, zoom)
+        assertTrue(c.suggest(img, 2f).isNotEmpty())
+        assertEquals(0, m.place(FloatArray(576 * 768), emptyList()).size)
+    }
 }

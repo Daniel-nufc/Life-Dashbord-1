@@ -190,6 +190,7 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * oder ob nebenan das Bessere liegt. Vergleichbar nur innerhalb eines Bildes.
      */
     fun place(sense: FloatArray, frames: List<Frame>): FloatArray {
+        if (frames.isEmpty()) return FloatArray(0)
         val boxes = FloatArray(frames.size * 4)
         frames.forEachIndexed { i, f -> boxes[i * 4] = f.left; boxes[i * 4 + 1] = f.top; boxes[i * 4 + 2] = f.width; boxes[i * 4 + 3] = f.height }
         OnnxTensor.createTensor(env, FloatBuffer.wrap(sense), longArrayOf(1, (sense.size / SENSE).toLong(), SENSE.toLong())).use { map ->
