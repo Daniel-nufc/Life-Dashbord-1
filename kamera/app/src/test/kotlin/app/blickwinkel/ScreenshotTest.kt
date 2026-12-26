@@ -110,8 +110,10 @@ class ScreenshotTest {
         val target = Frame(0.13f, 0.52f, 0.36f, 0.36f)
         var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f))
         var shown by mutableStateOf(photo)
+        var picked = -1
+        val choices = listOf(target, Frame(0.44f, 0.55f, 0.2f, 0.2f), Frame(0.3f, 0.35f, 0.6f, 0.6f)).map { f -> Choice("Pferd", crop(f).asImageBitmap()) } + Choice("Baum", null)
         rule.show {
-            CameraScreen(ui, CameraActions()) { Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            CameraScreen(ui, CameraActions(choose = { picked = it })) { Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         shot("1_start")
         ui = ui.copy(view = GuideView(Phase.SEARCHING, Hint.SEARCHING, 1f))
@@ -119,7 +121,11 @@ class ScreenshotTest {
         ui = ui.copy(view = GuideView(Phase.STEADY, Hint.WIDER, 0.6f))
         shot("2_weiter_blick")
         val v = GuideView(Phase.GUIDING, Hint.LEFT, 1f, target.centerX * 2 - 1, target.centerY * 2 - 1, target.width, 1f, -2f)
-        ui = ui.copy(view = v, motif = Motif.HORIZON, place = 1 to 4, tip = Tip.TURN_TO_LIGHT, closer = true, wider = true)
+        ui = ui.copy(view = v, motif = Motif.HORIZON, choices = choices, tip = Tip.TURN_TO_LIGHT, closer = true, wider = true)
+        shot("3_fuehren_vier")
+        rule.onNodeWithContentDescription("Vorschlag 3: Pferd").performClick()
+        assertEquals(2, picked)
+        ui = ui.copy(choices = choices.take(3))
         shot("3_fuehren")
         // Ziel außerhalb: Der Ring wartet am Rand
         ui = ui.copy(view = v.copy(x = 1.5f, y = 0.7f, hint = Hint.RIGHT))
@@ -131,7 +137,7 @@ class ScreenshotTest {
         shown = crop(target)
         ui = ui.copy(view = GuideView(Phase.READY, Hint.READY, 2.8f, 0.02f, 0.03f, 1f, 1f, 0.3f))
         shot("4_bereit")
-        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), place = null)
+        ui = ui.copy(view = GuideView(Phase.IDLE, Hint.LOOK_AROUND, 1f), choices = emptyList())
         shot("8_weiter")
         ui = ui.copy(tour = TourView(3, listOf("Adventskranz", "Lampe", "Pflanze")), tip = null)
         shot("9_rundum")
@@ -915,7 +921,7 @@ class ScreenshotTest {
                 ui,
                 CameraActions(
                     format = { ui = ui.copy(format = it) }, pro = { ui = ui.copy(pro = it) }, flipCamera = { ui = ui.copy(front = !ui.front) },
-                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, wish = { ui = ui.copy(wish = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, moves = { log += "bewegungsbild" }, timer = { ui = ui.copy(timer = it) },
+                    grid = { ui = ui.copy(grid = it) }, auto = { ui = ui.copy(auto = it) }, wish = { ui = ui.copy(wish = it) }, night = { ui = ui.copy(night = it) }, search = { log += "suche" }, settings = { log += "einstellungen" }, gold = { "In 2 Std 10 Min, ab 14:43" }, light = { log += "licht" }, tour = { log += "rundum" }, motion = { log += "bewegung" }, go = { log += it.title }, last = { log += "letztes" }, long = { log += "langzeit" }, moves = { log += "bewegungsbild" }, timer = { ui = ui.copy(timer = it) },
                 ),
             ) {
                 Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -938,6 +944,12 @@ class ScreenshotTest {
         assertEquals(listOf("suche", "Aufräumen", "Fotos", "letztes"), log)
         val tools = rule.onNodeWithContentDescription("Werkzeuge")
         tools.tap()
+        rule.onNodeWithText("Nachtfoto").assertDoesNotExist() // dieses Handy gibt den Nachtmodus nicht her
+        ui = ui.copy(night = false)
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Nachtfoto").tap()
+        assertEquals(true, ui.night)
+        rule.onNodeWithText("Bei wenig Licht").assertExists()
         shot("23_werkzeuge")
         rule.onNodeWithContentDescription("Suche").tap()
         rule.onNodeWithText("Von selbst suchen").tap()
@@ -974,7 +986,10 @@ class ScreenshotTest {
         ui = ui.copy(count = 2)
         rule.mainClock.advanceTimeBy(300)
         shot("23_timer_laeuft")
-        ui = ui.copy(count = 0, timer = 0)
+        ui = ui.copy(count = 0, timer = 0, capturing = true, gathering = true)
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Halt still, ich sammle Licht …").assertExists()
+        ui = ui.copy(capturing = false, gathering = false)
         rule.mainClock.advanceTimeBy(300)
         tools.tap()
         rule.onNodeWithText("Goldenes Licht").tap()

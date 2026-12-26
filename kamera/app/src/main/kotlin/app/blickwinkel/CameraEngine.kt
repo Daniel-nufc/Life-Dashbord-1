@@ -32,6 +32,9 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionSessionConfig
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
@@ -89,6 +92,7 @@ import app.blickwinkel.composer.align
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.coach
 import app.blickwinkel.composer.looksFor
+import app.blickwinkel.composer.nightly
 import app.blickwinkel.composer.rank
 import app.blickwinkel.composer.tipFor
 import app.blickwinkel.composer.turnBetween
@@ -111,6 +115,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -145,7 +150,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var previewView: PreviewView? = null
     @Volatile
     private var searchId = 0
-    /** Beobachtbar, weil der Fernblick später dazukommt und dann „1/2“ dastehen soll. */
+    /** Beobachtbar, weil der Fernblick später dazukommt. */
     private var suggestions by mutableStateOf<List<Suggestion>>(emptyList())
     private var suggestionPose: FloatArray? = null
     private var suggestionZoom = 1f
@@ -154,8 +159,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Wie oft hintereinander nichts vom Gewünschten zu sehen war. */
     private var misses = 0
     private var scoutCount = 0
-    /** Bis hierhin wurden die Vorschläge der letzten Suche schon angesehen. */
-    private var seenUpTo = 0
     /** Die laufende Suche hat jemand angetippt. */
     private var insisted = false
     private var widened = false
@@ -269,6 +272,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var voice: Voice? = null
     private val soloShots = mutableListOf<Take>()
     private var burst: Job? = null
+
+    /** Der Nachtmodus des Handys, falls es ihn anderen Apps gibt. */
+    private var extensions: ExtensionsManager? = null
+    private var hasNight by mutableStateOf(false)
+    private var wantsNight by mutableStateOf(false)
+    private var owner: LifecycleOwner? = null
+
+    /** Soll bei wenig Licht der Nachtmodus ran? null = diese Kamera hat keinen. */
+    val night: Boolean? get() = if (hasNight) wantsNight else null
+
+    /** Der Nachtmodus sammelt gerade Licht, das Handy muss still bleiben. */
+    var gathering by mutableStateOf(false)
+        private set
+
+    fun changeNight(on: Boolean) {
+        wantsNight = on
+    }
     private var sorting: Job? = null
 
     /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht oder herangezoomt. */
@@ -297,8 +317,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     val files = ModelFiles { name ->
         context.assets.openFd(name).use { fd -> FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) }
     }
-    /** Welcher Vorschlag von wie vielen gerade zu sehen ist; null, wenn es nur einen gibt. */
-    val place get() = if (suggestions.size > 1) suggestionIndex + 1 to suggestions.size else null
+
+    /** Wie die Vorschläge als Foto aussähen, je Rahmen. */
+    private var pictures by mutableStateOf<Map<Frame, ImageBitmap>>(emptyMap())
+
+    /** Alle Vorschläge aus dieser Suche als kleine Bilder zum Antippen; leer, wenn es nur einen gibt. */
+    val choices get() = if (suggestions.size > 1) suggestions.map { Choice(it.name ?: motifText(it.motif), pictures[it.frame]) } else emptyList()
+    val chosen get() = suggestionIndex
 
     /** Statt des Vorschlags selbst gerade zu sehen: der engere oder der weitere. */
     private var variant by mutableStateOf<Suggestion?>(null)
@@ -369,6 +394,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun bind(owner: LifecycleOwner, pv: PreviewView) {
         leaving?.cancel()
         previewView = pv
+        this.owner = owner
         val provider = ProcessCameraProvider.awaitInstance(context)
         val fourThree = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
         fun selector(strategy: ResolutionStrategy) =
@@ -426,12 +452,70 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 sentEv = null
                 applyManual()
                 sendExposure(pro.ev ?: guard.ev)
+                hasNight = findNight(provider, side)
                 return
             } catch (e: Exception) {
                 log("Kamera starten (Format $output)", e)
             }
         }
         message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
+    }
+
+    private suspend fun findNight(provider: ProcessCameraProvider, side: CameraSelector) = try {
+        (extensions ?: ExtensionsManager.getInstance(context, provider).also { extensions = it }).isExtensionAvailable(side, ExtensionMode.NIGHT)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("Nachtmodus suchen", e)
+        false
+    }
+
+    /**
+     * Ein Foto mit dem Nachtmodus des Handys. Der lässt keine Bildersuche nebenher zu, darum wird die Kamera nur zum Auslösen umgeschaltet
+     * und danach wieder zurück. null = hat nicht geklappt, die Kamera läuft dann wieder wie vorher.
+     */
+    private suspend fun nightShot(turned: Int, meta: ImageCapture.Metadata, zoom: Float): Take? {
+        val owner = owner ?: return null
+        val pv = previewView ?: return null
+        val manager = extensions ?: return null
+        val side = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        val shape = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)).build()
+        val file = File(File(context.cacheDir, "serie"), "${shotId}_nacht.jpg")
+        gathering = true
+        return try {
+            withTimeoutOrNull(NIGHT_MS) {
+                withContext(Dispatchers.IO) {
+                    file.parentFile?.deleteRecursively()
+                    file.parentFile?.mkdirs()
+                }
+                val provider = ProcessCameraProvider.awaitInstance(context)
+                val preview = Preview.Builder().setResolutionSelector(shape).build().also { it.surfaceProvider = pv.surfaceProvider }
+                val cap = ImageCapture.Builder().setResolutionSelector(shape).setJpegQuality(97).setTargetRotation(turned).build()
+                camera = null
+                capture = null
+                provider.unbindAll()
+                val cam = provider.bindToLifecycle(owner, side, ExtensionSessionConfig(ExtensionMode.NIGHT, manager, listOf(preview, cap)))
+                // Kommt der Nachtmodus nicht so weit heran, wäre es ein anderes Foto
+                val reach = cam.cameraInfo.zoomState.value
+                if (reach == null || zoom > reach.maxZoomRatio * 1.02f || zoom < reach.minZoomRatio * 0.98f) return@withTimeoutOrNull null
+                cam.cameraControl.setZoomRatio(zoom.coerceIn(reach.minZoomRatio, reach.maxZoomRatio))
+                delay(NIGHT_SETTLE_MS)
+                take(cap, file, meta)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Nachtfoto", e)
+            null
+        } finally {
+            gathering = false
+            withContext(NonCancellable) {
+                val away = leaving?.isActive == true
+                bind(owner, pv)
+                // Wer den Sucher inzwischen verlassen hat, dem soll die Kamera nicht weiterlaufen
+                if (away) leave()
+            }
+        }
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -613,7 +697,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val found = result?.list.orEmpty()
         searchedAt = SystemClock.uptimeMillis()
         journal.add(Journal.SEARCH, "${SystemClock.uptimeMillis() - started} ms, ${found.size} Vorschläge" + found.firstOrNull()?.let { ", ${it.name ?: it.motif}, Zoom %.1f".format(Locale.GERMANY, it.frame.zoom) + (if (it.weak) ", schwach" else "") + if (zoom < 0.95f) ", Ultraweit" else "" }.orEmpty())
-        val all = Found(found, r, zoom, search = result?.takeIf { !mirrored && zoom > 0.95f }, granted = result?.granted != false)
+        val shape = format
+        val picture = { f: Frame -> picture(img, shape.crop(f)) }
+        val all = Found(found, r, zoom, search = result?.takeIf { !mirrored && zoom > 0.95f }, granted = result?.granted != false, picture = picture, pictures = found.associate { it.frame to picture(it.frame) })
         scope.launch(Dispatchers.Main) {
             if (id == early) {
                 early = -1
@@ -630,6 +716,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
             present(all)
         }
+    }
+
+    private fun picture(img: RgbImage, f: Frame): ImageBitmap {
+        val high = f.height * img.height / (f.width * img.width)
+        val w = minOf(PICTURE_WIDTH, (PICTURE_WIDTH * 4 / 3 / high).roundToInt())
+        return img.resample(f, w, (w * high).roundToInt()).bitmap().asImageBitmap()
     }
 
     /** Vergleicht die Person im Bild mit dem Vorbild. */
@@ -940,8 +1032,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** [search]: Daraus lässt sich noch der Fernblick rechnen, sobald etwas angezeigt wird. */
-    private class Found(val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis(), val search: Composer.Search? = null, val granted: Boolean = true) {
-        fun only(fresh: List<Suggestion>) = Found(fresh, pose, zoom, at, search, granted)
+    private class Found(
+        val list: List<Suggestion>, val pose: FloatArray, val zoom: Float, val at: Long = SystemClock.uptimeMillis(), val search: Composer.Search? = null, val granted: Boolean = true,
+        val picture: (Frame) -> ImageBitmap, val pictures: Map<Frame, ImageBitmap>,
+    ) {
+        fun only(fresh: List<Suggestion>) = Found(fresh, pose, zoom, at, search, granted, picture, pictures)
         val best get() = list.first()
     }
 
@@ -1051,13 +1146,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun offer(f: Found, other: Found? = null) {
         insisted = false
         val before = other?.takeIf { it !== f }?.let { o -> guide.carry(o.best.frame, o.pose, o.zoom, f.pose, f.zoom)?.let { o.best.copy(frame = it, closer = null, wider = null, rank = Float.NaN) } }
+        pictures = f.pictures + listOfNotNull(before?.let { b -> other?.pictures?.get(other.best.frame)?.let { b.frame to it } })
         suggestions = f.list + listOfNotNull(before?.takeIf { b -> f.list.none { it.frame.overlap(b.frame) > 0.4f } })
         suggestionPose = f.pose
         suggestionZoom = f.zoom
         suggestionIndex = 0
         variant = null
         viewed.clear()
-        seenUpTo = 0
         show(f.best, f.pose, f.zoom)
         (f.takeIf { it.search != null } ?: other)?.let(::lookFar)
     }
@@ -1078,7 +1173,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
             searchedAt = SystemClock.uptimeMillis()
             journal.add(Journal.SEARCH, "Fernblick ${searchedAt - started} ms")
-            if (s != null) scope.launch(Dispatchers.Main) {
+            val small = s?.let { l.picture(it.frame) }
+            if (s != null && small != null) scope.launch(Dispatchers.Main) {
                 val pose = suggestionPose
                 if (id != searchId || pose == null || suggestions.isEmpty() || guide.taken(s, l.pose, l.zoom, SystemClock.uptimeMillis())) return@launch
                 val here = if (pose === l.pose) s else {
@@ -1086,7 +1182,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     if (suggestions.any { it.frame.overlap(f) > 0.4f }) return@launch
                     s.copy(frame = f)
                 }
-                suggestions = suggestions.toMutableList().apply { add(minOf(seenUpTo + 1, size), here) }
+                pictures += here.frame to small
+                suggestions += here
             }
         }
     }
@@ -1128,7 +1225,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         lines = s.lines
         heart = s.heart
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
-        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f)
+        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f).let { if (it == Tip.HOLD && night == false && nightly(autoIso, autoTime)) Tip.NIGHT else it }
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         // Ist das Motiv schon klar, wäre ein zweiter Blick nur dasselbe Foto von näher dran
         distant = s.frame.zoom > DISTANT && s.open && !front
@@ -1137,14 +1234,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         exposure(s.exposure)
     }
 
-    /** Nächster Vorschlag aus derselben Suche. */
-    fun nextSuggestion() {
+    /** Auf eins der kleinen Bilder getippt: dorthin führen. */
+    fun choose(index: Int) {
         val r = suggestionPose ?: return
-        if (suggestions.isEmpty()) return
-        suggestionIndex = (suggestionIndex + 1) % suggestions.size
+        val s = suggestions.getOrNull(index) ?: return
+        suggestionIndex = index
         variant = null
-        seenUpTo = maxOf(seenUpTo, suggestionIndex)
-        show(suggestions[suggestionIndex], r, suggestionZoom)
+        show(s, r, suggestionZoom)
     }
 
     /** Denselben Vorschlag enger ([nearer]) oder mit mehr drumherum. */
@@ -1188,7 +1284,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val now = SystemClock.uptimeMillis()
         // Was gerade gezeigt wurde, war offenbar nicht das Richtige
         if (suggestions.isNotEmpty()) {
-            suggestionPose?.let { r -> suggestions.take(seenUpTo + 1).forEach { guide.reject(it, r, suggestionZoom, now) } }
+            suggestionPose?.let { r -> suggestions.forEach { guide.reject(it, r, suggestionZoom, now) } }
             guide.reject(motif, now)
         }
         val zoom = if (widened) 1f else guide.baseZoom
@@ -1239,6 +1335,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun forgetShown() {
         suggestions = emptyList()
+        pictures = emptyMap()
         variant = null
         viewed.clear()
     }
@@ -1501,11 +1598,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
         val turns = turnTo(cap, r)
         val shot = ++shotId
+        val dark = night == true && !flash && !pro.raw && !pro.manual && nightly(autoIso, autoTime)
         fun finish() {
             if (shot == shotId) capturing = false
         }
         scope.launch(Dispatchers.Main) {
-            delay(SHOT_TIMEOUT_MS)
+            delay(if (dark) SHOT_TIMEOUT_MS + NIGHT_MS else SHOT_TIMEOUT_MS)
             if (shot != shotId || !capturing) return@launch
             shotId++
             capturing = false
@@ -1557,7 +1655,15 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 return@launch
             }
             try {
-                val (file, pose) = series(cap, meta, zoom, r)
+                val quiet = if (dark) nightShot(cap.targetRotation, meta, zoom) else null
+                // Die Kamera ist neu gestartet: Fürs normale Foto muss sie erst wieder dorthin
+                val now = if (dark && quiet == null) checkNotNull(capture) { "Kamera weg" }.also {
+                    it.targetRotation = cap.targetRotation
+                    camera?.cameraControl?.setZoomRatio(zoom)
+                    delay(NIGHT_SETTLE_MS)
+                } else cap
+                if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
+                val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, zoom, r)
                 done(PhotoStore.publish(context, file, name), pose)
             } catch (e: CancellationException) {
                 throw e
@@ -1776,6 +1882,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val MAX_SHARP = 8f
         const val MAX_SETTLE_MS = 700L
         const val SHOT_TIMEOUT_MS = 8000L
+
+        /** So groß sind die kleinen Bilder der Vorschläge, auch auf einem scharfen Bildschirm noch genau genug. */
+        const val PICTURE_WIDTH = 150
+
+        /** So lange darf der Nachtmodus mit allem Umschalten brauchen, und so lange braucht er, um sich auf Zoom und Licht einzustellen. */
+        const val NIGHT_MS = 12_000L
+        const val NIGHT_SETTLE_MS = 700L
 
         /** So lange bleibt die Kamera nach dem Verlassen des Suchers noch wach. */
         /** So lange darf die Kamera zum Aufwachen brauchen. */

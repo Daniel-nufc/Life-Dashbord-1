@@ -386,6 +386,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
     LaunchedEffect(engine) { engine.recover(); Library.sweep(context) }
     LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
+    LaunchedEffect(engine) { engine.changeNight(prefs.getBoolean("night", false)) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
     if (uri != null) {
@@ -529,11 +530,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.place, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
-                next = engine::nextSuggestion,
+                choose = engine::choose,
                 size = engine::changeSize,
                 zoom = engine::zoomTo,
                 flash = engine::toggleFlash,
@@ -555,6 +556,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 ghost = ::changeGhost,
                 motion = { changeGhost(null); engine.startMotion() },
                 solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },
+                night = { engine.changeNight(it); prefs.edit().putBoolean("night", it).apply() },
                 timer = { timer = it; prefs.edit().putInt("timer", it).apply() },
                 long = { long = true },
                 moves = { moves = true },

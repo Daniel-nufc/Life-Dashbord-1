@@ -5,6 +5,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -84,5 +85,13 @@ class InstaTest {
         assertEquals(Tip.STEP_BACK, tipFor(s(Motif.BUILDING), 1f, 30f, 0.01f))
         assertEquals(Tip.HOLD, tipFor(s(Motif.LIGHT), 1f, 0f, 0.1f))
         assertNull(tipFor(s(Motif.VEHICLE), 1f, -30f, 0.01f))
+    }
+
+    @Test
+    fun `Nachtfoto erst wenn es wirklich dunkel ist`() {
+        assertFalse(nightly(100, 1_000_000), "Sonne")
+        assertFalse(nightly(400, 33_000_000), "helles Zimmer")
+        assertTrue(nightly(1600, 33_000_000), "Straße bei Nacht")
+        assertTrue(nightly(800, 66_000_000), "Kerzenlicht")
     }
 }

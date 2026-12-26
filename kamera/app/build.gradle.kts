@@ -24,8 +24,8 @@ android {
         applicationId = "app.blickwinkel"
         minSdk = 31
         targetSdk = 35
-        versionCode = 44
-        versionName = "4.3"
+        versionCode = 45
+        versionName = "4.4"
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") } // -Pabi=x86_64 für den Emulator
     }
     // Unkomprimiert, damit die App die Dateien direkt einblenden kann (CameraEngine)
@@ -95,6 +95,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    implementation(libs.camera.extensions)
     implementation(libs.androidx.heifwriter)
     implementation(libs.androidx.exifinterface)
     compileOnly("com.google.guava:guava:33.3.1-android")

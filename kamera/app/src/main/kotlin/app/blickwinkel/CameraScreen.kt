@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.RowScope
@@ -41,6 +42,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Grid3x3
 import androidx.compose.material.icons.rounded.MotionPhotosOn
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PanoramaHorizontal
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -136,7 +140,9 @@ data class CameraUi(
     val flash: Boolean = false,
     val capturing: Boolean = false,
     /** Welcher Vorschlag von wie vielen; null = es gibt nur einen. */
-    val place: Pair<Int, Int>? = null,
+    /** Alle Vorschläge als kleine Bilder und welcher davon gerade gezeigt wird. */
+    val choices: List<Choice> = emptyList(),
+    val chosen: Int = 0,
     val thumbnail: ImageBitmap? = null,
     val frozen: ImageBitmap? = null,
     val format: Format = Format.CLASSIC,
@@ -163,6 +169,9 @@ data class CameraUi(
     /** Der Vorschlag ist auch enger oder mit mehr drumherum zu haben. */
     val closer: Boolean = false,
     val wider: Boolean = false,
+    /** Nachtfoto bei wenig Licht; null = dieses Handy bietet es nicht an. [gathering]: Es entsteht gerade eins. */
+    val night: Boolean? = null,
+    val gathering: Boolean = false,
 )
 
 enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTLINE("Umriss") }
@@ -189,7 +198,7 @@ data class ProLimits(val iso: ClosedFloatingPointRange<Float>? = null, val time:
 
 class CameraActions(
     val shoot: () -> Unit = {},
-    val next: () -> Unit = {},
+    val choose: (Int) -> Unit = {},
     /** Den Vorschlag enger (true) oder mit mehr drumherum. */
     val size: (Boolean) -> Unit = {},
     val zoom: (Float) -> Unit = {},
@@ -220,6 +229,7 @@ class CameraActions(
     val solo: () -> Unit = {},
     val motion: () -> Unit = {},
     val timer: (Int) -> Unit = {},
+    val night: (Boolean) -> Unit = {},
     /** Langzeitfoto aus einem kurzen Video. */
     val long: () -> Unit = {},
     /** Bewegungsbild aus einem kurzen Video. */
@@ -258,6 +268,9 @@ fun hintText(hint: Hint, tour: Boolean = false, wish: Wish = Wish.ALL) = when (h
     Hint.TAKEN -> "Das hast du schon. Dreh dich weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
+
+/** Ein Vorschlag, wie er als Foto aussähe. [image] = null: Das Bild kommt gleich. */
+data class Choice(val name: String, val image: ImageBitmap?)
 
 fun motifText(m: Motif?) = when (m) {
     Motif.PERSON -> "Person"
@@ -360,7 +373,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         ) { hint ->
             val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
             Text(
-                hint?.let { hintText(it, ui.tour != null, ui.wish) } ?: "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                hint?.let { hintText(it, ui.tour != null, ui.wish) } ?: if (ui.gathering) "Halt still, ich sammle Licht …" else "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                 style = Heading, color = color, textAlign = TextAlign.Center,
             )
         }
@@ -454,6 +467,14 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
         BigTool(Icons.Rounded.Grid3x3, "Linien", ui.grid.short, false, w) { open(Sheet.GRID) }
         BigTool(Icons.Rounded.Exposure, "Profi", if (ui.pro == Pro()) "ISO, RAW" else "Eingestellt", ui.pro != Pro(), w) { open(Sheet.PRO) }
         BigTool(Icons.Rounded.CenterFocusStrong, "Suche", if (ui.wish != Wish.ALL) ui.wish.title else if (ui.auto) "Von selbst" else "Auf Tippen", ui.wish != Wish.ALL, w) { open(Sheet.SEARCH) }
+    }
+    if (ui.night != null) Row(
+        Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp).fillMaxWidth().clip(Corner).background(Panel).toggleable(ui.night, role = Role.Switch, onValueChange = actions.night).padding(horizontal = 14.dp, vertical = 12.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.NightsStay, null, tint = if (ui.night) Yellow else Paper, modifier = Modifier.size(24.dp))
+        Text("Nachtfoto", Modifier.weight(1f), style = Label)
+        Text(if (ui.night) "Bei wenig Licht" else "Aus", style = Small, color = if (ui.night) Yellow else Soft, maxLines = 1)
     }
     Row(
         Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp).fillMaxWidth().clip(Corner).background(Panel).clickable { leave(actions.light) }.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -742,7 +763,6 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                 guide(ui, inside, measurer, dash, sweep)
             }
         }
-        val place = ui.place
         // Bricht bei großer Schrift um, statt dass sich die Knöpfe überdecken
         val there = ui.view.phase == Phase.READY
         if (ui.view.phase == Phase.GUIDING || there) FlowRow(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(6.dp)) {
@@ -750,9 +770,17 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                 if (ui.closer) Over({ actions.size(true) }) { Text("Näher", style = Label) }
                 if (ui.wider) Over({ actions.size(false) }) { Text("Weiter weg", style = Label) }
             }
-            if (place != null && !there) Over(actions.next) {
-                Text("Anderer Vorschlag", style = Label)
-                Text("${place.first}/${place.second}", color = Yellow, style = Label)
+            if (!there) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Drei passen groß neben die Knöpfe, mehr nur etwas kleiner
+                val wide = if (ui.choices.size > 3) 42.dp else 48.dp
+                ui.choices.forEachIndexed { i, c ->
+                    val on = i == ui.chosen
+                    val shape = c.image?.let { it.width / it.height.toFloat() } ?: 0.75f
+                    Box(
+                        Modifier.width(minOf(wide, wide * 4 / 3 * shape)).aspectRatio(shape).clip(FrameCorner).background(Panel)
+                            .selectable(on, role = Role.RadioButton) { actions.choose(i) }.semantics { contentDescription = "Vorschlag ${i + 1}: ${c.name}" }.marked(on),
+                    ) { c.image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                }
             }
         }
     }

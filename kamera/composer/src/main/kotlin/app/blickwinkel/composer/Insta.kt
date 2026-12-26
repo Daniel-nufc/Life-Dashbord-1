@@ -62,6 +62,9 @@ fun looksFor(mood: Mood, t: Traits): List<Pair<Look, Float>> {
 fun withAuto(looks: List<Pair<Look, Float>>) = if (looks.any { it.first == Look.AUTO }) looks else looks + (Look.AUTO to 0.9f)
 
 /** Kleine Regieanweisung vor dem Foto. */
+/** Ab hier lohnt der Nachtmodus: [iso] und Belichtungszeit [nanos], wie die Kamera sie gerade selbst wählt. Ein gut beleuchtetes Zimmer am Abend liegt knapp darunter. */
+fun nightly(iso: Int, nanos: Long) = iso / 100f * (nanos / 1e6f) > 220f
+
 enum class Tip(val text: String) {
     HIDDEN("Da versteckt sich noch was. Ein Stück näher ran"),
     TURN_TO_LIGHT("Gegenlicht: Gesicht zum Licht drehen"),
@@ -70,6 +73,7 @@ enum class Tip(val text: String) {
     CLOSER("Geh ein paar Schritte näher ran"),
     STEP_BACK("Geh etwas zurück, dann kippt es nicht"),
     HOLD("Wenig Licht: ganz ruhig halten"),
+    NIGHT("Wenig Licht: Unter Werkzeuge gibt es Nachtfoto"),
 }
 
 /**
