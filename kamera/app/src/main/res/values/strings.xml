@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Blickwinkel</string>
+    <string name="tuer_selfie">Selfie</string>
+    <string name="tuer_posen">Posen</string>
+    <string name="tuer_aufraeumen">Aufräumen</string>
 </resources>

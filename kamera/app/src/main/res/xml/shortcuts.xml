@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lange aufs App-Symbol drücken -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="selfie"
+        android:icon="@drawable/ic_tuer_selfie"
+        android:shortcutShortLabel="@string/tuer_selfie">
+        <intent
+            android:action="app.blickwinkel.OPEN"
+            android:targetClass="app.blickwinkel.MainActivity"
+            android:targetPackage="app.blickwinkel">
+            <extra android:name="ziel" android:value="SELFIE" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="posen"
+        android:icon="@drawable/ic_tuer_posen"
+        android:shortcutShortLabel="@string/tuer_posen">
+        <intent
+            android:action="app.blickwinkel.OPEN"
+            android:targetClass="app.blickwinkel.MainActivity"
+            android:targetPackage="app.blickwinkel">
+            <extra android:name="ziel" android:value="POSES" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="aufraeumen"
+        android:icon="@drawable/ic_tuer_aufraeumen"
+        android:shortcutShortLabel="@string/tuer_aufraeumen">
+        <intent
+            android:action="app.blickwinkel.OPEN"
+            android:targetClass="app.blickwinkel.MainActivity"
+            android:targetPackage="app.blickwinkel">
+            <extra android:name="ziel" android:value="SORT" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -36,6 +36,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Will Android oder eine andere App die Kamera öffnen, steht Blickwinkel mit zur Wahl -->
+            <intent-filter>
+                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <!-- Bild aus einer anderen App teilen: wird zum Vorbild für eine Pose -->
             <intent-filter android:label="Als Pose nachstellen">
                 <action android:name="android.intent.action.SEND" />

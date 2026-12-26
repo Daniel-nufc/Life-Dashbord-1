@@ -64,7 +64,7 @@ private fun Entry(title: String, text: String, onClick: () -> Unit) = Column(Mod
 fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
     reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit,
-    onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
+    onButton: () -> Unit, onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -97,6 +97,8 @@ fun SettingsScreen(
             Text("Hilfslinien", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)
             OptionRow(Modifier.padding(top = 10.dp)) { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == grid) { onGrid(g) } } }
         }
+        Line()
+        Entry("Mit der Seitentaste starten", "Handy-Einstellungen, „Erweiterte Funktionen“, „Funktionstaste“, „Zweimal drücken“: dort Blickwinkel wählen.", onButton)
         Line()
         Entry("So geht’s", "In drei Schritten zum Foto", onHelp)
         Line()

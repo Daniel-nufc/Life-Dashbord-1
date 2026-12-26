@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -68,10 +69,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Aus einer anderen App geteilt: Bilder zum Bearbeiten, eins als Vorbild für eine Pose oder ein Video für „Beste Momente“. */
-class Shared(val images: List<Uri>, val edit: Boolean, val film: Boolean = false) {
+/** Womit die App aufgehen soll: lange aufs App-Symbol gedrückt, oder Android fragt nach einer Kamera. */
+enum class Door(val place: Place) { CAMERA(Place.CAMERA), SELFIE(Place.CAMERA), POSES(Place.POSES), SORT(Place.SORT) }
+
+/** Aus einer anderen App geteilt: Bilder zum Bearbeiten, eins als Vorbild für eine Pose oder ein Video für „Beste Momente“. Oder nur ein Ziel: [door]. */
+class Shared(val images: List<Uri>, val edit: Boolean, val film: Boolean = false, val door: Door? = null) {
     companion object {
+        const val OPEN = "app.blickwinkel.OPEN"
+
         fun of(intent: Intent): Shared? {
+            val door = when (intent.action) {
+                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA -> Door.CAMERA
+                OPEN -> Door.entries.find { it.name == intent.getStringExtra("ziel") }
+                else -> null
+            }
+            if (door != null) return Shared(emptyList(), false, door = door)
             val images = when (intent.action) {
                 Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
                 Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
@@ -218,6 +230,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
 
     val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
     var ghost by remember { mutableStateOf<Ghost?>(null) }
+    var rebind by remember { mutableIntStateOf(0) }
     var cutting by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf<List<Template>>(emptyList()) }
     val templates = remember { Templates.builtIn(context) }
@@ -332,7 +345,20 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (cutting) return@LaunchedEffect
         open = null
         engine.stopSolo()
-        if (s.film) {
+        if (s.door != null) {
+            page = null
+            long = false
+            moves = false
+            living = false
+            digging = false
+            trips = false
+            tasks = false
+            filming = false
+            hunt.leave()
+            if (s.door.place == Place.CAMERA && ghost != null) changeGhost(null)
+            go(s.door.place)
+            if (engine.front != (s.door == Door.SELFIE) && s.door.place == Place.CAMERA && engine.flipCamera()) rebind++
+        } else if (s.film) {
             page = null
             long = false
             moves = false
@@ -454,6 +480,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             SettingsScreen(
                 engine.auto, ::changeAuto, grid, ::changeGrid, onward, { onward = it; prefs.edit().putBoolean("onward", it).apply() }, versionOf(context), remember { journal.summary() },
                 reach, { reach = it; Likes.set(context, it) }, habit, { Likes.forget(context); habit = Likes.habit(context) },
+                onButton = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } },
                 onHelp = { page = Page.HELP },
                 onReport = {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journal.report(versionOf(context)))
@@ -528,7 +555,6 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     val thumb by produceState<ImageBitmap?>(null, engine.lastPhoto) {
         value = engine.lastPhoto?.let { runCatching { Darkroom.open(context, it, 256).render(Library.edit(context, it), border = false).asImageBitmap() }.getOrNull() }
     }
-    var rebind by remember { mutableIntStateOf(0) }
     CameraScreen(
         CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering),
         remember(engine) {

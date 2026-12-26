@@ -43,7 +43,13 @@ class StartTest {
         with(Shared.of(sent("Bearbeiten"))!!) { assertTrue(edit && !film) }
         with(Shared.of(sent("MainActivity"))!!) { assertTrue(!edit && !film) }
         assertNull(Shared.of(Intent(Intent.ACTION_MAIN)))
+        assertEquals(Door.CAMERA, Shared.of(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))?.door)
+        assertNull(Shared.of(Intent(Shared.OPEN).putExtra("ziel", "GIBTESNICHT")))
         assertNull(Shared.of(Intent(Intent.ACTION_SEND)))
+        // Jeder Eintrag am App-Symbol führt an ein bekanntes Ziel
+        val xml = rule.activity.resources.getXml(R.xml.shortcuts)
+        val aims = generateSequence { xml.next().takeIf { it != org.xmlpull.v1.XmlPullParser.END_DOCUMENT } }.filter { it == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "extra" }.map { xml.getAttributeValue("http://schemas.android.com/apk/res/android", "value") }.toList()
+        assertEquals(listOf(Door.SELFIE, Door.POSES, Door.SORT), aims.map { Door.valueOf(it) })
         // Das Handy bietet „Beste Momente“ nur bei Videos an
         val pm = rule.activity.packageManager
         fun offered(type: String) = pm.queryIntentActivities(Intent(Intent.ACTION_SEND).setType(type), PackageManager.ResolveInfoFlags.of(0)).map { it.activityInfo.name.substringAfterLast('.') }
