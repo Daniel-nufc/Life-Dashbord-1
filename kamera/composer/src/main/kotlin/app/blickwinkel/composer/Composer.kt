@@ -147,21 +147,31 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
             val ys = generateSequence(0.2f - size / 2) { it + step }.takeWhile { it + size / 2 <= 0.85f && it + size <= 1f }.filter { it >= 0f }
             ys.flatMap { y -> xs.map { x -> Frame(min(x, 1f - size), y, size, size) } }
         }.filter { f -> shown.none { it.frame.overlap(f) > FAR_OVERLAP } }
-        val some = all.map { Candidate(it, null, rate(format.crop(it), scene, null)) }.sortedByDescending { it.rule }.take(FAR_TASTED)
-        if (some.isEmpty()) return null
-        models.impressions(img, some.map { format.crop(it.frame) }).forEachIndexed { i, s -> some[i].impression = s }
-        val top = some.sortedByDescending { it.taste }.take(FAR_FINALISTS)
-        val marks = models.beauty(img, top.map { format.crop(it.frame) })
-        val i = top.indices.maxBy { TASTE_WEIGHT * top[it].taste + BEAUTY_WEIGHT * marks[it] }
-        var c = top[i]
+        if (all.isEmpty()) return null
+        fun places(frames: List<Frame>) = scene.sense?.let { models.place(it, frames.map(format::crop)) } ?: FloatArray(frames.size)
+        // Wo es sich lohnt, sieht das Orts-Netz am ganzen Bild. Die Regeln taugen dafür nicht: In der Nähe lagen sie öfter falsch als richtig
+        val first = places(all)
+        val some = all.indices.sortedByDescending { first[it] }.take(FAR_TASTED).map(all::get)
+        fun worth(frames: List<Frame>): FloatArray {
+            val eye = models.eye(img, frames.map(format::crop))
+            val place = places(frames)
+            return FloatArray(frames.size) { RANK_EYE * eye[it] + RANK_PLACE * place[it] }
+        }
+        val before = worth(some)
+        fun candidate(f: Frame) = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
+        // Was allein nicht trägt, scheidet hier schon aus, dann rückt das nächste nach
+        val top = some.indices.sortedByDescending { before[it] }.take(FAR_FINALISTS).map { it to candidate(some[it]) }.filter { it.second.taste >= FILLER }
+        if (top.isEmpty()) return null
+        val marks = models.beauty(img, top.map { format.crop(it.second.frame) })
+        val i = top.indices.maxBy { before[top[it].first] + RANK_BEAUTY * marks[it] }
+        var c = top[i].second
         var beauty = marks[i]
-        // Das grobe Raster trifft selten genau. Nachrücken nur, wenn beide KIs zusammen es danach schöner finden
+        // Das grobe Raster trifft selten genau. Nachrücken nur, wenn alle zusammen es danach schöner finden
         polish(img, scene, c.frame, null, maxZoom, format).let { f ->
             if (f == c.frame || shown.any { it.frame.overlap(f) > FAR_OVERLAP }) return@let
-            val moved = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
             val mark = models.beauty(img, listOf(format.crop(f))).first()
-            if (TASTE_WEIGHT * (moved.taste - c.taste) + BEAUTY_WEIGHT * (mark - beauty) > 0f) {
-                c = moved
+            if (worth(listOf(f)).first() - before[top[i].first] + RANK_BEAUTY * (mark - beauty) > 0f) {
+                c = candidate(f)
                 beauty = mark
             }
         }
@@ -169,7 +179,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         sliced(format.crop(c.frame), scene)?.let { cut ->
             val f = around(c.frame, cut.box, format)
             if (shown.any { it.frame.overlap(f) > SAME_PLACE }) return@let
-            val whole = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
+            val whole = candidate(f)
             val mark = models.beauty(img, listOf(format.crop(f))).first()
             if (TASTE_WEIGHT * (whole.taste - c.taste) + BEAUTY_WEIGHT * (mark - beauty) > -SLICED) {
                 c = whole
@@ -504,18 +514,21 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val fits = models.fit(sense, cuts)
         val crops = models.crops(img, Frame.centered(f.centerX, f.centerY, min(1f, f.width * 1.7f)), cuts)
         val total = scene.interest.total() + 1e-6f
-        val base = FloatArray(all.size) { i ->
+        val traits = Array(all.size) { i ->
             val a = all[i]
             val c = cuts[i]
             // Wie halb das ist, was sonst noch dasteht: 0 = ganz drin oder ganz draußen, 1 = mitten durch
             val half = scene.subjects.maxOfOrNull { s -> if (s === subject) 0f else inside(c, s.box).let { 4 * it * (1 - it) * s.strength } } ?: 0f
-            FIT_NET * fits[i] + FIT_CROP * crops[i] + FIT_RULE * rate(c, scene, subject) - FIT_TORN * torn(c, scene.writing) + FIT_SIZE * ln(a.width / f.width) + FIT_INSIDE * scene.interest.sum(c) / total -
-                FIT_AWAY * (abs(a.centerX - f.centerX) + abs(a.centerY - f.centerY)) / a.width - FIT_HALF * half
+            floatArrayOf(
+                fits[i], crops[i], rate(c, scene, subject), torn(c, scene.writing), ln(a.width / f.width), scene.interest.sum(c) / total,
+                (abs(a.centerX - f.centerX) + abs(a.centerY - f.centerY)) / a.width, half,
+            )
         }
-        // Der Geschmack braucht am längsten, er sieht nur die besten
-        val top = all.indices.sortedByDescending { base[it] }.take(FIT_TASTED)
-        val seen = models.impressions(img, top.map(cuts::get))
-        return all[top[top.indices.maxBy { base[top[it]] + FIT_PICK * seen[it].pick + FIT_TASTE * seen[it].taste }]]
+        fun sum(i: Int, weights: FloatArray): Float = weights.indices.fold(0f) { s, k -> s + weights[k] * traits[i][k] }
+        // Das Auge braucht am längsten, es sieht nur die besten
+        val top = all.indices.sortedByDescending { sum(it, FIT_FIRST) }.take(FIT_TASTED)
+        val eye = models.eye(img, top.map(cuts::get))
+        return all[top[top.indices.maxBy { sum(top[it], FIT_LAST) + FIT_EYE * eye[it] }]]
     }
 
     private fun polishPlain(img: RgbImage, scene: Scene, f: Frame, subject: Subject?, maxZoom: Float, format: Format): Frame {
@@ -849,8 +862,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val frames = all.map { format.crop(it.frame) }
         val places = scene.sense?.let { models.place(it, frames) }
         val crops = models.crops(img, Frame.FULL, frames)
+        val eye = models.eye(img, frames)
         return FloatArray(all.size) {
-            RANK_PICK * (all[it].impression?.pick ?: 0f) + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it] + RANK_TASTE * all[it].taste + RANK_RULE * all[it].rule
+            RANK_EYE * eye[it] + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it]
         }
     }
 
@@ -1062,7 +1076,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
 
         /** Zweieinhalb- bis fünffach: Näher ran wird es auch mit dem Teleobjektiv unscharf. */
         val FAR_SIZES = floatArrayOf(0.4f, 0.31f, 0.25f, 0.2f)
-        const val FAR_TASTED = 48
+        const val FAR_TASTED = 24
 
         /** Wer sich mehr mit einem schon gezeigten Vorschlag deckt, sieht aus wie dasselbe Foto. */
         const val FAR_OVERLAP = 0.28f
@@ -1155,20 +1169,15 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val FIT_SIZES = floatArrayOf(0.8f, 0.88f, 0.94f, 1f, 1.07f, 1.15f, 1.27f)
         const val FIT_STEP = 0.055f
         const val FIT_TASTED = 16
-        const val FIT_NET = 0.169f
-        const val FIT_CROP = 0.254f
-        const val FIT_RULE = 0.067f
-        const val FIT_TORN = 0.506f
-        const val FIT_SIZE = 0.550f
-        const val FIT_INSIDE = 0.370f
-        const val FIT_AWAY = 1.812f
-        const val FIT_HALF = 0.399f
-        const val FIT_PICK = 0.509f
-        const val FIT_TASTE = 0.189f
+        /** Netz, Zuschnitt, Regeln, zerschnittene Wörter, Größe, Blickfänge, Abstand, halbe Dinge: für die Vorauswahl und für die Wahl mit [FIT_EYE]. */
+        val FIT_FIRST = floatArrayOf(0.169f, 0.254f, 0.067f, -0.506f, 0.550f, 0.370f, -1.812f, -0.399f)
+        val FIT_LAST = floatArrayOf(0.067f, 0.178f, 0.107f, -0.463f, 1.135f, 0.430f, -1.804f, -0.556f)
+        const val FIT_EYE = 0.893f
         const val RANK_PICK = 9f
-        const val RANK_PLACE = 2.5f
-        const val RANK_CROP = 3.4f
-        const val RANK_BEAUTY = 3.3f
+        const val RANK_EYE = 12.3f
+        const val RANK_PLACE = 1.45f
+        const val RANK_CROP = 1.04f
+        const val RANK_BEAUTY = 13.2f
         const val RANK_RULE = 0.8f
         const val RANK_TASTE = 2.6f
 

@@ -182,6 +182,17 @@ class ComposerTest {
     }
 
     @Test
+    fun `das Auge nimmt lieber das ganze Gesicht als ein halbes`() = loadModels().use { m ->
+        val face = javaClass.getResourceAsStream("/gesichter/130.jpg")!!.use { javax.imageio.ImageIO.read(it).toRgb() }
+        val box = m.detect(face).filter { it.motif == Motif.PERSON }.maxBy { it.box.area }.box
+        val s = 0.6f
+        val whole = Frame((box.centerX - s / 2).coerceIn(0f, 1f - s), (box.top - 0.05f).coerceIn(0f, 1f - s), s, s)
+        val marks = m.eye(face, listOf(whole, Frame(0f, 1f - s, s, s), Frame(1f - s, 1f - s, s, s), whole))
+        assertTrue(marks[0] > marks[1] && marks[0] > marks[2], marks.toList().toString())
+        assertEquals(marks[0], marks[3], 1e-4f)
+    }
+
+    @Test
     fun `der zweite Blick bleibt, wenn nichts Neues da ist`() = loadModels().use { m ->
         assertEquals(null, Composer(m).closer(cliff(), 2f))
         assertEquals(null, Composer(m).closer(cliff(), 1f), "Kein Zoom mehr übrig")
