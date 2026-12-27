@@ -34,7 +34,7 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. */
-internal class Impression(val taste: Float, private val view: FloatArray, /** Wie gern man ihn unter allen Ausschnitten DIESES Bildes nähme, siehe [Models.impressions]. */ val pick: Float = 0f) {
+internal class Impression(val taste: Float, private val view: FloatArray) {
     private val length = sqrt(view.fold(0f) { a, v -> a + v * v })
 
     /** Wie ähnlich zwei Ausschnitte wirken, 1 = gleich; zwei beliebige Fotos liegen um 0,6. */
@@ -88,31 +88,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val positions = floats(files.read("beauty_pos.bin"))
     /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
     private val likes = floats(files.read("taste.bin"))
-    /** Dasselbe, gelernt an 5300 Ausschnitten aus 565 gewöhnlichen Szenen: Welcher ist der beste dieser Szene? */
-    private val picks = floats(files.read("pick.bin"))
     /** Wie taste.onnx, aber weiter geübt an 8600 neuen Fotos: Wo ist das Motiv ganz, wo angeschnitten, was ist nur ein Stück vom Bild? */
     private val viewer = env.createSession(files.read("eye.onnx"), single)
-    private val patterns = Patterns(files.read("eye.bin"))
-
-    /** Musterausschnitte aus den benoteten Szenen: vorn der Maßstab für jeden Wert, dann je ein Gewicht, dann je [LOOKS] Werte aus eye.onnx, auf ein Byte gerundet. Siehe [eye]. */
-    private class Patterns(file: ByteBuffer) {
-        private val b = file.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        private val count = (b.remaining() - 4 * LOOKS) / (4 + LOOKS)
-        private val scale = FloatArray(LOOKS) { b.getFloat() }
-        private val weights = FloatArray(count) { b.getFloat() }
-        private val values = ByteArray(count * LOOKS).also(b::get)
-
-        fun mark(seen: FloatArray): Float {
-            val look = FloatArray(LOOKS) { seen[it] * scale[it] }
-            var sum = 0.0
-            for (p in 0 until count) {
-                var same = 0f
-                for (i in 0 until LOOKS) same += values[p * LOOKS + i] * look[i]
-                sum += weights[p] * exp(2.0 * EYE_WIDTH * (same - 1))
-            }
-            return sum.toFloat()
-        }
-    }
 
     /** Wonach gesucht wird: Beschreibung, deutscher Name, Motivart, Wert. Zeile n gehört zu Vektor n in words.bin. */
     private class Word(val name: String, val motif: Motif, val value: Float)
@@ -479,11 +456,11 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
 
     /**
      * Welchen dieser Ausschnitte würde man in DIESEM Bild nehmen? Höher ist besser, vergleichbar nur innerhalb eines Bildes.
-     * Verglichen wird mit [patterns]: Je ähnlicher ein Ausschnitt einem guten Muster ist, desto höher die Note, bei einem schlechten umgekehrt.
+     * Im Netz stecken über 10.000 benotete Muster: Je ähnlicher ein Ausschnitt einem guten ist, desto höher die Note, bei einem schlechten umgekehrt.
      */
-    fun eye(img: RgbImage, frames: List<Frame>): FloatArray = parallel(frames.size) { patterns.mark(look(viewer, img, frames[it])) }.toFloatArray()
+    fun eye(img: RgbImage, frames: List<Frame>): FloatArray = each(frames) { look(viewer, img, it)[0] }
 
-    /** Ein Ausschnitt durch eines der beiden CLIP-Netze: 512 Werte, Länge 1. */
+    /** Ein Ausschnitt durch eines der beiden CLIP-Netze: [taster] gibt 512 Werte (Länge 1), [viewer] die fertige Note. */
     private fun look(net: OrtSession, img: RgbImage, frame: Frame): FloatArray {
         val size = TASTE_W * TASTE_H
         val data = FloatArray(3 * size)
@@ -495,12 +472,8 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private fun impression(img: RgbImage, frame: Frame): Impression {
         val out = look(taster, img, frame)
         var sum = likes[out.size]
-        var pick = picks[out.size]
-        for (i in out.indices) {
-            sum += likes[i] * out[i]
-            pick += picks[i] * out[i]
-        }
-        return Impression(sum, out, pick)
+        for (i in out.indices) sum += likes[i] * out[i]
+        return Impression(sum, out)
     }
 
     /**
@@ -617,10 +590,6 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         const val DEPTH_SIZE = 252
         private const val SPOT_SIZE = 768
         private const val CROP_SIZE = 256f
-        /** Wie eng ein Ausschnitt einem Muster gleichen muss, damit es zählt. */
-        private const val EYE_WIDTH = 1.0
-        /** So viele Werte liefern taste.onnx und eye.onnx je Ausschnitt. */
-        private const val LOOKS = 512
         private const val TASTE_W = 192
         private const val TASTE_H = 256
         private const val PATCH = 14

@@ -231,11 +231,14 @@ class ComposerTest {
     fun `wer es näher mag, bekommt keinen weiteren Rahmen und umgekehrt`() = loadModels().use { m ->
         var reach = 0f
         val c = Composer(m) { reach }
-        fun widest() = c.suggest(cliff(), count = 1).first().frame.width
-        val even = widest()
-        // Hier gewinnt der Mensch auf der Klippe haushoch: Eine übliche Vorliebe darf daran nichts ändern, nur eine maßlose
+        fun first() = c.suggest(cliff(), count = 1).first().frame
+        fun widest() = first().width
+        val usual = first()
+        val even = usual.width
+        // Eine übliche Vorliebe rückt höchstens näher an dieselbe Stelle: Der Mensch auf der Klippe bleibt das Motiv
         reach = 6f
-        assertEquals(even, widest())
+        val closer = first()
+        assertTrue(closer.width <= even && closer.nested(usual) > 0.8f, "$usual $closer")
         reach = 60f
         val near = widest()
         reach = -60f

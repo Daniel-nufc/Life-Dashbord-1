@@ -158,9 +158,10 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
             return FloatArray(frames.size) { RANK_EYE * eye[it] + RANK_PLACE * place[it] }
         }
         val before = worth(some)
-        fun candidate(f: Frame) = Candidate(f, null, rate(format.crop(f), scene, null), models.impressions(img, listOf(format.crop(f))).first())
+        fun candidates(frames: List<Frame>) = models.impressions(img, frames.map(format::crop)).mapIndexed { i, s -> Candidate(frames[i], null, rate(format.crop(frames[i]), scene, null), s) }
         // Was allein nicht trägt, scheidet hier schon aus, dann rückt das nächste nach
-        val top = some.indices.sortedByDescending { before[it] }.take(FAR_FINALISTS).map { it to candidate(some[it]) }.filter { it.second.taste >= FILLER }
+        val order = some.indices.sortedByDescending { before[it] }.take(2 * FAR_FINALISTS)
+        val top = order.zip(candidates(order.map(some::get))).filter { it.second.taste >= FILLER }.take(FAR_FINALISTS)
         if (top.isEmpty()) return null
         val marks = models.beauty(img, top.map { format.crop(it.second.frame) })
         val i = top.indices.maxBy { before[top[it].first] + RANK_BEAUTY * marks[it] }
@@ -171,15 +172,18 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
             if (f == c.frame || shown.any { it.frame.overlap(f) > FAR_OVERLAP }) return@let
             val mark = models.beauty(img, listOf(format.crop(f))).first()
             if (worth(listOf(f)).first() - before[top[i].first] + RANK_BEAUTY * (mark - beauty) > 0f) {
-                c = candidate(f)
-                beauty = mark
+                val moved = candidates(listOf(f)).first()
+                if (moved.taste >= FILLER) {
+                    c = moved
+                    beauty = mark
+                }
             }
         }
         // Einen halben Schmetterling zurechtrücken, wenn das ganze Tier nicht deutlich schwächer aussieht
         sliced(format.crop(c.frame), scene)?.let { cut ->
             val f = around(c.frame, cut.box, format)
             if (shown.any { it.frame.overlap(f) > SAME_PLACE }) return@let
-            val whole = candidate(f)
+            val whole = candidates(listOf(f)).first()
             val mark = models.beauty(img, listOf(format.crop(f))).first()
             if (TASTE_WEIGHT * (whole.taste - c.taste) + BEAUTY_WEIGHT * (mark - beauty) > -SLICED) {
                 c = whole
@@ -265,11 +269,11 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         fun fits(f: Frame) = wish.fits(f, zoom)
         val chosen = mutableListOf<Candidate>()
         val sure = mutableListOf<Candidate>()
-        // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, der Geschmack wählt davon aus. Er ist viel schneller als die Gestaltungs-KI.
+        fun look(some: List<Candidate>) = some.filter { it.eye == null }.let { new -> models.eye(img, new.map { format.crop(it.frame) }).forEachIndexed { i, mark -> new[i].eye = mark } }
+        // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, das Auge wählt davon aus. Es ist viel schneller als die Gestaltungs-KI.
         fun pick(groups: List<Pair<List<Candidate>, Int>>, maxOverlap: Float) {
             val heats = groups.map { (all, n) -> distinct(all.sortedByDescending { it.rule }, n * HEAT, HEAT_OVERLAP) }
-            val each = heats.flatten()
-            models.impressions(img, each.map { format.crop(it.frame) }).forEachIndexed { i, s -> each[i].impression = s }
+            look(heats.flatten())
             heats.forEachIndexed { g, heat ->
                 val n = groups[g].second
                 val some = distinct(heat.sortedByDescending { it.promise }, n, maxOverlap, chosen)
@@ -289,7 +293,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         // Endrunde: von jedem Motiv und jeder Entfernung die besten, dann der Reihe nach. Mehr Plätze ändern den Sieger fast nie, kosten aber viel Zeit
         val rest = (sure + chosen.sortedByDescending { it.promise }).distinct().take(max(FINALISTS, sure.size))
         val own = if (wish == Wish.ALL) placed(scene, maxZoom, format) else emptyList()
-        models.impressions(img, own.map { format.crop(it.frame) }).forEachIndexed { i, s -> own[i].impression = s }
+        look(own)
         val field = own + rest
         if (field.isEmpty()) return emptyList()
         // Die Gestaltungs-KI ist mit Abstand die langsamste und verschiebt nur noch wenig: Sie sieht nur, wer ohne sie vorn liegt
@@ -301,6 +305,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         for (i in ranked) if (varied.none { field[it].frame.overlap(field[i].frame) > VARIED }) varied += i
         val order = (varied.take(FINALISTS / 2) + ranked).distinct().take(FINALISTS)
         val finalists = order.map(field::get)
+        finalists.filter { it.impression == null }.let { some -> models.impressions(img, some.map { format.crop(it.frame) }).forEachIndexed { i, s -> some[i].impression = s } }
         // Steht etwas Schönes da, zählt ein gefälliger Ausschnitt vom Drumherum weniger. Nur für [Suggestion.score]: In der Endrunde machte so ein Abzug die Wahl schlechter
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
         fun missed(s: Subject?) = if (star == null || s === star || (star.motif == Motif.TREE && s?.motif in CLOSER)) 0f else MISSED * max(0f, star.strength - (s?.strength ?: 0.3f))
@@ -838,9 +843,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
             b.right <= f.right - (if (f.right < 0.999f) air else 0f) && b.bottom <= f.bottom - (if (f.bottom < 0.999f) air else 0f)
     }
 
-    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var impression: Impression? = null) {
+    private class Candidate(val frame: Frame, val subject: Subject?, val rule: Float, var impression: Impression? = null, var eye: Float? = null) {
         val taste get() = impression?.taste ?: 0f
-        val promise get() = RANK_RULE * rule + RANK_PICK * (impression?.pick ?: 0f) + RANK_TASTE * taste
+        val promise get() = RANK_RULE * rule + RANK_EYE * (eye ?: 0f)
     }
 
     /** Die ersten [n] aus [all], die sich untereinander und mit [taken] nicht zu sehr überdecken. */
@@ -854,17 +859,16 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
     }
 
     /**
-     * Wer gewinnt die Endrunde? Die Gewichte sind an 209 gewöhnlichen Szenen gelernt, in denen Bewerter 2078 Ausschnitte aus genau dieser Endrunde benotet haben:
-     * Am meisten zählt, was man in genau diesem Bild nehmen würde, dazu ein wenig der Sitz im ganzen Bild und das Zuschnitt-Netz. Dazu kommt am Ende [RANK_BEAUTY].
+     * Wer gewinnt die Endrunde? Die Gewichte sind an 524 gewöhnlichen Szenen gelernt, in denen Bewerter Ausschnitte aus genau dieser Endrunde benotet haben:
+     * Am meisten zählt das Auge ([Models.eye]), dazu der Sitz im ganzen Bild und das Zuschnitt-Netz. Dazu kommt am Ende [RANK_BEAUTY].
      * Ein Bonus für kleine Ausschnitte half nicht: Dann gewannen Schornsteine und Dachecken.
      */
     private fun ranks(img: RgbImage, scene: Scene, format: Format, all: List<Candidate>): FloatArray {
         val frames = all.map { format.crop(it.frame) }
         val places = scene.sense?.let { models.place(it, frames) }
         val crops = models.crops(img, Frame.FULL, frames)
-        val eye = models.eye(img, frames)
         return FloatArray(all.size) {
-            RANK_EYE * eye[it] + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it]
+            RANK_EYE * (all[it].eye ?: 0f) + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it]
         }
     }
 
@@ -1173,13 +1177,11 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val FIT_FIRST = floatArrayOf(0.169f, 0.254f, 0.067f, -0.506f, 0.550f, 0.370f, -1.812f, -0.399f)
         val FIT_LAST = floatArrayOf(0.067f, 0.178f, 0.107f, -0.463f, 1.135f, 0.430f, -1.804f, -0.556f)
         const val FIT_EYE = 0.893f
-        const val RANK_PICK = 9f
         const val RANK_EYE = 12.3f
         const val RANK_PLACE = 1.45f
         const val RANK_CROP = 1.04f
         const val RANK_BEAUTY = 13.2f
         const val RANK_RULE = 0.8f
-        const val RANK_TASTE = 2.6f
 
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
