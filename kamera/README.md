@@ -551,7 +551,23 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - **Unschärfe** im Editor (Effekte, antippen = dort scharf) und als fertige Version „Tiefe“, wenn sich das Motiv klar abhebt (`Layers.clear`). Hintergrund und Vordergrund werden getrennt gerechnet, sonst bekommt das Motiv einen Schein.
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
+### 4.5: Ein neues Auge
+
+- **Ausgangspunkt:** 4.4 hatte gezeigt, dass gute Ausschnitte meist gefunden, aber nicht ausgewählt werden, und dass die vorhandenen Netze dafür nicht mehr hergeben. Also braucht es ein Netz, das besser hinsieht.
+- **Geübt an 8.600 neuen Fotos** (PD12M, gemeinfrei), ohne Noten: Welches ist das ganze Foto, welches nur ein Stück davon? Wo ist das Motiv ganz im Bild, wo am Rand angeschnitten? Grundlage ist TinyCLIP, gemittelt aus drei Durchgängen. Gerade die zweite Frage half viel.
+- **Benotet an neuen Szenen:** 288 gewöhnliche Szenen, je zehn Ausschnitte, sechs blinde Bewerter (36 Szenen doppelt, Übereinstimmung 0,81). Zusammen mit den früheren sind es 1.091 Szenen und 10.311 benotete Ausschnitte. Jeder steckt als Muster in `eye.onnx`; ein neuer Ausschnitt bekommt eine gute Note, wenn er den guten Mustern ähnelt. Das trifft besser als die bisherige einfache Gewichtung (Übereinstimmung mit den Bewertern im Schnitt 0,57 statt 0,48, immer an Szenen gemessen, die beim Lernen fehlten).
+- **`Models.eye` entscheidet jetzt** in der Vorrunde, in der Endrunde (`Composer.ranks`, dazu `place` und das Zuschnitt-Netz), im Feinschliff und im Fernblick. `pick.bin` ist weg. `taste` bleibt für Grenzen, die an seiner Skala hängen.
+- **Fernblick:** Die Regeln, die dort bisher vorsortierten, lagen öfter falsch als richtig (Übereinstimmung −0,12). Jetzt sortiert `place` vor, das Auge wählt.
+- **Schlussprobe** mit der ganzen Suche an 238 Szenen, die nie zum Lernen oder Einstellen dienten, blind, jedes Paar von zwei Bewertern:
+  - Erster Vorschlag: 108 fast gleich, 130 anders, davon **72 besser, 50 schlechter, 8 gleich** (Note 3,32 statt 3,20). Der Gewinn liegt bei kleinen und mittleren Ausschnitten (37 zu 17), bei weiten steht es 35 zu 33.
+  - Fernblick: 144 anders, davon **83 besser, 52 schlechter, 9 gleich** (3,43 statt 3,17), Fehlgriffe 3 statt 12. Danach nur noch kleine Korrekturen aus der Gegenprüfung, nicht noch einmal benotet.
+  - Feinschliff allein: 65 besser, 49 schlechter, 8 gleich, jedes Paar nur von einem Bewerter. In der Kreuzprobe 4,22 statt 4,17.
+- **Nicht besser geworden:** Vorschläge unter der Grenze `WEAK` sind mit 37 statt 28 von 238 etwas häufiger (dort sucht die App noch einmal im Ultraweit). Grobe Fehlgriffe vorn (Note 2 und darunter) bleiben etwa gleich, 7 statt 8. Gruppen werden manchmal noch am Rand angeschnitten.
+- **Gleich schnell wie 4.4:** Erst dauerte die Suche ein Fünftel länger. Jetzt sieht sich das Auge jeden Ausschnitt nur einmal an, und der Mustervergleich läuft im Netz selbst (eine halbe statt fünf Millisekunden, dieselben Noten).
+- **Was mehr Noten brächten:** Doppelt so viele benotete Szenen erhöhten die Übereinstimmung zuletzt nur um 0,016. Das ganze Netz direkt an den Noten zu üben, machte es schlechter.
+
 ## Stand
+Version 4.5: neues Auge für Auswahl, Fernblick und Feinschliff, geübt an neuen Fotos. Alle 406 Tests grün, auch `RepeatTest`. Der war bei 4.4 sehr wahrscheinlich nur rot, weil er bei voll ausgelastetem Rechner zu kurz wartete (5 statt jetzt 15 Sekunden). Auf dem Handy noch nicht geprüft.
 Version 4.4: „Kurzfilm“ aus mehreren Videos, Vorschläge als kleine Bilder zum Antippen, Nachtfoto, Einstiege vom App-Symbol. 405 Tests, im vollen Lauf einer rot (`RepeatTest.aussortiertesAnsehen`), bei der ersten Wiederholung ein anderer (`schonBehaltenesInSerien`), beide mit „noch 2“ fehlt; danach sieben Durchgänge der Klasse grün. Ursache offen, der Code dahinter ist seit 4.1 unverändert. Auf dem Handy noch nicht geprüft.
 Version 4.3: „Näher“ und „Weiter weg“, „Lebendes Foto“, lernt mit, wie nah man es mag („Wie nah ran“), rund 40 MB kleiner. Alle 373 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.2: gelernter Feinschliff (schneidet seltener etwas am Rand an), „Bewegungsbild“, schnellere Suche. Alle 351 Tests grün. Oberfläche im Emulator gesehen, auf dem Handy noch nicht geprüft.
