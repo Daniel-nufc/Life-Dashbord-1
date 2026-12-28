@@ -34,6 +34,9 @@ data class Frame(val left: Float, val top: Float, val width: Float, val height: 
         return if (w <= 0 || h <= 0) 0f else w * h / minOf(area, o.area)
     }
 
+    /** Der Teil [f] dieses Ausschnitts, vom ganzen Bild aus gesehen. */
+    fun part(f: Frame) = Frame(left + f.left * width, top + f.top * height, f.width * width, f.height * height)
+
     companion object {
         val FULL = Frame(0f, 0f, 1f, 1f)
 

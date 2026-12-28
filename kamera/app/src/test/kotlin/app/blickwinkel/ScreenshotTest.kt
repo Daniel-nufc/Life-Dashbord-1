@@ -441,7 +441,8 @@ class ScreenshotTest {
         val views = found.associateWith { t -> runBlocking { Darkroom(photo, null, PhotoStore.Info("", java.util.Date())).let { r -> r.whole(t.edit).let { (w, c) -> TreasureView(r.render(t.edit, border = false), w, c) } } } }
         var ui by mutableStateOf(TreasuresUi(Gallery.Access.NONE, null, 0, 0, false))
         val done = mutableListOf<String>()
-        rule.show { TreasuresScreen(ui, { views[it] }, { done += "auf ${it.title}" }, { done += "weg ${it.title}" }, { done += "suche $it" }, { done += "erlauben" }, {}, {}) }
+        val actions = TreasuresActions({ done += "auf ${it.title}" }, { done += "weg ${it.title}" }, { done += "suche $it" }, { done += "rest" }, { done += it.title }, { done += it.title }, { done += "sichten" }, { done += "erlauben" })
+        rule.show { TreasuresScreen(ui, actions) { views[it] } }
         rule.onNodeWithText("Galerie erlauben").performClick()
         ui = TreasuresUi(Gallery.Access.ALL, emptyList(), 0, 4210, false)
         shot("58_schaetze_leer")
@@ -455,10 +456,56 @@ class ScreenshotTest {
         rule.runOnIdle { }
         assertEquals(listOf("erlauben", "suche true", "suche false", "auf Laterne", "weg Weite Landschaft"), done)
         ui = TreasuresUi(Gallery.Access.ALL, found, 12, 12, true, 3)
-        rule.onNodeWithText("Alle angesehen. Bei den besten 3 schaue ich noch genau hin.").assertExists()
+        rule.onNodeWithText("Alle angesehen. In den besten suche ich noch genau, lass die App offen.").assertExists()
         ui = TreasuresUi(Gallery.Access.ALL, emptyList(), 12, 12, false)
         rule.onNodeWithText("Kein Schatz dabei").assertExists()
         rule.onNodeWithText("Weiter suchen").assertDoesNotExist()
+        // Das Beste ist gefunden, und daraus sind Reihen geworden
+        done.clear()
+        val shelves = listOf("Deine Auswahl" to found, "Bei Nacht" to found.reversed(), "12. bis 15. Juli 2024" to found.drop(1)).map { (t, f) -> Shelf(t, t, f, Shelf.Kind.THEME) }
+        ui = TreasuresUi(Gallery.Access.ALL, found, 5500, 5500, false, 1240, enough = true, shelves = shelves, today = found[1], undecided = 4)
+        shot("59b_schaetze_reihen")
+        rule.onNodeWithText("Auch in den 1240 schwächeren suchen").performClick()
+        rule.onNodeWithText("Bei Nacht").performClick()
+        rule.onNodeWithText("Durchsehen").performClick()
+        rule.onNodeWithText("Nach Farbe").performClick()
+        rule.onNodeWithText("Fund des Tages").performClick()
+        assertEquals(listOf("rest", "Bei Nacht", "sichten", "Nach Farbe", "auf Weite Landschaft"), done)
+    }
+
+    @Test
+    fun schatzreihe() {
+        val found = List(7) { i -> Treasure(android.net.Uri.parse("content://x/$i"), 1_700_000_000_000L + i * 86_400_000L * 40, 0.8f - i * 0.02f, "Fund $i", Edit(look = Look.entries[i + 1], cropX = -0.8f + i * 0.25f, cropY = 0.3f, cropZoom = 1.6f + i * 0.2f)) }
+        val views = found.associateWith { t -> runBlocking { Darkroom(photo, null, PhotoStore.Info("", java.util.Date())).let { r -> r.whole(t.edit).let { (w, c) -> TreasureView(r.render(t.edit, border = false), w, c) } } } }
+        val shelf = Shelf("x", "Goldenes Licht", found, Shelf.Kind.THEME)
+        var chosen by mutableStateOf(shelf.suggested)
+        val done = mutableListOf<String>()
+        var sift by mutableStateOf<List<Treasure>?>(null)
+        rule.show {
+            val s = sift
+            if (s == null) ShelfScreen(shelf, shelf.order(chosen), null, { views[it] }, { t -> chosen = if (t in chosen) chosen - t else chosen + t }, { done += "auf ${it.title}" }, { done += it.title }, {})
+            else SiftScreen(s, 2, true, { views[it] }, { t, keep -> done += "${t.title} $keep"; sift = s - t }, { done += "zurück" }, { done += "Auswahl" }, {})
+        }
+        shot("59c_reihe")
+        rule.onNodeWithContentDescription("Fund 6").performClick()
+        rule.onNodeWithContentDescription("Fund 0").performClick()
+        rule.runOnIdle { }
+        assertEquals(found.drop(1), chosen)
+        rule.onNodeWithContentDescription("Fund 2").performTouchInput { longClick() }
+        rule.onNodeWithText("Karussell machen").performClick()
+        rule.onNodeWithText("Video").performClick()
+        assertEquals(listOf("auf Fund 2", "Karussell", "Video"), done)
+        done.clear()
+        sift = found
+        shot("59d_durchsehen")
+        rule.onNodeWithText("Behalten").performClick()
+        rule.onNodeWithText("Weg").performClick()
+        rule.onNodeWithText("Zurück").performClick()
+        rule.runOnIdle { }
+        assertEquals(listOf("Fund 0 true", "Fund 1 false", "zurück"), done)
+        sift = emptyList()
+        rule.onNodeWithText("Deine Auswahl ansehen").performClick()
+        assertEquals("Auswahl", done.last())
     }
 
     @Test

@@ -532,7 +532,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        if (digging) TreasuresRoute(engine::glance, engine::treasure, { open = Opened(it) }) { digging = false }
+        if (digging) TreasuresRoute(engine::glance, engine::treasure, engine::fit, engine::piece, { open = Opened(it) }) { digging = false }
         else if (filming) MomentsRoute(hunt, { open = Opened(it, fresh = true) }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
         else if (tasks) MissionsRoute(missions, { open = Opened(it) }, { tasks = false; go(Place.CAMERA) }) { tasks = false }

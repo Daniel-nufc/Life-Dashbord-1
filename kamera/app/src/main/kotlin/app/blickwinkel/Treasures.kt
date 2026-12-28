@@ -4,9 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import java.io.File
+import java.time.LocalDate
 import kotlin.math.abs
-import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** Ein starker Ausschnitt in einem alten Foto. [time]: wann das Foto entstand, [worth]: Note der Gestaltungs-KI, 0..1. */
 data class Treasure(val uri: Uri, val time: Long, val worth: Float, val title: String, val edit: Edit)
@@ -23,8 +25,8 @@ object Treasures {
 
     private fun file(context: Context) = File(context.filesDir, "schaetze.txt")
 
-    /** [found]: alles fertig Durchsuchte, null = kein Schatz darin. [glances]: was nach einem kurzen Blick noch gründlich drankommen könnte. */
-    class Memory(val found: Map<Uri, Treasure?> = emptyMap(), val glances: Map<Uri, Float> = emptyMap())
+    /** [found]: alles fertig Durchsuchte, null = kein Schatz darin. [glances]: was nach einem kurzen Blick noch gründlich drankommen könnte. [liked]: beim Durchsehen behalten, das zuletzt Behaltene am Ende. [floor] siehe [Dig.floor]. */
+    class Memory(val found: Map<Uri, Treasure?> = emptyMap(), val glances: Map<Uri, Float> = emptyMap(), val liked: Set<Uri> = emptySet(), val floor: Float = 0f)
 
     fun load(context: Context): Memory {
         val f = file(context)
@@ -43,6 +45,18 @@ object Treasures {
 
     fun glanced(context: Context, uri: Uri, worth: Float) = write { file(context).appendText("$uri\t$worth\n") }
 
+    fun like(context: Context, uri: Uri, on: Boolean) = write { file(context).appendText("${if (on) LIKED else UNLIKED}\t$uri\n") }
+
+    fun enough(context: Context, floor: Float) = write { file(context).appendText("$FLOOR\t$floor\n") }
+
+    /** Der Fund des Tages, siehe [Shelves.today]. */
+    fun today(context: Context, found: List<Treasure>): Treasure? {
+        val prefs = context.getSharedPreferences("schaetze", Context.MODE_PRIVATE)
+        val day = LocalDate.now().toEpochDay()
+        val last = prefs.getString("heute", null)?.split('\t')?.takeIf { it.size == 2 }?.let { p -> p[0].toLongOrNull()?.let { it to Uri.parse(p[1]) } }
+        return Shelves.today(found, last, day)?.also { t -> if (last != day to t.uri) prefs.edit().putString("heute", "$day\t${t.uri}").apply() }
+    }
+
     /** Ist der Speicher voll, wird eben später noch einmal gesucht. */
     private fun write(what: () -> Unit) {
         runCatching(what).onFailure { Log.w("Blickwinkel", "Schätze nicht gemerkt", it) }
@@ -53,16 +67,28 @@ object Treasures {
     internal fun parse(lines: List<String>): Memory {
         val found = HashMap<Uri, Treasure?>()
         val glances = HashMap<Uri, Float>()
+        val liked = LinkedHashSet<Uri>()
+        var floor = 0f
         for (l in lines) {
             val p = l.split('\t')
+            when (p[0]) {
+                LIKED -> { p.getOrNull(1)?.let { liked += Uri.parse(it) }; continue }
+                UNLIKED -> { p.getOrNull(1)?.let { liked -= Uri.parse(it) }; continue }
+                FLOOR -> { p.getOrNull(1)?.toFloatOrNull()?.let { floor = it }; continue }
+            }
             if (p[0].isBlank()) continue
             val uri = Uri.parse(p[0])
             val glance = if (p.size == 2) p[1].toFloatOrNull() else null
             if (glance != null) glances[uri] = glance
             else found[uri] = if (p.size < 5) null else Edit.decode(p[4])?.let { e -> Treasure(uri, p[1].toLongOrNull() ?: 0, p[2].toFloatOrNull() ?: 0f, p[3], e) }
         }
-        return Memory(found, glances - found.keys)
+        return Memory(found, glances - found.keys, liked, floor)
     }
+
+    // Womit besondere Zeilen anfangen; alle anderen beginnen mit der Adresse des Fotos
+    private const val LIKED = "+"
+    private const val UNLIKED = "-"
+    private const val FLOOR = "!"
 
     /** Die schönsten zuerst; von mehreren Fotos desselben Augenblicks nur das beste. Ohne Aufnahmezeit ([dated]) lässt sich das nicht sagen. */
     fun best(all: Collection<Treasure?>, dated: (Uri) -> Boolean = { true }): List<Treasure> {
@@ -73,10 +99,13 @@ object Treasures {
 }
 
 /**
- * In welcher Reihenfolge gesucht wird: über alle Fotos kurz schauen und zwischendurch das jeweils vielversprechendste gründlich
- * durchsuchen. So kommen die besten Funde zuerst, und die meisten Fotos brauchen die lange Suche nie.
+ * In welcher Reihenfolge gesucht wird: Einer sieht über alle Fotos kurz hinweg, [DIGGERS] andere durchsuchen nebenher immer das jeweils
+ * vielversprechendste gründlich. So kommen die besten Funde zuerst. Lohnt es sich kaum noch, ist Schluss: Der Rest kostet das meiste
+ * an Zeit und bringt nur noch Schwächeres. [all]: trotzdem weitersuchen.
  */
-class Dig(photos: List<Media>, private val memory: Treasures.Memory) {
+class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolean = false) {
+    enum class End { ALL, ENOUGH, HOT }
+
     private val times = photos.filter { it.dated }.associate { it.uri to it.time }
     private val fresh = ArrayDeque(photos.filter { it.uri !in memory.found && it.uri !in memory.glances })
     private val open = photos.filter { it.uri in memory.glances }.associateWithTo(LinkedHashMap()) { memory.glances.getValue(it.uri) }
@@ -84,54 +113,83 @@ class Dig(photos: List<Media>, private val memory: Treasures.Memory) {
     private val done = memory.found.values.filterNotNull().mapNotNullTo(ArrayList()) { times[it.uri] }
     /** Wie oft an einem Augenblick schon vergeblich gesucht wurde. */
     private val missed = ArrayList<Long>()
+    /** Wovon gerade eins durchsucht wird: Ein zweites vom selben Augenblick wartet so lange. */
+    private val now = ArrayList<Long>()
+    /** Die letzten gründlichen Suchen: War etwas darin? */
+    private val lately = ArrayDeque<Boolean>()
 
-    val waiting get() = open.size
+    /** Unter diesen Aussichten lohnt es sich nicht mehr, 0 = noch nicht bekannt. */
+    var floor = memory.floor
+        private set
     /** Noch gar nicht angesehen. */
     val left get() = fresh.size
 
-    fun glances(n: Int): List<Media> = List(minOf(n, fresh.size)) { fresh.removeFirst() }
-
-    /** Kurz angesehen, [worth] siehe [app.blickwinkel.composer.Composer.glance]. */
-    fun glanced(m: Media, worth: Float) { open[m] = worth }
-
-    /** Das beste, was noch wartet; null = nichts mehr. Erledigtes fällt dabei heraus und landet in [skip]. */
-    fun next(skip: (List<Media>) -> Unit): Media? {
+    /** Das beste, was noch wartet und sich lohnt, null = gerade nichts. Erledigtes fällt dabei heraus und landet in [skip]. */
+    private fun next(skip: (List<Media>) -> Unit): Pair<Media, Float>? {
         val over = mutableListOf<Media>()
-        while (true) {
-            val m = open.maxByOrNull { it.value }?.key
-            if (m == null) {
-                if (over.isNotEmpty()) skip(over)
-                return null
-            }
-            open.remove(m)
+        val best = open.entries.sortedByDescending { it.value }.asSequence().map { it.key to it.value }.takeWhile { (_, worth) -> all || worth >= floor }.firstOrNull { (m, _) ->
             // Auf einen Schlag aufs Handy kopierte Bilder haben alle dieselbe Zeit, aber nichts miteinander zu tun
-            if (!m.dated || done.none { near(it, m.time) } && missed.count { near(it, m.time) } < TRIES) {
-                if (over.isNotEmpty()) skip(over)
-                return m
-            }
-            over += m
+            if (!m.dated) return@firstOrNull true
+            val gone = done.any { near(it, m.time) } || missed.count { near(it, m.time) } >= TRIES
+            if (gone) over += m
+            !gone && now.none { near(it, m.time) }
         }
+        (over + listOfNotNull(best?.first)).forEach(open::remove)
+        if (over.isNotEmpty()) skip(over)
+        return best
     }
 
-    fun dug(m: Media, found: Boolean) { if (m.dated) (if (found) done else missed) += m.time }
+    private fun dug(m: Media, worth: Float, found: Boolean) {
+        if (m.dated) (if (found) done else missed) += m.time
+        lately += found
+        if (lately.size > LATELY) lately.removeFirst()
+        if (lately.size == LATELY && lately.count { it } <= FEW_FINDS) floor = maxOf(floor, worth)
+    }
 
     /**
-     * Sucht, bis alles durch ist. [look] sieht mehrere Fotos kurz an (null = lohnt nicht), [search] eines gründlich und sagt, ob etwas
-     * darin war, null = ging nicht. Beides läuft nebeneinander. Falsch, wenn es dem Handy zu warm wurde ([hot]).
+     * Sucht, bis alles durch ist oder es sich nicht mehr lohnt. [look] sieht mehrere Fotos kurz an (null = lohnt nicht), [search] eines
+     * gründlich und sagt, ob etwas darin war, null = ging nicht. [heat]: wie warm das Handy ist, 0 = gut, 1 = langsamer, 2 = aufhören.
      */
-    suspend fun run(look: suspend (List<Media>) -> Map<Media, Float?>, search: suspend (Media) -> Boolean?, skip: (List<Media>) -> Unit, hot: () -> Boolean): Boolean {
-        var n = FIRST - open.size
-        while (fresh.isNotEmpty() || open.isNotEmpty()) {
-            if (hot()) return false
-            val batch = glances(n.coerceAtLeast(BETWEEN))
-            n = BETWEEN
-            coroutineScope {
-                val looking = async { if (batch.isEmpty()) emptyMap() else look(batch) }
-                next(skip)?.let { m -> search(m)?.let { dug(m, it) } }
-                looking.await().forEach { (p, worth) -> worth?.let { glanced(p, it) } }
+    suspend fun run(look: suspend (List<Media>) -> Map<Media, Float?>, search: suspend (Media) -> Boolean?, skip: (List<Media>) -> Unit, heat: () -> Int = { 0 }): End = coroutineScope {
+        // Gerechnet wird nebeneinander, gemerkt nur hier: Wer fertig ist, schickt, was danach zu tun ist
+        val ready = Channel<() -> Unit>(Channel.UNLIMITED)
+        fun start(work: suspend () -> () -> Unit) = launch { ready.send(work()) }
+        var looking = false
+        var digging = 0
+        var overview = open.size >= FIRST
+        while (true) {
+            val heat = heat()
+            if (heat < 2) {
+                if (!looking && fresh.isNotEmpty()) {
+                    looking = true
+                    val batch = List(minOf(if (overview) BETWEEN else FIRST - open.size, fresh.size)) { fresh.removeFirst() }
+                    start {
+                        val seen = look(batch);
+                        {
+                            looking = false
+                            overview = true
+                            for ((m, worth) in seen) if (worth != null) open[m] = worth
+                        }
+                    }
+                }
+                if (overview || !looking) while (digging < if (heat == 0) DIGGERS else 1) {
+                    val (m, worth) = next(skip) ?: break
+                    digging++
+                    if (m.dated) now += m.time
+                    start {
+                        val found = search(m);
+                        {
+                            digging--
+                            now -= m.time
+                            if (found != null) dug(m, worth, found)
+                        }
+                    }
+                }
             }
+            if (!looking && digging == 0) return@coroutineScope if (fresh.isEmpty() && open.isEmpty()) End.ALL else if (heat >= 2) End.HOT else End.ENOUGH
+            ready.receive()()
         }
-        return true
+        @Suppress("UNREACHABLE_CODE") End.ALL
     }
 
     private fun near(a: Long, b: Long) = abs(a - b) < Treasures.SAME_MOMENT
@@ -139,8 +197,13 @@ class Dig(photos: List<Media>, private val memory: Treasures.Memory) {
     companion object {
         /** So viele werden angesehen, bevor die erste gründliche Suche beginnt. */
         const val FIRST = 48
-        /** Und so viele zwischen zwei gründlichen Suchen: beides dauert dann etwa gleich lang. */
+        /** Und so viele danach auf einmal. */
         const val BETWEEN = 12
+        /** So viele werden zugleich gründlich durchsucht, siehe README 4.7. */
+        const val DIGGERS = 2
         private const val TRIES = 2
+        /** Sind unter den letzten 50 nur noch drei Funde, ist das Beste gehoben. */
+        internal const val LATELY = 50
+        private const val FEW_FINDS = 3
     }
 }

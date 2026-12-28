@@ -9,7 +9,6 @@ import app.blickwinkel.composer.Format
 import java.io.File
 import org.junit.Assert.assertEquals
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -78,24 +77,48 @@ class TreasuresTest {
         assertEquals(mapOf(uri(2) to null), m.found)
     }
 
+    private fun number(m: Media) = m.uri.lastPathSegment!!.toInt()
+
     @Test
     fun `die besten zuerst, aus jedem Augenblick nur eins`() {
         // Zehn Augenblicke mit je drei Fotos; je höher die Nummer, desto besser. Augenblick 9 enthält nichts
         val photos = (0 until 30).map { photo(it, it / 3 * 60) }
         val dug = mutableListOf<Int>()
         val skipped = mutableListOf<Int>()
-        fun number(m: Media) = m.uri.lastPathSegment!!.toInt()
         val seen = mutableListOf<Int>()
-        val done = runBlocking {
+        val end = runBlocking {
             Dig(photos, Treasures.Memory(mapOf(uri(0) to null), mapOf(uri(1) to 0.9f))).run(
                 look = { all -> all.associateWith { m -> number(m).let { n -> seen += n; if (n < 6) null else n / 100f } } },
-                search = { m -> dug += number(m); number(m) < 27 }, skip = { l -> skipped += l.map(::number) }, hot = { false },
+                search = { m -> dug += number(m); number(m) < 27 }, skip = { l -> skipped += l.map(::number) },
             )
         }
-        assertTrue(done)
+        assertEquals(Dig.End.ALL, end)
         assertEquals("Jedes einmal kurz, Bekanntes nicht noch mal", (2 until 30).toList(), seen)
-        assertEquals(listOf(1, 29, 28, 26, 23, 20, 17, 14, 11, 8), dug)
+        assertEquals(listOf(1, 29, 28, 26, 23, 20, 17, 14, 11, 8), dug.sortedByDescending { if (it == 1) 100 else it })
+        assertEquals("Erst ein Überblick, dann das Beste", setOf(1, 29), dug.take(2).toSet())
         assertEquals("27 nach zwei Fehlversuchen, von den anderen das schwächere", (6 until 28).toSet() - dug.toSet(), skipped.toSet())
+    }
+
+    @Test
+    fun `zwei suchen zugleich, aber nie am selben Augenblick`() {
+        val photos = (0 until 20).map { photo(it, it / 4 * 60) }
+        val now = mutableListOf<Int>()
+        var most = 0
+        runBlocking {
+            Dig(photos, Treasures.Memory(glances = photos.associate { it.uri to 0.9f })).run(
+                look = { emptyMap() },
+                search = { m ->
+                    assertTrue("Augenblick ${number(m) / 4} doppelt", now.none { it / 4 == number(m) / 4 })
+                    now += number(m)
+                    most = maxOf(most, now.size)
+                    kotlinx.coroutines.delay(5L + number(m) % 3)
+                    now -= number(m)
+                    false
+                },
+                skip = { },
+            )
+        }
+        assertEquals(Dig.DIGGERS, most)
     }
 
     @Test
@@ -103,20 +126,53 @@ class TreasuresTest {
         val photos = (0 until 200).map { photo(it, it * 60) }
         var dug = 0
         val dig = Dig(photos, Treasures.Memory())
-        val go: suspend () -> Boolean = { dig.run({ all -> all.associateWith { 0.7f } }, { dug++; true }, { }, { dug == 5 }) }
-        assertFalse(runBlocking { go() })
-        assertEquals(5, dug)
-        assertEquals("Zwischen den gründlichen Suchen bleibt es bei wenigen kurzen Blicken", 200 - Dig.FIRST - 5 * Dig.BETWEEN, dig.left)
+        val end = runBlocking { dig.run({ all -> all.associateWith { 0.7f } }, { dug++; true }, { }, { if (dug >= 5) 2 else 1 }) }
+        assertEquals(Dig.End.HOT, end)
+        assertEquals("Nur noch eins nach dem anderen", 5, dug)
+        assertTrue("Der Rest wartet", dig.left > 0)
+    }
+
+    @Test
+    fun `lohnt es sich nicht mehr, ist Schluss, auf Wunsch geht es weiter`() {
+        // Gute Aussichten halten, was sie versprechen, unter 0,7 steckt nichts mehr
+        val photos = (0 until 300).map { photo(it, it * 60) }
+        fun worth(m: Media) = 0.5f + number(m) / 1000f
+        val dug = mutableListOf<Int>()
+        val dig = Dig(photos, Treasures.Memory())
+        val end = runBlocking { dig.run({ all -> all.associateWith(::worth) }, { m -> dug += number(m); worth(m) >= 0.7f }, { }) }
+        assertEquals(Dig.End.ENOUGH, end)
+        assertTrue("Alle Guten gefunden", dug.containsAll((200 until 300).toList()))
+        assertTrue("Danach nur so lange weiter, bis es sicher ist: ${dug.size}", dug.size < 190)
+        assertTrue("${dig.floor}", dig.floor in 0.6f..0.7f)
+        // Beim nächsten Mal ist das bekannt, und nichts fängt von vorn an
+        val memory = Treasures.Memory(dug.associate { uri(it) to null }, (photos.map(::number) - dug.toSet()).associate { uri(it) to 0.5f + it / 1000f }, floor = dig.floor)
+        assertEquals(Dig.End.ENOUGH, runBlocking { Dig(photos, memory).run({ emptyMap() }, { error("lohnt nicht") }, { }) })
+        var more = 0
+        assertEquals(Dig.End.ALL, runBlocking { Dig(photos, memory, all = true).run({ emptyMap() }, { more++; false }, { }) })
+        assertEquals(300, dug.size + more)
     }
 
     @Test
     fun `aufs Handy kopierte Bilder ohne Aufnahmezeit sind kein gemeinsamer Augenblick`() {
         val photos = (0 until 5).map { photo(it, 7).copy(dated = false) }
         var dug = 0
-        assertTrue(runBlocking { Dig(photos, Treasures.Memory()).run({ all -> all.associateWith { 0.7f } }, { dug++; dug == 1 }, { }, { false }) })
+        assertEquals(Dig.End.ALL, runBlocking { Dig(photos, Treasures.Memory()).run({ all -> all.associateWith { 0.7f } }, { dug++; dug == 1 }, { }) })
         assertEquals(5, dug)
         val found = listOf(treasure(1, 7, 0.8f), treasure(2, 7, 0.79f))
         assertEquals(1, Treasures.best(found).size)
         assertEquals(2, Treasures.best(found) { false }.size)
+    }
+
+    @Test
+    fun `behalten und die Grenze bleiben gemerkt`() {
+        Treasures.load(context)
+        val t = treasure(1, 5, 0.8f)
+        Treasures.note(context, uri(1), t)
+        listOf(3 to true, 1 to true, 2 to true, 3 to false).forEach { (i, on) -> Treasures.like(context, uri(i), on) }
+        Treasures.enough(context, 0.61f)
+        val m = Treasures.load(context)
+        assertEquals(listOf(uri(1), uri(2)), m.liked.toList())
+        assertEquals(0.61f, m.floor)
+        assertEquals("Der Fund selbst bleibt unberührt", mapOf(uri(1) to t), m.found)
     }
 }

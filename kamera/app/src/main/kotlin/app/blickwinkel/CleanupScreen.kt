@@ -283,7 +283,7 @@ private fun AlbumDialog(ui: SortUi, onClose: () -> Unit, onPick: (String?) -> Un
 )
 
 @Composable
-private fun Choice(icon: ImageVector, label: String, color: Color, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+internal fun Choice(icon: ImageVector, label: String, color: Color, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) =
     Column(
         modifier.clip(Corner).background(Panel).clickable(enabled, onClickLabel = label, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.35f }.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -308,7 +308,7 @@ private fun Card(m: Media, image: Bitmap?, motion: Boolean, modifier: Modifier, 
 
 /** Karte zum Wegwischen. Erst ab einem Viertel der Breite zählt es, sonst springt sie zurück. */
 @Composable
-private fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+internal fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val w = constraints.maxWidth.toFloat()
     val x = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
