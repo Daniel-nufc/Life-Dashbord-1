@@ -868,7 +868,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val places = scene.sense?.let { models.place(it, frames) }
         val crops = models.crops(img, Frame.FULL, frames)
         return FloatArray(all.size) {
-            RANK_EYE * (all[it].eye ?: 0f) + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it]
+            RANK_GLOW * scene.glow(frames[it]) + RANK_EYE * (all[it].eye ?: 0f) + RANK_PLACE * (places?.get(it) ?: 0f) + RANK_CROP * crops[it]
         }
     }
 
@@ -1183,6 +1183,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         const val RANK_BEAUTY = 13.2f
         const val RANK_RULE = 0.8f
 
+        /** Nur ein Zünglein an der Waage: Bei fast gleich guten Ausschnitten gewinnt der mit dem Abendlicht. */
+        const val RANK_GLOW = 5f
+
         const val MIN_ZOOM = 1.25f
         const val MAX_SUBJECTS = 4
         const val CHOSEN = 24
@@ -1337,6 +1340,9 @@ class Scene(
 
     val interestTotal = max(interest.total(), 1e-3f)
 
+    /** Wie viel vom Abendlicht am Himmel der Ausschnitt mitnimmt, 0..1. Schon eine schmale Glut am Ende der Straße zählt. */
+    fun glow(f: Frame): Float = warm.total().let { if (it < GLOW * W * H) 0f else warm.sum(f) / it }
+
     /** Lohnt sich der Himmel? Warmes Licht über dem Horizont. */
     val skyWorth: Boolean = horizon != null && horizon.y > 0.05f && warm.mean(Frame(0f, 0f, 1f, horizon.y)) > 0.05f
 
@@ -1371,6 +1377,9 @@ class Scene(
         const val W = 96
         const val H = 128
         private const val OUTLINE = 0.5f
+
+        /** So viel vom Bild muss Abendlicht am Himmel sein, damit es zählt. */
+        private const val GLOW = 0.004f
 
         // Klassen aus ADE20K
         private const val SKY = 2
