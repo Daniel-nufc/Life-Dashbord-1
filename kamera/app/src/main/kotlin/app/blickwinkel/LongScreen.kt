@@ -108,7 +108,7 @@ fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Hat es 
         if (photo != null && kind != null) {
             Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
             OptionRow { LongShot.Kind.entries.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
-            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und bearbeiten", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
+            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und ansehen", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
         }
     }
 

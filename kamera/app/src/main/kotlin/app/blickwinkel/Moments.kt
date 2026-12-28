@@ -259,7 +259,7 @@ fun MomentsScreen(
     }
     Text(if (picked.isEmpty()) "Tippe an, was du behalten willst." else "Gespeichert wird in voller Größe. Bearbeiten geht danach.", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Small)
     ActionButton(
-        saving ?: if (picked.size > 1) "${picked.size} Fotos speichern" else "Speichern und bearbeiten",
+        saving ?: if (picked.size > 1) "${picked.size} Fotos speichern" else "Speichern und ansehen",
         Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp), strong = true, enabled = saving == null && picked.isNotEmpty(), onClick = onKeep,
     )
 }

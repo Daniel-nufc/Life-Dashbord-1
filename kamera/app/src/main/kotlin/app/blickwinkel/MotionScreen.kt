@@ -119,7 +119,7 @@ fun MotionScreen(photo: Bitmap?, amount: MotionShot.Amount, hint: String, state:
         if (photo != null) {
             Text(state ?: hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
             OptionRow { MotionShot.Amount.entries.forEach { a -> Option(a.title, a == amount) { onAmount(a) } } }
-            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und bearbeiten", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
+            Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und ansehen", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
         }
     }
 

@@ -1029,6 +1029,20 @@ class ScreenshotTest {
         rule.runOnIdle { assertEquals(2, left) }
     }
 
+    /** Fürs Geraderücken ist etwas mehr auf dem Foto, als im Sucher war. Das darf in keiner Datei landen, auch nicht bei „Original“. */
+    @Test
+    fun originalOhneReserve() {
+        val original = Edit(look = Look.ORIGINAL, straight = false)
+        val t = Tilt(3f, 8f, 0.541f, 0.721f)
+        assertTrue(untouched(null, original) && untouched(t, original) && untouched(t.copy(room = 1f), original))
+        assertFalse(untouched(t.copy(room = 0.9f), original))
+        assertFalse(untouched(t.copy(roll = 0f, room = 0.9f), original.copy(straight = true)))
+        assertFalse("schief, wird gerade gerückt", untouched(t, original.copy(straight = true)))
+        assertTrue("steht schon gerade", untouched(t.copy(roll = 0f), original.copy(straight = true)))
+        assertFalse(untouched(null, original.copy(look = Look.KINO)))
+        assertEquals(0.9f, runBlocking { PhotoStore.level(scene(), t.copy(room = 0.9f), original) }.width / 900f, 0.01f)
+    }
+
     @Test
     fun `Der Satz unter dem Abzug stimmt`() {
         val tilted = Tilt(3f, 10f, 0.541f, 0.721f)
@@ -1413,14 +1427,14 @@ class ScreenshotTest {
         shot("83_langzeit_start")
         clip = Fake()
         key = 1
-        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und bearbeiten") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         rule.onNodeWithText("Lichtspuren").performClick()
         ready()
         shot("84_langzeit")
         rule.onNodeWithText("Ohne Leute").performClick()
         ready()
-        rule.onNodeWithText("Speichern und bearbeiten").performClick()
+        rule.onNodeWithText("Speichern und ansehen").performClick()
         rule.waitUntil(5_000) { done.isNotEmpty() }
         assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)
@@ -1473,7 +1487,7 @@ class ScreenshotTest {
         shot("85_bewegungsbild_start")
         clip = Fake(cut = true)
         key = 1
-        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und bearbeiten") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertTrue("nur die nötigen Bilder groß: ${clip.big}", clip.big in 3..6)
         rule.onNodeWithText("zehn Sekunden aus der Mitte", substring = true).assertExists()
@@ -1484,7 +1498,7 @@ class ScreenshotTest {
         rule.onNodeWithText("Viele").performClick()
         ready()
         shot("87_bewegungsbild_viele")
-        rule.onNodeWithText("Speichern und bearbeiten").performClick()
+        rule.onNodeWithText("Speichern und ansehen").performClick()
         rule.waitUntil(5_000) { done.isNotEmpty() }
         assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)

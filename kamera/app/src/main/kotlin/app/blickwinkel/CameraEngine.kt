@@ -1663,6 +1663,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val shot = ++shotId
         val dark = night == true && !(flash && !front) && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
         gathering = dark
+        /** Das Foto liegt in der Galerie. Was danach noch hakt, ist kein misslungenes Foto mehr. */
+        var landed = false
         // Am Ziel füllt der Vorschlag das Bild, dann liegt das Motiv genau hier
         val spot = heart?.takeIf { view.phase == Phase.READY }
         // Fürs Geraderücken ein kleines Stück weiter aufnehmen, als der Sucher zeigt. Dann geht dabei nichts verloren
@@ -1675,7 +1677,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         scope.launch(Dispatchers.Main) {
             delay(if (dark) SHOT_TIMEOUT_MS + NIGHT_MS else SHOT_TIMEOUT_MS)
-            if (shot != shotId || !capturing) return@launch
+            if (shot != shotId || !capturing || landed) return@launch
             shotId++
             capturing = false
             gathering = false
@@ -1697,14 +1699,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             else -> "Vorschlag ${suggestionIndex + 1}, ${motifName ?: motif}, " + if (view.phase == Phase.READY) "getroffen" else "unterwegs"
         }
 
-        suspend fun done(uri: Uri, r: FloatArray?) {
+        suspend fun done(uri: Uri, pose: FloatArray?) {
+            fun lie(p: FloatArray?) = p?.let { Tilt.of(it, lens, wider, turns) }
             // Solange das Bild noch im Sucher steht, richtet es die App schon auf
-            PhotoStore.place(context, uri, r?.let { Tilt.of(it, lens, wider, turns) }?.copy(room = wider / zoom), format)
+            // Ohne Lage bliebe der Rand stehen, der nur als Reserve gedacht war
+            PhotoStore.place(context, uri, (lie(pose) ?: if (wider != zoom) lie(r) else null)?.copy(room = wider / zoom), format)
             val current = shot == shotId
             finish()
             template?.let { Library.saveTemplate(context, uri, it.id, flipped) }
             taken?.let { Likes.learn(context, it, seen) }
-            r?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
+            pose?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
             journal.add(Journal.SHOT, how)
             lastPhoto = uri
             // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
@@ -1713,7 +1717,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
         fun failed(e: Exception) {
             log("Foto", e)
-            // Bei RAW kann die zweite Datei scheitern, wenn das Foto selbst schon da ist
             if (shot != shotId || !capturing) return
             finish()
             restart()
@@ -1727,7 +1730,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
             if (shot != shotId) return@launch
             if (pro.raw) {
-                shootRaw(cap, name, meta, r, { uri, p -> scope.launch(Dispatchers.Main) { done(uri, p) } }, ::failed)
+                shootRaw(cap, name, meta, r, { uri, p -> landed = true; scope.launch(Dispatchers.Main) { done(uri, p) } }) { if (!landed) failed(it) }
                 return@launch
             }
             try {
@@ -1741,7 +1744,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
                 val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, wider, r)
                 if (shot == shotId) gathering = false
-                done(PhotoStore.publish(context, file, name), pose)
+                done(PhotoStore.publish(context, file, name).also { landed = true }, pose)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

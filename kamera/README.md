@@ -296,7 +296,7 @@ Runde an Abend- und Innenbildern (114 dunkle Fotos aus allen Sammlungen): Der er
 
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
-- Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“. Stürzende Linien seit 3.6 nur auf Wunsch („Linien senkrecht“, Regler „Aufrichten“), siehe Messwerte.
+- Fotos sind **immer gerade**: „Bereit“ gibt es erst unter 5° Schieflage, den Rest rechnet `Level.kt` heraus. Abschaltbar mit „Gerade“. Stürzende Linien richtet die App seit 4.6 bei eigenen Aufnahmen von selbst auf, bei Fotos aus der Galerie nur auf Wunsch („Linien senkrecht“, Regler „Aufrichten“), siehe Messwerte.
 - **Nie überbelichten:** automatisch wird nur die Schärfe aufs Motiv gelegt, die Helligkeit kommt vom ganzen Bild (0.2 maß auf dem Motiv und ließ bei dunklen Motiven alles ausbrennen).
   `LightGuard.kt` dunkelt laufend ab, sobald über 4 % weiß sind; der Auslöser wartet höchstens 0,7 s, falls die Helligkeit noch springt.
 - **Niemals automatisch auslösen.** Einzige Ausnahmen sind „Allein“ und „Shooting“ (siehe Posen), und beide starten nur auf Knopfdruck. Beim Drücken bleibt das Bild sofort stehen, Zoom und Suche halten an.

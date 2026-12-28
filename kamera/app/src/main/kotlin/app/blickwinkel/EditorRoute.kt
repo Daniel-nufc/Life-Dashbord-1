@@ -296,12 +296,19 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var mine by remember(uri) { mutableStateOf<Version?>(null) }
     var developed by remember(uri) { mutableStateOf(false) }
     var played by rememberSaveable(uri) { mutableStateOf(false) }
+    fun small(b: Bitmap) = Bitmap.createScaledBitmap(b, 300, max(1, 300 * b.height / b.width), true)
+    fun isOwn() = reel?.let { (it + listOfNotNull(soft)).none { v -> v.edit.same(steps.now) } } == true
+    /** Aus dem Editor zurück: Das Selbstgemachte bekommt sofort einen eigenen Platz, sonst wäre es nach dem nächsten Tipp weg. Das passende Bildchen folgt. */
+    fun leave() {
+        editing = false
+        if (isOwn()) mine = shown?.let { Version("Deine", small(it), steps.now) }
+    }
     if (from != null) {
         LaunchedEffect(ready) {
             val r = ready ?: return@LaunchedEffect
             val p = pic ?: return@LaunchedEffect
             if (reel != null) return@LaunchedEffect
-            val small = Bitmap.createScaledBitmap(p, 300, max(1, 300 * p.height / p.width), true)
+            val small = small(p)
             reel = versionsOf(steps.now, r, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood) }
         }
         LaunchedEffect(reel, deep) {
@@ -309,13 +316,11 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             if (soft == null && placed == first.placed) soft = deep?.let { (p, image) -> Version("Tiefe", image, first.with(p)) }
         }
         LaunchedEffect(isNew, reel, shownAs, editing) {
-            val all = reel ?: return@LaunchedEffect
-            if (isNew || shownAs != steps.now) return@LaunchedEffect
+            if (reel == null || isNew || shownAs != steps.now) return@LaunchedEffect
             developed = true
-            // Aus dem Editor zurück: Das Selbstgemachte bekommt einen eigenen Platz, sonst wäre es nach dem nächsten Tipp weg
-            if (!editing && (all + listOfNotNull(soft)).none { it.edit.same(steps.now) }) mine = shown?.let { Version("Deine", Bitmap.createScaledBitmap(it, 300, max(1, 300 * it.height / it.width), true), steps.now) }
+            if (!editing && isOwn()) mine = shown?.let { Version("Deine", small(it), steps.now) }
         }
-        BackHandler(editing) { editing = false }
+        BackHandler(editing) { leave() }
     }
     if (!editing) RevealScreen(
         shown, before, raw, before ?: placeholder ?: raw, reel?.let { it.take(2) + listOfNotNull(mine) + it.drop(2) + listOfNotNull(soft) }, edit,
@@ -331,7 +336,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Filter passt zu: ${it.title}" } },
         onEdit = ::change,
         actions = ResultActions(
-            back = { if (from == null) onBack() else editing = false },
+            back = { if (from == null) onBack() else leave() },
             save = ::save,
             share = { share(Doing.SHARE, null) },
             doing = doing,
@@ -349,7 +354,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             // Was eingeschaltet ist, muss sich auch ausschalten lassen, selbst wenn es zu diesem Foto nicht (mehr) passt
             splash = layers?.let(Splash::useful) == true || edit.splash > 0f,
             zones = remember(layers, edit.zones.keys) { (layers?.let(ZoneRetoucher::of).orEmpty() + edit.zones.keys).distinct() },
-            lean = tilt?.lean,
+            lean = tilt?.let { t -> t.free.takeIf { t.room != null && it != 0f } ?: t.lean },
             own = OwnFilters(
                 own.map { it to ownPreviews[it] }, learning,
                 add = { learn.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -382,10 +387,13 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 /** Gibt es etwas gerade zu rücken? */
 private fun crooked(tilt: Tilt?) = tilt?.let { Leveling.of(it.wanted(straight = true, upright = 0f).copy(room = null)) } != null
 
+/** Sieht die Datei schon genau so aus wie das Foto in der App? Auch „Original“ zeigt nur, was im Sucher war; die Reserve drumherum darf nicht hinaus. */
+internal fun untouched(tilt: Tilt?, e: Edit) = tilt?.let { Leveling.of(it.wanted(e.straight, e.upright)) } == null &&
+    e.copy(straight = false, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)
+
 /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
 internal suspend fun export(context: Context, uri: Uri, e: Edit, insta: Boolean, share: Boolean): Uri {
-    val crooked = crooked(PhotoStore.tiltOf(context, uri))
-    if (!insta && e.copy(straight = e.straight && crooked, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)) return uri
+    if (!insta && untouched(PhotoStore.tiltOf(context, uri), e)) return uri
     if (share) return PhotoStore.share(context, Darkroom.open(context, uri, 6000, insta).render(e))
     // Zweimal auf Speichern getippt, vielleicht nach „Zurück“ und noch mal öffnen: eine Kopie genügt. Der zweite wartet, bis der erste fertig ist
     return saving.withLock {

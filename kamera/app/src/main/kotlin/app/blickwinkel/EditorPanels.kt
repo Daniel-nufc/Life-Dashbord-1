@@ -387,7 +387,7 @@ internal fun Crop(edit: Edit, canStraighten: Boolean, lean: Float?, onEdit: (Edi
     }
     Chips {
         if (canStraighten) Switch("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }
-        if (lean != null) Switch("Linien senkrecht", edit.lifted(lean) == lean) { onEdit(edit.copy(upright = if (edit.lifted(lean) == lean) 0f else lean)) }
+        if (lean != null) Switch("Linien senkrecht", edit.lifted(lean) != 0f) { onEdit(edit.copy(upright = if (edit.lifted(lean) != 0f) 0f else lean)) }
         Option("Drehen", false, edit.turns != 0) { onEdit(edit.turned()) }
         Switch("Spiegeln", edit.flip) { onEdit(edit.mirrored()) }
     }

@@ -143,9 +143,9 @@ class LevelTest {
     fun `aufgerichtet wird nur, so weit die Reserve reicht`() {
         val t = Tilt(0f, 5f, 0.54f, 0.72f, 0.91f)
         assertEquals(5f, t.free, 0.01f, "genug Reserve")
-        val steep = t.copy(pitch = 13f)
+        val steep = t.copy(pitch = 13f, room = 0.95f)
         assertTrue(steep.free in 5f..12f, "${steep.free}")
-        assertTrue(assertNotNull(Leveling.of(steep.wanted(straight = true, upright = steep.free))).scale >= 0.91f * 0.985f)
+        assertTrue(assertNotNull(Leveling.of(steep.wanted(straight = true, upright = steep.free))).scale >= 0.95f * 0.985f)
         assertEquals(0f, t.copy(room = 1f, pitch = 9f).free, "ohne Reserve bleibt das Bild, wie es ist")
         assertEquals(0f, t.copy(pitch = 1f).free)
         assertTrue(t.copy(pitch = -5f).free < -4f)

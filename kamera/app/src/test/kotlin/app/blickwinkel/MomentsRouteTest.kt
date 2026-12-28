@@ -100,10 +100,10 @@ class MomentsRouteTest {
         go.complete(Unit)
         until { hunt.found?.size == 4 }
         assertTrue("Das Video ist wieder zu", scans.single().closed)
-        rule.onNodeWithText("Speichern und bearbeiten").assertIsNotEnabled()
+        rule.onNodeWithText("Speichern und ansehen").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Bild 2 bei 0:04").performClick()
         shot("92_momente")
-        rule.onNodeWithText("Speichern und bearbeiten").performClick()
+        rule.onNodeWithText("Speichern und ansehen").performClick()
         until { hunt.saving == null && opened.size == 1 }
         assertEquals(kept, opened)
         assertEquals("Zuschnitt und Filter sind schon dran", Look.LEUCHTEND to 1.4f, Library.edit(context, kept[0]).let { it.look to it.cropZoom })
@@ -111,7 +111,7 @@ class MomentsRouteTest {
         // Zurück aus dem Editor: Die anderen sind noch da, der gespeicherte lässt sich nicht noch einmal nehmen
         rule.onNodeWithText("Gespeichert").assertDoesNotExist()
         rule.onNodeWithContentDescription("Bild 2 bei 0:04").performClick()
-        rule.onNodeWithText("Speichern und bearbeiten").assertIsNotEnabled()
+        rule.onNodeWithText("Speichern und ansehen").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Bild 1 bei 0:01").performClick()
         rule.onNodeWithContentDescription("Bild 3 bei 0:09").performClick()
         rule.onNodeWithText("2 Fotos speichern").performClick()
