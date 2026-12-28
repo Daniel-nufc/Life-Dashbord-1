@@ -79,11 +79,14 @@ object Shelves {
         // Von jeder Sorte abwechselnd die stärkste, sonst stünden zehn Ausflüge vor dem ersten Thema
         val rows = listOf(themes, journeys, colors).map { all -> all.sortedByDescending { s -> s.suggested.map { it.worth }.average() } }
         val mixed = (0 until (rows.maxOfOrNull { it.size } ?: 0)).flatMap { i -> rows.mapNotNull { it.getOrNull(i) } }
-        val mine = liked.reversed().mapNotNull { u -> found.find { it.uri == u } }
-        return listOfNotNull(mine.takeIf { it.isNotEmpty() }?.let { Shelf(MINE, "Deine Auswahl", it, Shelf.Kind.MINE) }, season) + mixed.take(MOST_SHELVES)
+        return listOfNotNull(mine(found, liked), season) + mixed.take(MOST_SHELVES)
     }
 
-    const val MINE = "MINE"
+    /** Beim Durchsehen Behaltenes, das letzte zuerst. */
+    fun mine(found: List<Treasure>, liked: Set<Uri>): Shelf? {
+        val all = found.associateBy { it.uri }
+        return liked.reversed().mapNotNull(all::get).ifEmpty { null }?.let { Shelf("MINE", "Deine Auswahl", it, Shelf.Kind.MINE) }
+    }
 
     /** Jeden Tag ein anderer aus den besten, und am selben Tag immer derselbe. [last] ist der von heute oder von gestern. */
     fun today(found: List<Treasure>, last: Pair<Long, Uri>?, day: Long = LocalDate.now().toEpochDay()): Treasure? {

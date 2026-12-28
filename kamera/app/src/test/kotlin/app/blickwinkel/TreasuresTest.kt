@@ -6,6 +6,7 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Look
 import java.io.File
 import org.junit.Assert.assertEquals
 import kotlinx.coroutines.runBlocking
@@ -150,6 +151,57 @@ class TreasuresTest {
         var more = 0
         assertEquals(Dig.End.ALL, runBlocking { Dig(photos, memory, all = true).run({ emptyMap() }, { more++; false }, { }) })
         assertEquals(300, dug.size + more)
+    }
+
+    @Test
+    fun `kommen die guten spaet, hoert die Suche nicht zu frueh auf`() {
+        // Kaum etwas besteht den kurzen Blick, die Sucher graben solange im Schwachen. Das Beste kommt ganz am Ende
+        val photos = (0 until 600).map { photo(it, it * 60) }
+        fun worth(m: Media) = number(m).let { n -> if (n >= 560) 0.8f + (n % 40) / 400f else if (n % 6 == 0) 0.55f else null }
+        val dug = mutableListOf<Int>()
+        val floors = mutableListOf<Float>()
+        val dig = Dig(photos, Treasures.Memory()) { floors += it }
+        runBlocking { dig.run({ all -> kotlinx.coroutines.delay(2); all.associateWith(::worth) }, { m -> kotlinx.coroutines.delay(1); dug += number(m); number(m) >= 560 && number(m) % 3 == 0 }, { }) }
+        assertTrue(dug.containsAll((560 until 600).toList()))
+        assertTrue("$floors", floors.all { it <= 0.55f })
+    }
+
+    @Test
+    fun `nach einer Pause zaehlt mit, was vorher schon leer war`() {
+        val photos = (0 until 200).map { photo(it, it * 60) }
+        val glances = photos.associate { it.uri to 0.6f }
+        val lately = mutableListOf<Pair<Float, Boolean>>()
+        var dug = 0
+        val known = HashMap<Uri, Treasure?>()
+        repeat(2) { round -> runBlocking { Dig(photos, Treasures.Memory(known, glances - known.keys), lately = lately).run({ emptyMap() }, { m -> known[m.uri] = null; dug++; false }, { }, { if (round == 0 && dug >= 30) 2 else 1 }) } }
+        assertEquals(50, dug)
+    }
+
+    @Test
+    fun `fuer Verstecktes rueckt kein aehnliches nach`() {
+        val all = listOf(treasure(1, 0, 0.9f), treasure(2, 1, 0.8f), treasure(3, 60, 0.7f))
+        assertEquals(listOf(uri(3)), Treasures.best(all, setOf(uri(1))).map { it.uri })
+        Treasures.load(context)
+        Treasures.note(context, uri(1), all[0])
+        Treasures.hide(context, uri(1), true)
+        assertEquals(setOf(uri(1)), Treasures.load(context).let { m -> assertEquals(all[0], m.found[uri(1)]); m.hidden })
+        Treasures.hide(context, uri(1), false)
+        assertEquals(emptySet<Uri>(), Treasures.load(context).hidden)
+    }
+
+    @Test
+    fun `nur angesehen ist noch nicht bearbeitet`() {
+        val u = uri(77)
+        assertEquals(false, Library.isPlain(context, u))
+        Library.import(context, u)
+        Library.saveEdit(context, u, Edit(look = Look.ORIGINAL, mood = app.blickwinkel.composer.Mood.GREEN))
+        assertTrue(Library.isPlain(context, u))
+        Library.saveEdit(context, u, Edit(look = Look.GOLD))
+        assertEquals(false, Library.isPlain(context, u))
+        // Als Schatz geöffnet und selbst auf Original gestellt: Das bleibt so
+        Library.saveEdit(context, u, Edit(look = Look.ORIGINAL))
+        Library.chosen(context, u)
+        assertEquals(false, Library.isPlain(context, u))
     }
 
     @Test

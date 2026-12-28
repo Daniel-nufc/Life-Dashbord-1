@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,22 +19,26 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Frame
+import app.blickwinkel.composer.Hue
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Proposal
-import app.blickwinkel.composer.Hue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -44,11 +49,15 @@ internal fun titleOf(p: Proposal): String = p.find?.let { f -> f.name ?: f.motif
 /** Dreimal hintereinander ein Fehler: Dann liegt es nicht am Foto. Klappt danach wieder eins, lag es am Foto, und das kommt nicht noch mal dran. */
 private class Luck(private val drop: (List<Media>) -> Unit) {
     private val odd = mutableListOf<Media>()
+    /** Hat in dieser Suche schon eins geklappt? */
+    var lucky = false
+        private set
     fun bad(m: Media, e: Exception) {
         odd += m
         if (odd.size >= 3) throw e
     }
     fun good() {
+        lucky = true
         if (odd.isNotEmpty()) drop(odd.toList())
         odd.clear()
     }
@@ -69,15 +78,28 @@ internal object MotifNames {
     }.also { all = it }
 }
 
-/** Nimmt einen Fund unter „Fotos“ auf, fertig zugeschnitten. Beim zweiten Mal bleibt, was man inzwischen selbst daran geändert hat. */
+/** Nimmt einen Fund unter „Fotos“ auf, fertig zugeschnitten. Was man selbst daran geändert hat, bleibt. */
 private fun take(context: Context, t: Treasure): Shot {
-    if (!Library.isImported(context, t.uri)) {
-        Library.import(context, t.uri)
+    val here = Library.isImported(context, t.uri)
+    if (!here || Library.isPlain(context, t.uri)) {
+        if (!here) Library.import(context, t.uri)
         Library.saveEdit(context, t.uri, t.edit)
         Library.chosen(context, t.uri)
     }
     return Shot(t.uri, t.time, true)
 }
+
+/** null = beschädigt oder gerade gelöscht. Fehlt nur der Speicher, sagt das nichts über das Foto. */
+private suspend fun <T> readable(read: suspend () -> T): T? = try {
+    read()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    null
+}
+
+/** Was die Seite zeigt, ausgerechnet abseits der Oberfläche. */
+private class Findings(val best: List<Treasure>, val shelves: List<Shelf>, val seen: Int, val waiting: Int, val enough: Boolean, val undecided: Int)
 
 /** Eine offene Reihe. [chosen]: was davon angetippt ist. */
 private class OpenShelf(val shelf: Shelf) {
@@ -89,6 +111,9 @@ private class OpenShelf(val shelf: Shelf) {
 /** Was bleibt, wenn man einen Fund öffnet und zurückkommt. */
 private class TreasuresPage {
     val grid = LazyGridState()
+    val row = LazyListState()
+    /** Siehe [Dig]: Nach einer Pause muss sich nicht noch einmal zeigen, dass der Rest nichts taugt. */
+    val lately = mutableListOf<Pair<Float, Boolean>>()
     var order by mutableStateOf(Sorting.BEST)
     var shelf by mutableStateOf<OpenShelf?>(null)
     /** Beim Durchsehen: was noch kommt. null = die Seite ist zu. */
@@ -108,7 +133,7 @@ internal fun TreasuresRoute(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val page = remember { Errands.page("Schätze") { TreasuresPage() } }
+    val page = remember { Errands.page("Schätze" to Gallery.version(context)) { TreasuresPage() } }
     var access by remember { mutableStateOf(Gallery.access(context)) }
     var photos by remember { mutableStateOf<List<Media>?>(null) }
     /** Alles schon Durchsuchte, auch ohne Fund. */
@@ -116,6 +141,7 @@ internal fun TreasuresRoute(
     /** Kurz angesehen und gut genug, um gründlich zu suchen. */
     var glances by remember { mutableStateOf<Map<Uri, Float>>(emptyMap()) }
     var liked by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var hidden by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var floor by remember { mutableFloatStateOf(0f) }
     var searching by remember { mutableStateOf(false) }
     /** Auch die mit schwachen Aussichten. */
@@ -134,6 +160,7 @@ internal fun TreasuresRoute(
         known = memory.found
         glances = memory.glances
         liked = memory.liked
+        hidden = memory.hidden
         floor = memory.floor
         trips = withContext(Dispatchers.Default) { Outings.of(every).map { it.photos.first().time..it.photos.last().time } }
         // Eigene Aufnahmen hat die App schon beim Fotografieren zugeschnitten. Gemischt, damit nicht erst hundertmal derselbe Tag kommt
@@ -153,21 +180,33 @@ internal fun TreasuresRoute(
                     known = known + all.map { it.uri to found }
                     glances = glances - all.mapTo(HashSet()) { it.uri }
                 }
+                // Ließ es sich gerade nicht öffnen, ist es nur für diesen Besuch erledigt
+                fun pass(all: List<Media>) {
+                    known = known + all.map { it.uri to null }
+                    glances = glances - all.mapTo(HashSet()) { it.uri }
+                }
                 val looks = Luck { note(it) }
                 val digs = Luck { note(it) }
+                // Was man schon selbst bearbeitet hat, braucht keinen Vorschlag mehr
+                fun mine(uri: Uri) = Library.isImported(context, uri) && !Library.isPlain(context, uri)
                 // Lesen geht nebeneinander, aber nicht beliebig viel auf einmal
                 val reading = Dispatchers.IO.limitedParallelism(6)
                 val seeing = Semaphore(2)
                 val power = context.getSystemService(PowerManager::class.java)
-                val plan = Dig(all, Treasures.Memory(known, glances, floor = floor), thorough)
+                val plan = Dig(all, Treasures.Memory(known, glances, floor = floor), thorough, page.lately) {
+                    floor = it
+                    Treasures.enough(context, it)
+                }
                 val end = plan.run(
                     look = { batch ->
-                        val (old, new) = batch.partition { Library.isImported(context, it.uri) }
+                        val (old, new) = batch.partition { mine(it.uri) }
                         note(old)
+                        val blind = mutableListOf<Media>()
                         val seen = coroutineScope {
                             new.map { m ->
                                 async {
-                                    val b = withContext(reading) { runCatching { Print.thumbnail(context, m.uri) }.getOrNull() ?: runCatching { PhotoStore.load(context, m.uri, 512) }.getOrNull() }
+                                    val b = withContext(reading) { readable { Print.thumbnail(context, m.uri) } ?: readable { PhotoStore.load(context, m.uri, 512) } }
+                                    if (b == null) blind += m
                                     // Zwei zugleich: Eins allein lastet das Handy nicht aus
                                     m to try {
                                         Result.success(b?.let { seeing.withPermit { glance(it) } }).also { if (b != null) looks.good() }
@@ -181,7 +220,8 @@ internal fun TreasuresRoute(
                             }.awaitAll()
                         }
                         ensureActive()
-                        note(seen.filter { (_, r) -> r.isSuccess && r.getOrNull() == null }.map { it.first })
+                        pass(blind)
+                        note(seen.filter { (m, r) -> r.isSuccess && r.getOrNull() == null && m !in blind }.map { it.first })
                         val good = seen.mapNotNull { (m, r) -> r.getOrNull()?.let { m to it } }
                         good.forEach { (m, worth) -> Treasures.glanced(context, m.uri, worth) }
                         glances = glances + good.map { (m, worth) -> m.uri to worth }
@@ -189,15 +229,9 @@ internal fun TreasuresRoute(
                     },
                     search = { m ->
                         // Inzwischen selbst geöffnet und vielleicht schon bearbeitet: Finger weg
-                        if (Library.isImported(context, m.uri)) null.also { note(listOf(m)) } else try {
+                        if (mine(m.uri)) null.also { note(listOf(m)) } else try {
                             val side = PhotoStore.longSide(context, m.uri)
-                            val photo = if (side < Treasures.MIN_SIDE) null else try {
-                                PhotoStore.load(context, m.uri, 1600)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) { // beschädigt oder gerade gelöscht
-                                null
-                            }
+                            val photo = if (side < Treasures.MIN_SIDE) null else readable { PhotoStore.load(context, m.uri, 1600) }
                             // Genau so gerade, wie das Foto nachher im Editor steht, sonst verrutscht der Ausschnitt
                             val tilt = photo?.let { PhotoStore.guessTilt(it) }
                             val best = photo?.let { dig(PhotoStore.level(it, tilt, Edit()), side) }
@@ -206,8 +240,10 @@ internal fun TreasuresRoute(
                                 tilt?.let { PhotoStore.rememberTilt(context, m.uri, it) }
                                 Treasure(m.uri, m.time, worth, titleOf(p), Edit().with(p))
                             }
-                            if (photo != null) digs.good()
-                            note(listOf(m), found)
+                            if (photo == null && side !in 1..<Treasures.MIN_SIDE) pass(listOf(m)) else {
+                                if (photo != null) digs.good()
+                                note(listOf(m), found)
+                            }
                             found != null
                         } catch (e: CancellationException) {
                             throw e
@@ -223,11 +259,7 @@ internal fun TreasuresRoute(
                         if (t >= PowerManager.THERMAL_STATUS_SEVERE) 2 else if (t >= PowerManager.THERMAL_STATUS_MODERATE) 1 else 0
                     },
                 )
-                if (end != Dig.End.HOT) listOf(looks, digs).forEach { it.good() }
-                if (plan.floor > floor) {
-                    floor = plan.floor
-                    Treasures.enough(context, floor)
-                }
+                if (end != Dig.End.HOT) listOf(looks, digs).forEach { if (it.lucky) it.good() }
                 if (end == Dig.End.HOT) Toast.makeText(context, "Dein Handy ist warm geworden. Lass es kurz abkühlen und such dann weiter.", Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 throw e
@@ -241,16 +273,31 @@ internal fun TreasuresRoute(
     }
 
     val here = remember(photos) { photos?.associate { it.uri to it.dated } }
-    // Was inzwischen gelöscht wurde, zählt nicht mehr
-    val best = remember(here, known) { here?.let { h -> Treasures.best(known.values.filter { it != null && it.uri in h }) { h[it] == true } } }
+    // Während der Suche ändert sich dauernd etwas, und es sind Tausende Fotos: höchstens ein paarmal in der Sekunde neu rechnen
+    val findings by produceState<Findings?>(null, here, trips) {
+        val h = here ?: return@produceState
+        snapshotFlow { Treasures.Memory(known, glances, liked, floor, hidden) to page.tints.toMap() }.conflate().collect { (m, tints) ->
+            value = withContext(Dispatchers.Default) {
+                // Was inzwischen gelöscht wurde, zählt nicht mehr
+                val best = Treasures.best(m.found.values.filter { it != null && it.uri in h }, m.hidden) { h[it] == true }
+                val waiting = h.keys.filter { it in m.glances }
+                val seen = waiting.size + h.keys.count { it in m.found }
+                Findings(
+                    best, Shelves.of(best, m.liked, MotifNames.of(context)::get, trips, tints.mapNotNull { (u, t) -> t?.let { u to it } }.toMap()) { u -> h[u] == true }, seen, waiting.size,
+                    enough = m.floor > 0f && seen >= h.size && waiting.none { m.glances.getValue(it) > m.floor }, best.count { it.uri !in m.liked },
+                )
+            }
+            delay(400)
+        }
+    }
+    val best = findings?.best
     // Die Farben kommen nach und nach dazu, mehrere auf einmal, damit sich die Reihen nicht ständig umordnen
     LaunchedEffect(best) {
         best.orEmpty().filter { it.uri !in page.tints }.chunked(24).forEach { some ->
             page.tints.putAll(coroutineScope { some.map { t -> async { t.uri to Previews.tint(context, t.uri, t.edit) } }.awaitAll() })
         }
     }
-    val tints = page.tints.toMap().mapNotNull { (u, t) -> t?.let { u to it } }.toMap()
-    val shelves = remember(best, liked, trips, tints) { best?.let { Shelves.of(it, liked, MotifNames.of(context)::get, trips, tints) { u -> here?.get(u) == true } }.orEmpty() }
+    val sorted = remember(findings, page.order) { best?.let { b -> page.order.sort(b, page.tints.mapNotNull { (u, t) -> t?.let { u to it } }.toMap()) } }
     val today = remember(best) { best?.takeIf { it.size >= Shelf.LEAST }?.let { Treasures.today(context, it) } }
     fun open(t: Treasure) {
         take(context, t)
@@ -261,9 +308,9 @@ internal fun TreasuresRoute(
         Treasures.like(context, t.uri, on)
         liked = if (on) liked - t.uri + t.uri else liked - t.uri
     }
-    fun note(t: Treasure, found: Treasure?) {
-        Treasures.note(context, t.uri, found)
-        known = known + (t.uri to found)
+    fun hide(t: Treasure, on: Boolean) {
+        Treasures.hide(context, t.uri, on)
+        hidden = if (on) hidden + t.uri else hidden - t.uri
     }
     val view: suspend (Treasure) -> TreasureView? = { Previews.of(context, it) }
 
@@ -271,7 +318,7 @@ internal fun TreasuresRoute(
         fun done() { making = null }
         when (what) {
             Together.POST -> return PostRoute(shots, fit, onBack = ::done)
-            Together.FILM -> return ShowRoute(shots, fit, ::done)
+            Together.FILM -> return ShowRoute(shots, fit, reveal = true, onBack = ::done)
             Together.COLLAGE -> return CollageRoute(shots, piece, ::done)
             Together.FEED -> return FeedRoute(shots, onBack = ::done)
             else -> Unit
@@ -299,12 +346,8 @@ internal fun TreasuresRoute(
                         making = what to shots
                         return@run lost
                     }
-                    // Das erste zuletzt, dann steht es in der Galerie vorn
-                    shots.reversed().forEachIndexed { i, shot ->
-                        page.busy = "Speichert ${i + 1} von ${shots.size}"
-                        export(context, shot.uri, Library.edit(context, shot.uri), insta = false, share = false)
-                    }
-                    if (shots.size == 1) Errands.SAVED else "${shots.size} Fotos in der Galerie gespeichert"
+                    val text = saveEach(context, shots) { page.busy = it }
+                    if (lost == null) text else "${text.removeSuffix(".")}. $lost"
                 }
             },
             onBack = ::close,
@@ -318,47 +361,43 @@ internal fun TreasuresRoute(
             onDecide = { t, keep ->
                 // Zweimal schnell getippt: Das zweite gälte sonst schon dem nächsten Bild
                 if (page.sifting?.firstOrNull() == t) {
-                    if (keep) like(t, true) else note(t, null)
+                    if (keep) like(t, true) else hide(t, true)
                     page.decided += t to keep
                     page.sifting = rest - t
                 }
             },
             onUndo = {
                 page.decided.removeLastOrNull()?.let { (t, kept) ->
-                    if (kept) like(t, false) else note(t, t)
+                    if (kept) like(t, false) else hide(t, false)
                     page.sifting = listOf(t) + page.sifting.orEmpty()
                 }
             },
             onChosen = {
-                val mine = shelves.find { it.finds.isNotEmpty() && it.id.endsWith(Shelves.MINE) }
                 close()
-                page.shelf = mine?.let(::OpenShelf)
+                page.shelf = Shelves.mine(best.orEmpty(), liked)?.let(::OpenShelf)
             },
             onBack = ::close,
         )
     }
 
     BackHandler(onBack = onBack)
-    val seen = here?.keys?.count { it in known || it in glances } ?: 0
-    val waiting = here?.keys?.filter { it in glances }.orEmpty()
+    val f = findings
     TreasuresScreen(
         TreasuresUi(
-            access, best?.let { page.order.sort(it, tints) }, seen, here?.size ?: 0, searching, waiting.size,
-            enough = floor > 0f && here != null && seen >= here.size && waiting.none { (glances[it] ?: 0f) >= floor },
-            shelves, today, page.order, best.orEmpty().count { it.uri !in liked },
+            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0,
         ),
         TreasuresActions(
             open = ::open,
-            hide = { t -> note(t, null); if (t.uri in liked) like(t, false) },
+            hide = { t -> hide(t, true); if (t.uri in liked) like(t, false) },
             search = { thorough = false; searching = it },
             rest = { thorough = true; searching = true },
             order = { page.order = it },
             shelf = { page.shelf = OpenShelf(it) },
-            sift = { page.decided.clear(); page.sifting = best.orEmpty().filter { it.uri !in liked } },
+            sift = { page.decided.clear(); page.sifting = best.orEmpty().filter { it.uri !in liked && it.uri !in hidden } },
             allow = { allow.launch(Gallery.permissions) },
             settings = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
             back = onBack,
         ),
-        page.grid, view,
+        page.grid, page.row, view,
     )
 }

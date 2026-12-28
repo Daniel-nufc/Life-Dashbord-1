@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import java.io.File
 import java.time.LocalDate
+import java.util.TreeSet
 import kotlin.math.abs
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -25,8 +26,10 @@ object Treasures {
 
     private fun file(context: Context) = File(context.filesDir, "schaetze.txt")
 
-    /** [found]: alles fertig Durchsuchte, null = kein Schatz darin. [glances]: was nach einem kurzen Blick noch gründlich drankommen könnte. [liked]: beim Durchsehen behalten, das zuletzt Behaltene am Ende. [floor] siehe [Dig.floor]. */
-    class Memory(val found: Map<Uri, Treasure?> = emptyMap(), val glances: Map<Uri, Float> = emptyMap(), val liked: Set<Uri> = emptySet(), val floor: Float = 0f)
+    /** [found]: alles fertig Durchsuchte, null = kein Schatz darin. [glances]: was nach einem kurzen Blick noch gründlich drankommen könnte. [liked]: beim Durchsehen behalten, das zuletzt Behaltene am Ende; [hidden]: nicht mehr zeigen. [floor] siehe [Dig.floor]. */
+    class Memory(
+        val found: Map<Uri, Treasure?> = emptyMap(), val glances: Map<Uri, Float> = emptyMap(), val liked: Set<Uri> = emptySet(), val floor: Float = 0f, val hidden: Set<Uri> = emptySet(),
+    )
 
     fun load(context: Context): Memory {
         val f = file(context)
@@ -46,6 +49,9 @@ object Treasures {
     fun glanced(context: Context, uri: Uri, worth: Float) = write { file(context).appendText("$uri\t$worth\n") }
 
     fun like(context: Context, uri: Uri, on: Boolean) = write { file(context).appendText("${if (on) LIKED else UNLIKED}\t$uri\n") }
+
+    /** Der Fund bleibt dabei gemerkt: Sonst käme beim Weitersuchen das nächste Bild derselben Serie. */
+    fun hide(context: Context, uri: Uri, on: Boolean) = write { file(context).appendText("${if (on) HIDDEN else SHOWN}\t$uri\n") }
 
     fun enough(context: Context, floor: Float) = write { file(context).appendText("$FLOOR\t$floor\n") }
 
@@ -68,12 +74,15 @@ object Treasures {
         val found = HashMap<Uri, Treasure?>()
         val glances = HashMap<Uri, Float>()
         val liked = LinkedHashSet<Uri>()
+        val hidden = HashSet<Uri>()
         var floor = 0f
         for (l in lines) {
             val p = l.split('\t')
             when (p[0]) {
                 LIKED -> { p.getOrNull(1)?.let { liked += Uri.parse(it) }; continue }
                 UNLIKED -> { p.getOrNull(1)?.let { liked -= Uri.parse(it) }; continue }
+                HIDDEN -> { p.getOrNull(1)?.let { hidden += Uri.parse(it) }; continue }
+                SHOWN -> { p.getOrNull(1)?.let { hidden -= Uri.parse(it) }; continue }
                 FLOOR -> { p.getOrNull(1)?.toFloatOrNull()?.let { floor = it }; continue }
             }
             if (p[0].isBlank()) continue
@@ -82,19 +91,22 @@ object Treasures {
             if (glance != null) glances[uri] = glance
             else found[uri] = if (p.size < 5) null else Edit.decode(p[4])?.let { e -> Treasure(uri, p[1].toLongOrNull() ?: 0, p[2].toFloatOrNull() ?: 0f, p[3], e) }
         }
-        return Memory(found, glances - found.keys, liked, floor)
+        return Memory(found, glances - found.keys, liked, floor, hidden)
     }
 
     // Womit besondere Zeilen anfangen; alle anderen beginnen mit der Adresse des Fotos
     private const val LIKED = "+"
     private const val UNLIKED = "-"
+    private const val HIDDEN = "x"
+    private const val SHOWN = "o"
     private const val FLOOR = "!"
 
-    /** Die schönsten zuerst; von mehreren Fotos desselben Augenblicks nur das beste. Ohne Aufnahmezeit ([dated]) lässt sich das nicht sagen. */
-    fun best(all: Collection<Treasure?>, dated: (Uri) -> Boolean = { true }): List<Treasure> {
-        val out = mutableListOf<Treasure>()
-        for (t in all.filterNotNull().sortedByDescending { it.worth }) if (!dated(t.uri) || out.none { dated(it.uri) && abs(it.time - t.time) < SAME_MOMENT }) out += t
-        return out
+    /** Die schönsten zuerst; von mehreren Fotos desselben Augenblicks nur das beste. Ohne Aufnahmezeit ([dated]) lässt sich das nicht sagen. Für [hidden] rückt kein ähnliches nach. */
+    fun best(all: Collection<Treasure?>, hidden: Set<Uri> = emptySet(), dated: (Uri) -> Boolean = { true }): List<Treasure> {
+        val taken = TreeSet<Long>()
+        return all.filterNotNull().sortedByDescending { it.worth }.filter { t ->
+            !dated(t.uri) || (taken.subSet(t.time - SAME_MOMENT, false, t.time + SAME_MOMENT, false).isEmpty() && taken.add(t.time))
+        }.filter { it.uri !in hidden }
     }
 }
 
@@ -102,8 +114,11 @@ object Treasures {
  * In welcher Reihenfolge gesucht wird: Einer sieht über alle Fotos kurz hinweg, [DIGGERS] andere durchsuchen nebenher immer das jeweils
  * vielversprechendste gründlich. So kommen die besten Funde zuerst. Lohnt es sich kaum noch, ist Schluss: Der Rest kostet das meiste
  * an Zeit und bringt nur noch Schwächeres. [all]: trotzdem weitersuchen.
+ * [lately]: ob in den zuletzt gründlich durchsuchten etwas steckte, mit ihren Aussichten; nach einer Pause geht es damit weiter. [enough]: eine neue Grenze steht fest, siehe [floor].
  */
-class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolean = false) {
+class Dig(
+    photos: List<Media>, memory: Treasures.Memory, private val all: Boolean = false, private val lately: MutableList<Pair<Float, Boolean>> = mutableListOf(), private val enough: (Float) -> Unit = {},
+) {
     enum class End { ALL, ENOUGH, HOT }
 
     private val times = photos.filter { it.dated }.associate { it.uri to it.time }
@@ -115,10 +130,8 @@ class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolea
     private val missed = ArrayList<Long>()
     /** Wovon gerade eins durchsucht wird: Ein zweites vom selben Augenblick wartet so lange. */
     private val now = ArrayList<Long>()
-    /** Die letzten gründlichen Suchen: War etwas darin? */
-    private val lately = ArrayDeque<Boolean>()
 
-    /** Unter diesen Aussichten lohnt es sich nicht mehr, 0 = noch nicht bekannt. */
+    /** Bis zu diesen Aussichten lohnt es sich nicht mehr, 0 = noch nicht bekannt. */
     var floor = memory.floor
         private set
     /** Noch gar nicht angesehen. */
@@ -127,7 +140,7 @@ class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolea
     /** Das beste, was noch wartet und sich lohnt, null = gerade nichts. Erledigtes fällt dabei heraus und landet in [skip]. */
     private fun next(skip: (List<Media>) -> Unit): Pair<Media, Float>? {
         val over = mutableListOf<Media>()
-        val best = open.entries.sortedByDescending { it.value }.asSequence().map { it.key to it.value }.takeWhile { (_, worth) -> all || worth >= floor }.firstOrNull { (m, _) ->
+        val best = open.entries.sortedByDescending { it.value }.asSequence().map { it.key to it.value }.takeWhile { (_, worth) -> all || worth > floor }.firstOrNull { (m, _) ->
             // Auf einen Schlag aufs Handy kopierte Bilder haben alle dieselbe Zeit, aber nichts miteinander zu tun
             if (!m.dated) return@firstOrNull true
             val gone = done.any { near(it, m.time) } || missed.count { near(it, m.time) } >= TRIES
@@ -139,11 +152,16 @@ class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolea
         return best
     }
 
-    private fun dug(m: Media, worth: Float, found: Boolean) {
+    private fun dug(m: Media, worth: Float, found: Boolean, last: Boolean) {
         if (m.dated) (if (found) done else missed) += m.time
-        lately += found
-        if (lately.size > LATELY) lately.removeFirst()
-        if (lately.size == LATELY && lately.count { it } <= FEW_FINDS) floor = maxOf(floor, worth)
+        // Solange noch neue dazukommen, sagt eine Durststrecke nichts: Das Beste kann noch in den nächsten stecken
+        if (!last || all) return
+        lately += worth to found
+        if (lately.size > LATELY) lately.removeAt(0)
+        if (lately.size < LATELY || lately.count { it.second } > FEW_FINDS) return
+        floor = maxOf(floor, lately.minOf { it.first })
+        lately.clear()
+        enough(floor)
     }
 
     /**
@@ -175,13 +193,14 @@ class Dig(photos: List<Media>, memory: Treasures.Memory, private val all: Boolea
                 if (overview || !looking) while (digging < if (heat == 0) DIGGERS else 1) {
                     val (m, worth) = next(skip) ?: break
                     digging++
+                    val last = !looking && fresh.isEmpty()
                     if (m.dated) now += m.time
                     start {
                         val found = search(m);
                         {
                             digging--
                             now -= m.time
-                            if (found != null) dug(m, worth, found)
+                            if (found != null) dug(m, worth, found, last)
                         }
                     }
                 }

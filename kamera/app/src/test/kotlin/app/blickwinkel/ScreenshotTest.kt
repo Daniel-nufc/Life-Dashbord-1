@@ -450,8 +450,8 @@ class ScreenshotTest {
         ui = TreasuresUi(Gallery.Access.ALL, found, 37, 4210, true)
         shot("59_schaetze")
         rule.onNodeWithText("Anhalten").performClick()
-        rule.onNodeWithContentDescription("Laterne").performClick()
-        rule.onNodeWithContentDescription("Weite Landschaft").performTouchInput { longClick() }
+        rule.onNodeWithText("Laterne").performClick()
+        rule.onNodeWithText("Weite Landschaft").performTouchInput { longClick() }
         rule.onNodeWithText("Nicht mehr zeigen").performClick()
         rule.runOnIdle { }
         assertEquals(listOf("erlauben", "suche true", "suche false", "auf Laterne", "weg Weite Landschaft"), done)
@@ -487,11 +487,11 @@ class ScreenshotTest {
             else SiftScreen(s, 2, true, { views[it] }, { t, keep -> done += "${t.title} $keep"; sift = s - t }, { done += "zurück" }, { done += "Auswahl" }, {})
         }
         shot("59c_reihe")
-        rule.onNodeWithContentDescription("Fund 6").performClick()
-        rule.onNodeWithContentDescription("Fund 0").performClick()
+        rule.onNodeWithContentDescription("Fund 6, ", substring = true).performClick()
+        rule.onNodeWithContentDescription("Fund 0, ", substring = true).performClick()
         rule.runOnIdle { }
         assertEquals(found.drop(1), chosen)
-        rule.onNodeWithContentDescription("Fund 2").performTouchInput { longClick() }
+        rule.onNodeWithContentDescription("Fund 2, ", substring = true).performTouchInput { longClick() }
         rule.onNodeWithText("Karussell machen").performClick()
         rule.onNodeWithText("Video").performClick()
         assertEquals(listOf("auf Fund 2", "Karussell", "Video"), done)
@@ -571,6 +571,13 @@ class ScreenshotTest {
             maker.draw(android.graphics.Canvas(page), t)
             canvas.drawBitmap(Bitmap.createScaledBitmap(page, 270, 480, true), 270f * i, 0f, null)
         }
+        // Mehrere Schätze nacheinander aufgedeckt: Das zweite Foto fängt wieder ganz von vorn an
+        val both = RevealFilm(listOf(maker, ReelMaker(photo, photo, Frame.FULL)))
+        assertEquals((maker.seconds + 2.65f + 0.8f) / 1.7f, both.seconds, 0.4f)
+        fun page(film: Film, t: Float) = Bitmap.createBitmap(Film.WIDTH, Film.HEIGHT, Bitmap.Config.ARGB_8888).also { film.draw(android.graphics.Canvas(it), t) }
+        assertTrue(page(maker, 1.7f).sameAs(page(both, 1f)))
+        assertTrue(page(ReelMaker(photo, photo, Frame.FULL), 0f).sameAs(page(both, maker.seconds / 1.7f)))
+        page(both, both.seconds)
         var part by mutableStateOf<Float?>(null)
         var kind by mutableStateOf(Motion.FRAME)
         val near = FloatArray(60 * 80) { i -> (i / 60) / 80f }

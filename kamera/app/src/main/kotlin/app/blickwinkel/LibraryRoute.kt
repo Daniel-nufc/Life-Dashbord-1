@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import android.graphics.Bitmap
+import android.content.Context
 import android.net.Uri
 import android.util.LruCache
 import android.widget.Toast
@@ -74,41 +75,24 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     making?.let { (what, all) ->
         when (what) {
             Together.POST -> return PostRoute(all, fit, onBack = ::done)
-            Together.FILM -> return ShowRoute(all, fit, ::done)
+            Together.FILM -> return ShowRoute(all, fit, onBack = ::done)
             Together.COLLAGE -> return CollageRoute(all, piece, ::done)
             Together.FEED -> return FeedRoute(all, onBack = ::done)
             else -> Unit
         }
     }
 
-    /** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. null = ging nicht, etwa weil das Foto gelöscht ist; die anderen kommen trotzdem. */
-    suspend fun each(all: List<Shot>, what: String, share: Boolean): List<Uri?> = all.mapIndexed { i, s ->
-        work.busy = "$what ${i + 1} von ${all.size}"
-        var out: Uri? = null
-        Errands.attempt { out = export(context, s.uri, Library.edit(context, s.uri), insta = false, share = share); null }
-        out
-    }
-    fun failed(n: Int) = if (n == 1) "1 Foto ließ sich nicht öffnen oder speichern." else "$n Fotos ließen sich nicht öffnen oder speichern."
-
     fun make(what: Together) {
         val all = picked.orEmpty()
         when (what) {
             Together.SAVE -> {
                 work.busy = "Speichert"
-                Errands.run(context, { work.busy = null; picked = null }) {
-                    // Das letzte zuerst, dann steht in der Galerie das zuerst gewählte vorn
-                    val order = all.reversed()
-                    val out = each(order, "Speichert", share = false)
-                    val fresh = out.zip(order).count { (u, s) -> u != null && u != s.uri }
-                    val lost = out.count { it == null }
-                    val text = if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
-                    if (lost == 0) text else if (lost == all.size) failed(lost) else "$text. ${failed(lost)}"
-                }
+                Errands.run(context, { work.busy = null; picked = null }) { saveEach(context, all) { work.busy = it } }
             }
             Together.SHARE -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     Errands.attempt(Errands.NOT_SHARED) {
-                        val out = each(all, "Bereitet vor", share = true)
+                        val out = each(context, all, "Bereitet vor", share = true) { work.busy = it }
                         if (out.any { it != null }) sendPhotos(context, out.filterNotNull(), null)
                         out.count { it == null }.takeIf { it > 0 }?.let(::failed)
                     }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
@@ -216,3 +200,24 @@ internal fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, o
 
 /** Eine Collage, so breit in Bildpunkten: genug für Instagram und zum Ausdrucken in klein. */
 private const val COLLAGE_WIDTH = 1620
+
+/** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. null = ging nicht, etwa weil das Foto gelöscht ist; die anderen kommen trotzdem. */
+private suspend fun each(context: Context, all: List<Shot>, what: String, share: Boolean, step: (String) -> Unit): List<Uri?> = all.mapIndexed { i, s ->
+    step("$what ${i + 1} von ${all.size}")
+    var out: Uri? = null
+    Errands.attempt { out = export(context, s.uri, Library.edit(context, s.uri), insta = false, share = share); null }
+    out
+}
+
+private fun failed(n: Int) = if (n == 1) "1 Foto ließ sich nicht öffnen oder speichern." else "$n Fotos ließen sich nicht öffnen oder speichern."
+
+/** Speichert alle in die Galerie und sagt, was daraus wurde. [step]: was gerade läuft. */
+internal suspend fun saveEach(context: Context, all: List<Shot>, step: (String) -> Unit): String {
+    // Das letzte zuerst, dann steht in der Galerie das zuerst gewählte vorn
+    val order = all.reversed()
+    val out = each(context, order, "Speichert", share = false, step)
+    val fresh = out.zip(order).count { (u, s) -> u != null && u != s.uri }
+    val lost = out.count { it == null }
+    val text = if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh Fotos in der Galerie gespeichert"
+    return if (lost == 0) text else if (lost == all.size) failed(lost) else "$text. ${failed(lost)}"
+}

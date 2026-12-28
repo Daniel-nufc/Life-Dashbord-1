@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -78,7 +80,7 @@ class TreasureView(val done: Bitmap, val whole: Bitmap, val crop: Frame)
 /** Starke Ausschnitte aus der ganzen Galerie: oben fertige Reihen, darunter alle Funde. In der Ecke sieht man, aus welchem Foto sie stammen. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TreasuresScreen(ui: TreasuresUi, actions: TreasuresActions, grid: LazyGridState = rememberLazyGridState(), view: suspend (Treasure) -> TreasureView?) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
+fun TreasuresScreen(ui: TreasuresUi, actions: TreasuresActions, grid: LazyGridState = rememberLazyGridState(), row: LazyListState = rememberLazyListState(), view: suspend (Treasure) -> TreasureView?) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     var asked by remember { mutableStateOf<Treasure?>(null) }
     BackHead("Schätze", actions.back)
     if (ui.access == Gallery.Access.NONE) {
@@ -107,7 +109,7 @@ fun TreasuresScreen(ui: TreasuresUi, actions: TreasuresActions, grid: LazyGridSt
                 ui.today?.let { t -> Today(t, view) { actions.open(t) } }
                 if (ui.shelves.isNotEmpty()) {
                     Text("Fertige Reihen", Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp), style = Heading)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(ui.shelves, { it.id }) { s -> Cover(s, Modifier.animateItem(), view) { actions.shelf(s) } } }
+                    LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(ui.shelves, { it.id }) { s -> Cover(s, Modifier.animateItem(), view) { actions.shelf(s) } } }
                 }
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = if (ui.today == null && ui.shelves.isEmpty()) 0.dp else 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Text(if (found.size == 1) "1 Fund" else "${found.size} Funde", Modifier.weight(1f), style = Heading)
@@ -120,7 +122,7 @@ fun TreasuresScreen(ui: TreasuresUi, actions: TreasuresActions, grid: LazyGridSt
         }
         items(found, { it.uri.toString() }) { t ->
             Column(Modifier.combinedClickable(onClickLabel = "Öffnen", onLongClickLabel = "Nicht mehr zeigen", onLongClick = { asked = t }) { actions.open(t) }) {
-                Find(t, view, Modifier.fillMaxWidth().aspectRatio(t.ratio))
+                Find(t, view, Modifier.fillMaxWidth().aspectRatio(t.ratio), name = if (t.title.isEmpty()) "Fund" else null)
                 if (t.title.isNotEmpty()) Text(t.title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(dayText(t.time), Modifier.padding(top = if (t.title.isEmpty()) 5.dp else 0.dp), style = Small, color = Soft, maxLines = 1)
             }
@@ -160,11 +162,11 @@ internal val Treasure.ratio get() = if (edit.format == Format.SQUARE) 1f else 3f
 
 /** Ein Fund, und auf Wunsch in der Ecke das ganze Foto, aus dem er stammt. */
 @Composable
-internal fun Find(t: Treasure, view: suspend (Treasure) -> TreasureView?, modifier: Modifier, origin: Boolean = true, scale: ContentScale = ContentScale.Crop, over: @Composable BoxScope.() -> Unit = {}) {
+internal fun Find(t: Treasure, view: suspend (Treasure) -> TreasureView?, modifier: Modifier, origin: Boolean = true, name: String? = t.title.ifEmpty { "Fund" }, scale: ContentScale = ContentScale.Crop, over: @Composable BoxScope.() -> Unit = {}) {
     val v by produceState<TreasureView?>(null, t) { value = view(t) }
     Box(modifier.clip(FrameCorner).background(Panel)) {
         v?.let { p ->
-            Image(p.done.asImageBitmap(), t.title.ifEmpty { "Fund" }, Modifier.fillMaxSize(), contentScale = scale)
+            Image(p.done.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = scale)
             if (origin) Image(
                 p.whole.asImageBitmap(), "Daraus stammt es",
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).fillMaxWidth(if (p.whole.width > p.whole.height) 0.42f else 0.3f).aspectRatio(p.whole.width / p.whole.height.toFloat()).background(Ink).padding(2.dp).drawWithContent {
@@ -184,7 +186,7 @@ internal fun Find(t: Treasure, view: suspend (Treasure) -> TreasureView?, modifi
 private fun Today(t: Treasure, view: suspend (Treasure) -> TreasureView?, onOpen: () -> Unit) = Row(
     Modifier.fillMaxWidth().clip(Corner).background(Panel).clickable(onClickLabel = "Öffnen", role = Role.Button, onClick = onOpen).padding(10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
-    Find(t, view, Modifier.weight(1f).aspectRatio(t.ratio), origin = false)
+    Find(t, view, Modifier.weight(1f).aspectRatio(t.ratio), origin = false, name = null)
     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
         Text("Fund des Tages", style = Label, color = Yellow)
         Text(t.title.ifEmpty { "Aus deinen Fotos" }, style = Heading, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -197,9 +199,9 @@ private fun Today(t: Treasure, view: suspend (Treasure) -> TreasureView?, onOpen
 @Composable
 private fun Cover(s: Shelf, modifier: Modifier, view: suspend (Treasure) -> TreasureView?, onOpen: () -> Unit) = Column(modifier.width(186.dp).clip(FrameCorner).clickable(onClickLabel = "Reihe ansehen", role = Role.Button, onClick = onOpen)) {
     Row(Modifier.fillMaxWidth().aspectRatio(1.13f), Arrangement.spacedBy(3.dp)) {
-        Find(s.finds.first(), view, Modifier.weight(2f).fillMaxSize(), origin = false)
+        Find(s.finds.first(), view, Modifier.weight(2f).fillMaxSize(), origin = false, name = null)
         if (s.finds.size > 1) Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            for (i in 1..2) s.finds.getOrNull(i)?.let { Find(it, view, Modifier.weight(1f).fillMaxSize(), origin = false) }
+            for (i in 1..2) s.finds.getOrNull(i)?.let { Find(it, view, Modifier.weight(1f).fillMaxSize(), origin = false, name = null) }
         }
     }
     Text(s.title, Modifier.padding(top = 6.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)

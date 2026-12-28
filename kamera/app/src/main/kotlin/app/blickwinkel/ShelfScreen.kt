@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -58,13 +59,14 @@ fun ShelfScreen(
                 t, view,
                 Modifier.aspectRatio(3f / 4).combinedClickable(
                     enabled = busy == null, role = Role.Checkbox, onClickLabel = if (at < 0) "Dazunehmen" else "Herausnehmen", onLongClickLabel = "Öffnen", onLongClick = { onOpen(t) },
-                ) { onToggle(t) }.semantics { selected = at >= 0; if (at >= 0) stateDescription = "Nummer ${at + 1}" }.marked(at >= 0),
-                origin = false,
+                ) { onToggle(t) }.semantics { contentDescription = "${t.title.ifEmpty { "Fund" }}, ${dayText(t.time)}"; selected = at >= 0; if (at >= 0) stateDescription = "Nummer ${at + 1}" }.marked(at >= 0),
+                origin = false, name = null,
             ) { if (at >= 0) Text("${at + 1}", Modifier.align(Alignment.TopStart).padding(10.dp).background(Yellow, FrameCorner).padding(horizontal = 8.dp, vertical = 1.dp), style = Label, color = Ink) }
         }
     }
     Text(
         when {
+            shelf.finds.size < 2 -> "Behalte beim Durchsehen noch mehr, dann wird daraus ein Beitrag."
             order.size < 2 -> "Tippe mindestens zwei Bilder an."
             order.size == Shelf.MOST && shelf.finds.size > Shelf.MOST -> "Mehr als ${Shelf.MOST} gehen nicht. Tippe eins an, um es herauszunehmen."
             else -> "Antippen: rein oder raus. Lange drücken: öffnen."

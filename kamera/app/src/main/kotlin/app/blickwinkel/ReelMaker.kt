@@ -85,6 +85,22 @@ class ReliefFilm(done: Bitmap, layers: Layers) : Film() {
     }
 }
 
+/** Mehrere [ReelMaker] nacheinander: Jedes Foto ist erst ganz zu sehen, dann fährt die Kamera hinein. Etwas schneller als einzeln, sonst wird es zu lang. */
+class RevealFilm(private val parts: List<ReelMaker>) : Film() {
+    private val ends = parts.runningFold(0f) { t, p -> t + p.seconds / PACE }
+    override val seconds = ends.last()
+
+    @Synchronized
+    override fun draw(c: Canvas, t: Float) {
+        val i = parts.indices.lastOrNull { t >= ends[it] } ?: 0
+        parts[i].draw(c, (t - ends[i]) * PACE)
+    }
+
+    private companion object {
+        const val PACE = 1.7f
+    }
+}
+
 /** Mehrere fertige Fotos hintereinander, siehe [Show]. Alle sind schon hochkant 9:16 zugeschnitten. */
 class ShowFilm(private val photos: List<Bitmap>, hold: Float) : Film() {
     private val show = Show(photos.size, hold)

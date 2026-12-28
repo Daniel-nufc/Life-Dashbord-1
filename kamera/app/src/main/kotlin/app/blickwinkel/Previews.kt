@@ -28,10 +28,15 @@ object Previews {
 
     private fun folder(context: Context) = File(context.cacheDir, "schaetze").apply { mkdirs() }
 
+    /** Mit welchen Nummern Android seine Bilder gerade führt, einmal je Besuch gefragt. */
+    private var version: String? = null
+
+    private suspend fun numbers(context: Context) = version ?: withContext(Dispatchers.IO) { Gallery.version(context) }.orEmpty().also { version = it }
+
     /** Null, wenn es das Foto nicht mehr gibt. Hat man es im Editor inzwischen geändert, zeigt das Bild den neuen Stand. */
     suspend fun of(context: Context, t: Treasure): TreasureView? {
-        val e = if (Library.isImported(context, t.uri)) Library.edit(context, t.uri) else t.edit
-        val key = MessageDigest.getInstance("SHA-1").digest("${Gallery.version(context)} ${t.uri} ${e.encode()}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val e = if (Library.isImported(context, t.uri) && !Library.isPlain(context, t.uri)) Library.edit(context, t.uri) else t.edit
+        val key = MessageDigest.getInstance("SHA-1").digest("${numbers(context)} ${t.uri} ${e.encode()}".toByteArray()).joinToString("") { "%02x".format(it) }
         memory[key]?.let { return it }
         return hands.withPermit {
             val file = File(folder(context), key)
@@ -83,8 +88,10 @@ object Previews {
 
     /** Hält den Zwischenspeicher klein: Was am längsten niemand gesehen hat, geht zuerst. */
     suspend fun tidy(context: Context) = withContext(Dispatchers.IO) {
+        version = Gallery.version(context).orEmpty()
         var sum = 0L
-        folder(context).listFiles().orEmpty().sortedByDescending { it.lastModified() }.forEach { f ->
+        // Die Zeiten erst ablesen: Während des Sortierens ändern sie sich, wenn gerade jemand ein Bild ansieht
+        folder(context).listFiles().orEmpty().map { it to it.lastModified() }.sortedByDescending { it.second }.forEach { (f, _) ->
             sum += f.length()
             if (sum > MOST_BYTES) f.delete()
         }

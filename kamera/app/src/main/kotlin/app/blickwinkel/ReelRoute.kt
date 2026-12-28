@@ -120,35 +120,57 @@ fun rememberFilmWork(key: Any): FilmWork {
     return remember(key) { Errands.page("Video" to key) { FilmWork(context) } }
 }
 
-/** Ein Video aus mehreren Fotos, jedes mit seiner Bearbeitung und dem Ausschnitt, der hochkant am besten passt. */
+/** Wie die Fotos im gemeinsamen Video aufeinander folgen. */
+private enum class Pace(val title: String) { REVEAL("Aufdecken"), CALM("Ruhig"), QUICK("Zügig") }
+
+/**
+ * Ein Video aus mehreren Fotos, jedes mit seiner Bearbeitung und dem Ausschnitt, der hochkant am besten passt.
+ * [reveal]: Es sind Schätze, das Video zeigt erst das ganze alte Foto und dann, was darin steckt.
+ */
 @Composable
-internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, onBack: () -> Unit) {
+internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, reveal: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val work = rememberFilmWork(shots.map { it.uri to Library.edit(context, it.uri).encode() })
-    var quick by remember { mutableStateOf(false) }
+    var pace by remember { mutableStateOf(if (reveal) Pace.REVEAL else Pace.CALM) }
     var ready by remember { mutableIntStateOf(0) }
-    val photos by produceState<List<Bitmap>?>(null) {
+    /** Eins nach dem anderen zurechtlegen; geht eins nicht auf, ist die Seite zu Ende. */
+    suspend fun <T> each(side: Int, make: suspend (Darkroom, Edit) -> T): List<T>? {
+        ready = 0
+        var all: List<T>? = null
         val text = Errands.attempt {
-            val all = shots.map { s ->
-                val b = Darkroom.open(context, s.uri, 2600).render(Library.edit(context, s.uri).copy(stamp = false), border = false)
-                val f = fit(b, Film.WIDTH / Film.HEIGHT.toFloat())
-                withContext(Dispatchers.Default) { PhotoStore.cutOut(b, f, ShowFilm.PHOTO_WIDTH) }.also { ready++ }
-            }
-            value = all
+            all = shots.map { s -> make(Darkroom.open(context, s.uri, side), Library.edit(context, s.uri).copy(stamp = false)).also { ready++ } }
             null
         }
         if (text != null) {
             Toast.makeText(context, if (text == Errands.FAILED) "Eins dieser Fotos lässt sich nicht mehr öffnen." else text, Toast.LENGTH_LONG).show()
             onBack()
         }
+        return all
     }
-    val film = remember(photos, quick) { photos?.let { ShowFilm(it, if (quick) 1.1f else 2f) } }
+    // Beides zusammen wäre viel Speicher: Es liegt immer nur da, was die gewählte Art braucht
+    val photos by produceState<List<Bitmap>?>(null, pace == Pace.REVEAL) {
+        value = null
+        if (pace != Pace.REVEAL) value = each(2600) { room, e ->
+            val b = room.render(e, border = false)
+            val f = fit(b, Film.WIDTH / Film.HEIGHT.toFloat())
+            withContext(Dispatchers.Default) { PhotoStore.cutOut(b, f, ShowFilm.PHOTO_WIDTH) }
+        }
+    }
+    val parts by produceState<List<ReelMaker>?>(null, pace == Pace.REVEAL) {
+        value = null
+        // Hier bleibt jedes Foto ganz im Speicher, viele darum etwas kleiner
+        if (pace == Pace.REVEAL) value = each(if (shots.size > 5) 2000 else 2600) { room, e ->
+            val done = room.render(e, border = false)
+            val (whole, crop) = room.whole(e)
+            withContext(Dispatchers.Default) { ReelMaker(whole, done, crop) }
+        }
+    }
+    val film = remember(photos, parts, pace) { if (pace == Pace.REVEAL) parts?.let(::RevealFilm) else photos?.let { ShowFilm(it, if (pace == Pace.QUICK) 1.1f else 2f) } }
     FilmScreen(
         "Video aus ${shots.size} Fotos", film, 0.5f, if (film == null) "Ich lege die Fotos zurecht, ${minOf(ready + 1, shots.size)} von ${shots.size}" else "${film.seconds.roundToInt()} Sekunden, hochkant für Story oder Reel", work.part,
-        onSave = { film?.let { work.save(quick, it) } }, onShare = { film?.let { work.share(scope, quick, it, null) } }, onInstagram = { film?.let { work.share(scope, quick, it, "com.instagram.android") } }, onBack = onBack,
+        onSave = { film?.let { work.save(pace, it) } }, onShare = { film?.let { work.share(scope, pace, it, null) } }, onInstagram = { film?.let { work.share(scope, pace, it, "com.instagram.android") } }, onBack = onBack,
     ) {
-        Option("Ruhig", !quick) { if (work.part == null) quick = false }
-        Option("Zügig", quick) { if (work.part == null) quick = true }
+        Pace.entries.filter { it != Pace.REVEAL || reveal }.forEach { p -> Option(p.title, pace == p) { if (work.part == null) pace = p } }
     }
 }
