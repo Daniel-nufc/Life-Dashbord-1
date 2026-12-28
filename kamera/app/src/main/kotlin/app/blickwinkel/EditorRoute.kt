@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
@@ -46,8 +47,9 @@ import kotlinx.coroutines.withContext
 
 private enum class Extra { VIDEO, CAPTION, CAROUSEL, DOUBLE }
 
+/** [from]: Das Foto ist eben erst entstanden und zeigt sich zuerst als Abzug; das Wort steht dort auf dem Weg zurück. null = gleich in den Editor. */
 @Composable
-internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, onBack: () -> Unit) {
+internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, from: String? = null, load: suspend (Context, Uri, Int) -> Bitmap = { c, u, side -> PhotoStore.load(c, u, side) }, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val remover = rememberRemover { onBack() }
     val context = LocalContext.current
@@ -58,6 +60,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     fun change(e: Edit) { steps = steps.to(e, SystemClock.uptimeMillis()) }
     var doing by remember { mutableStateOf<Doing?>(null) }
     val imported = remember(uri) { Library.isImported(context, uri) }
+    var editing by rememberSaveable(uri) { mutableStateOf(from == null) }
     var isNew by remember(uri) { mutableStateOf(Library.isNew(context, uri)) }
     val tilt = remember(uri) { PhotoStore.tiltOf(context, uri) }
     val canStraighten = crooked(tilt)
@@ -70,8 +73,10 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     }
     val raw by produceState<Bitmap?>(null, uri) {
         value = try {
-            PhotoStore.load(context, uri, 1600)
+            load(context, uri, 1600)
         } catch (e: Exception) { // gelöscht oder Leseerlaubnis weg
+            // Schon weitergegangen, bevor es geladen war: Da fehlt nichts
+            if (e is CancellationException) throw e
             Toast.makeText(context, "Das Foto ist nicht mehr da.", Toast.LENGTH_LONG).show()
             onBack()
             null
@@ -186,9 +191,12 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var before by remember(uri) { mutableStateOf<Bitmap?>(null) }
     /** Wo im gezeigten Bild das Foto selbst liegt, denn drumherum kann ein Rahmen sein. */
     var inside by remember(uri) { mutableStateOf(Frame.FULL) }
+    /** Zu welcher Bearbeitung [shown] gehört. */
+    var shownAs by remember(uri) { mutableStateOf<Edit?>(null) }
+    var info by remember(uri) { mutableStateOf<PhotoStore.Info?>(null) }
     LaunchedEffect(raw, layers) {
         val r = raw ?: return@LaunchedEffect
-        val room = Darkroom(r, tilt, withContext(Dispatchers.IO) { PhotoStore.info(context, uri) }, layers = layers) { b, spots -> PatchStore.apply(context, uri, b, spots) }
+        val room = Darkroom(r, tilt, withContext(Dispatchers.IO) { PhotoStore.info(context, uri) }.also { info = it }, layers = layers) { b, spots -> PatchStore.apply(context, uri, b, spots) }
         // Beim Ziehen am Regler immer nur den neuesten Stand rechnen
         snapshotFlow { steps.now }.conflate().collect {
             // Erst beide rechnen, dann zusammen zeigen, sonst passen die Hälften kurz nicht zueinander
@@ -198,6 +206,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             shown = after
             before = plain
             inside = inner
+            shownAs = it
         }
     }
     // Jede Änderung merken; das Original bleibt unberührt
@@ -280,14 +289,49 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 
     var making by remember(uri) { mutableStateOf<Extra?>(null) }
     fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
-    ResultScreen(
+
+    // Der Abzug: Was zur Wahl steht, bleibt dort liegen, auch wenn der Editor danach neu rechnet
+    var reel by remember(uri) { mutableStateOf<List<Version>?>(null) }
+    var soft by remember(uri) { mutableStateOf<Version?>(null) }
+    var mine by remember(uri) { mutableStateOf<Version?>(null) }
+    var developed by remember(uri) { mutableStateOf(false) }
+    var played by rememberSaveable(uri) { mutableStateOf(false) }
+    if (from != null) {
+        LaunchedEffect(ready) {
+            val r = ready ?: return@LaunchedEffect
+            val p = pic ?: return@LaunchedEffect
+            if (reel != null) return@LaunchedEffect
+            val small = Bitmap.createScaledBitmap(p, 300, max(1, 300 * p.height / p.width), true)
+            reel = versionsOf(steps.now, r, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood) }
+        }
+        LaunchedEffect(reel, deep) {
+            val first = reel?.first()?.edit ?: return@LaunchedEffect
+            if (soft == null && placed == first.placed) soft = deep?.let { (p, image) -> Version("Tiefe", image, first.with(p)) }
+        }
+        LaunchedEffect(isNew, reel, shownAs, editing) {
+            val all = reel ?: return@LaunchedEffect
+            if (isNew || shownAs != steps.now) return@LaunchedEffect
+            developed = true
+            // Aus dem Editor zurück: Das Selbstgemachte bekommt einen eigenen Platz, sonst wäre es nach dem nächsten Tipp weg
+            if (!editing && (all + listOfNotNull(soft)).none { it.edit.same(steps.now) }) mine = shown?.let { Version("Deine", Bitmap.createScaledBitmap(it, 300, max(1, 300 * it.height / it.width), true), steps.now) }
+        }
+        BackHandler(editing) { editing = false }
+    }
+    if (!editing) RevealScreen(
+        shown, before, raw, before ?: placeholder ?: raw, reel?.let { it.take(2) + listOfNotNull(mine) + it.drop(2) + listOfNotNull(soft) }, edit,
+        raw?.let { storyOf(edit, it.width, it.height, tilt) }.orEmpty(), info?.let { takenText(it) }, developed, played, busy = doing != null || wiping,
+        RevealActions(
+            back = onBack, backTo = from.orEmpty(), delete = { remover.remove(listOf(Shot(uri, 0, imported))) }, save = ::save, instagram = { share(Doing.INSTAGRAM, "com.instagram.android") }, doing = doing,
+            edit = { editing = true }, pick = { change(it.edit) }, played = { played = true },
+        ),
+    ) else ResultScreen(
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
         // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier
         busy = doing != null || shown == null || wiping || isNew,
         note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Filter passt zu: ${it.title}" } },
         onEdit = ::change,
         actions = ResultActions(
-            back = onBack,
+            back = { if (from == null) onBack() else editing = false },
             save = ::save,
             share = { share(Doing.SHARE, null) },
             doing = doing,

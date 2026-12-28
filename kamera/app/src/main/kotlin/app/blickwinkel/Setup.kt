@@ -88,7 +88,7 @@ fun SettingsScreen(
         Column(Modifier.padding(vertical = 14.dp)) {
             Text("Nach dem Foto", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)
             OptionRow(Modifier.padding(top = 10.dp)) {
-                Option("Gleich bearbeiten", !onward) { onOnward(false) }
+                Option("Gleich ansehen", !onward) { onOnward(false) }
                 Option("Weiter fotografieren", onward) { onOnward(true) }
             }
         }

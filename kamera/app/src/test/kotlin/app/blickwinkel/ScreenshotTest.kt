@@ -802,6 +802,249 @@ class ScreenshotTest {
         assertEquals(edit, Edit.decode(edit.encode()))
     }
 
+    /** Ein echtes Foto statt der Farbflächen, damit man auf den Bildern etwas sieht. */
+    private fun scene() = runBlocking { Templates.builtIn(rule.activity).firstNotNullOf { Templates.photo(rule.activity, it) } }.let { Bitmap.createScaledBitmap(it, 900, 1200, true) }
+
+    private class Reveal(val shown: Bitmap, val before: Bitmap, val raw: Bitmap, val versions: List<Version>, val room: Darkroom, val tilt: Tilt)
+
+    private fun reveal(raw: Bitmap = scene()): Reveal = runBlocking {
+        val tilt = Tilt(2.4f, 0f, 0.541f, 0.721f)
+        val room = Darkroom(raw, tilt, info)
+        val small = Bitmap.createScaledBitmap(raw, 300, 300 * raw.height / raw.width, true)
+        val ready = looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.3f, if (i % 2 == 0) 1f else 1.4f, Mood.SKY) }
+            .map { it to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(it)), it.look, it.amount, mood = it.mood) }
+        val now = Edit().lookOf(ready.first().first)
+        val versions = versionsOf(now, ready, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood) }
+        Reveal(room.render(now), room.before(now), raw, versions, room, tilt)
+    }
+
+    @Test
+    fun abzug() {
+        rule.mainClock.autoAdvance = false
+        val r = reveal()
+        val first = r.versions[2]
+        assertEquals("Auto steht immer ganz vorn", listOf("Auto", "Original", "Leuchtend"), r.versions.take(3).map { it.title })
+        assertEquals("Auto behält den Ausschnitt vom Fotografieren", null, r.versions[0].edit.format)
+        var edit by mutableStateOf(first.edit)
+        var shown by mutableStateOf(r.shown)
+        var before by mutableStateOf(r.before)
+        var developed by mutableStateOf(false)
+        var saved = 0
+        var deleted = 0
+        rule.show {
+            RevealScreen(
+                shown.takeIf { developed }, before.takeIf { developed }, r.raw, r.raw, r.versions.takeIf { developed }, edit, storyOf(edit, 900, 1200, r.tilt), takenText(info, "Galaxy S25"), developed, false, false,
+                RevealActions(save = { saved++ }, delete = { deleted++ }, pick = { v -> edit = v.edit; runBlocking { shown = r.room.render(v.edit); before = r.room.before(v.edit) } }), still = false,
+            )
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Dein Foto wird entwickelt …").assertExists()
+        rule.onNodeWithText("Speichern").performClick()
+        assertEquals("Erst speichern, wenn das Bild fertig ist", 0, saved)
+        shot("100_abzug_wartet")
+        developed = true
+        rule.mainClock.advanceTimeBy(300)
+        shot("101_abzug_entwickelt_sich")
+        rule.mainClock.advanceTimeBy(1200)
+        shot("102_abzug_fertig")
+        rule.onNodeWithText("Gerade gerückt · Leuchtend").assertExists()
+        rule.onNodeWithText("Galaxy S25 · 21. September 2026").assertExists()
+        rule.onNodeWithText("Halten zeigt das Original").assertExists()
+        rule.mainClock.advanceTimeBy(5000)
+        rule.onNodeWithText("Halten zeigt das Original").assertDoesNotExist()
+        fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().boundsInRoot.left
+        assertTrue(left("Auto") < left("Original") && left("Original") < left("Leuchtend"))
+        // Finger drauf: das unberührte Foto. Loslassen: wieder das fertige
+        rule.onNodeWithContentDescription("Dein Foto").performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(400)
+        rule.onNodeWithContentDescription("Original").assertExists()
+        rule.onNodeWithText("Gerade gerückt · Leuchtend").assertDoesNotExist()
+        shot("103_abzug_original")
+        rule.onNodeWithContentDescription("Original").performTouchInput { up() }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(100)
+        // Wischen blättert, das Original wird dabei übersprungen
+        fun swipe(by: Float) {
+            rule.onNodeWithContentDescription("Dein Foto").performTouchInput { down(center); moveBy(Offset(by / 3, 0f)); moveBy(Offset(by / 3, 0f)); moveBy(Offset(by / 3, 0f)); up() }
+            rule.waitForIdle()
+            rule.mainClock.advanceTimeBy(100)
+        }
+        swipe(500f)
+        assertEquals(r.versions[0].edit, edit)
+        swipe(500f)
+        assertEquals("vor Auto kommt nichts", r.versions[0].edit, edit)
+        swipe(-500f)
+        assertEquals(first.edit, edit)
+        rule.onNodeWithText("Kino").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(Look.KINO to Format.POST, edit.look to edit.format)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Gerade gerückt · Zugeschnitten · Kino").assertExists()
+        shot("104_abzug_kino")
+        rule.onNodeWithText("Original").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(100)
+        rule.onNodeWithText("Genau so, wie es aufgenommen wurde").assertExists()
+        rule.onNodeWithText("Auto").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(100)
+        rule.onNodeWithText("Gerade gerückt · Farben automatisch").assertExists()
+        rule.onNodeWithText("Speichern").performClick()
+        assertEquals(1, saved)
+        rule.onNodeWithText("Löschen").performClick()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Behalten").performClick()
+        assertEquals("Löschen fragt erst nach", 0, deleted)
+    }
+
+    private fun abzugAt(name: String, scale: Float = 1f, raw: Bitmap = scene()) {
+        val r = reveal(raw)
+        var saved = 0
+        rule.show {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
+                RevealScreen(r.shown, r.before, r.raw, r.before, r.versions, r.versions[2].edit, storyOf(r.versions[2].edit, raw.width, raw.height, r.tilt), takenText(info, "Galaxy S25"), true, true, false, RevealActions(save = { saved++ }))
+            }
+        }
+        rule.waitForIdle()
+        for (word in listOf("Zur Kamera", "Löschen", "Bearbeiten", "Speichern", "Instagram")) {
+            val all = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(all) }
+            all.single().let { t -> assertTrue("$word ist abgeschnitten", t.lineCount == 1 && t.getLineEnd(0) == word.length && t.size.width >= t.multiParagraph.intrinsics.maxIntrinsicWidth - 1) }
+        }
+        // Das Foto bleibt die Hauptsache, und die Knöpfe liegen ganz auf dem Bildschirm
+        val page = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val print = rule.onNodeWithContentDescription("Dein Foto").fetchSemanticsNode().boundsInRoot
+        val button = rule.onNodeWithText("Speichern").fetchSemanticsNode().boundsInRoot
+        shot(name)
+        assertTrue("$button in $page", button.bottom <= page.bottom && button.top >= 0)
+        assertTrue("Abzug zu klein: $print in $page", print.height > page.height * 0.42f)
+        rule.onNodeWithText("Speichern").performClick()
+        assertEquals(1, saved)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h740dp-xxhdpi")
+    fun abzugKleinesHandy() = abzugAt("105_abzug_klein")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h740dp-xxhdpi")
+    fun abzugGrosseSchrift() = abzugAt("106_abzug_grosse_schrift", 1.3f)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w740dp-h360dp-land-xxhdpi")
+    fun abzugHandyQuer() = abzugAt("107_abzug_handy_quer", 1.3f)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w800dp-h1280dp-xhdpi")
+    fun abzugTablet() = abzugAt("108_abzug_tablet")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun abzugTabletQuer() = abzugAt("109_abzug_tablet_quer")
+
+    @Test
+    fun abzugQuerformat() = abzugWide()
+
+    private fun abzugWide() {
+        val wide = scene().let { Bitmap.createBitmap(it, 0, 300, 900, 600) }
+        val r = reveal(wide)
+        // Ohne System-Animationen liegt das Foto sofort fertig da
+        rule.mainClock.autoAdvance = false
+        rule.show { RevealScreen(r.shown, r.before, wide, null, r.versions, r.versions[0].edit, "Farben automatisch", null, true, false, false, RevealActions(), still = true) }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("Halten zeigt das Original").assertExists()
+        shot("110_abzug_querformat")
+    }
+
+    /** Vom Auslösen bis in den Editor und zurück, mit der echten Rechnung und einem nachgemachten Vorschlag. */
+    @Test
+    fun abzugVonAnfangBisEnde() {
+        val c = rule.activity
+        val picture = scene()
+        val file = File(c.cacheDir, "Blickwinkel_20261228_120000.jpg").also { f -> f.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(android.provider.MediaStore.AUTHORITY, FakeGallery().apply {
+            attachInfo(c, android.content.pm.ProviderInfo().apply { authority = android.provider.MediaStore.AUTHORITY })
+            for (i in 501L..502L) items += FakeGallery.Item(i, file, "Pictures/Blickwinkel/", 0)
+        })
+        fun uri(i: Int) = android.net.Uri.parse("content://media/external/images/media/$i")
+        PhotoStore.rememberTilt(c, uri(501), Tilt(3f, 0f, 0.541f, 0.721f))
+        val asked = mutableListOf<Format>()
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var from by mutableStateOf<String?>("Zur Kamera")
+        var at by mutableStateOf(uri(501))
+        var left = 0
+        rule.show {
+            androidx.compose.runtime.key(at) {
+                ResultRoute(
+                    at, photo, { _, f -> asked += f; go.await(); looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, f, 0f, 0f, if (i % 2 == 0) 1f else 1.4f, Mood.SKY) } },
+                    { null }, { _, _, _ -> null }, { _, _ -> null }, { _, _ -> null }, { emptyList() }, from, { _, _, _ -> picture },
+                ) { left++ }
+            }
+        }
+        until { asked.isNotEmpty() }
+        rule.onNodeWithText("Dein Foto wird entwickelt …").assertExists()
+        rule.onNodeWithText("Bearbeiten").assertIsNotEnabled()
+        go.complete(Unit)
+        fun there(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty()
+        until { there("Gerade gerückt · Leuchtend") }
+        assertEquals("nur einmal gerechnet", 1, asked.size)
+        assertEquals(Look.LEUCHTEND, Library.edit(c, uri(501)).look)
+        assertFalse(Library.isNew(c, uri(501)))
+        rule.onNodeWithText("Kino").performSemanticsAction(SemanticsActions.OnClick)
+        until { Library.edit(c, uri(501)).look == Look.KINO }
+        // In den Editor, dort etwas ändern und mit „Zurück“ wieder hierher
+        rule.onNodeWithText("Bearbeiten").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Regler").assertExists()
+        rule.onNodeWithText("Bearbeiten").assertDoesNotExist()
+        rule.onNodeWithText("Rahmen").performClick()
+        rule.onNodeWithText("Papier").performClick()
+        until { Library.edit(c, uri(501)).border == Border.PAPER }
+        repeat(20) { Thread.sleep(50); rule.waitForIdle() }
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        until { there("Deine") }
+        assertEquals("noch nicht zur Kamera", 0, left)
+        rule.onNodeWithText("Regler").assertDoesNotExist()
+        rule.onNodeWithText("Gerade gerückt · Zugeschnitten · Kino · Angepasst").assertExists()
+        shot("111_abzug_eigene_fassung")
+        // Auto führt zurück an den Anfang, das Selbstgemachte bleibt daneben liegen
+        rule.onNodeWithText("Auto").performClick()
+        until { Library.edit(c, uri(501)).look == Look.AUTO }
+        assertEquals(Border.NONE, Library.edit(c, uri(501)).border)
+        rule.onNodeWithText("Deine").performClick()
+        until { Library.edit(c, uri(501)).border == Border.PAPER }
+        rule.onNodeWithText("Bearbeiten").performClick()
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        rule.onNodeWithText("Bearbeiten").assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertEquals(1, left) }
+        // Aus der Bibliothek geöffnet geht es wie immer gleich in den Editor, und „Zurück“ ganz hinaus
+        from = null
+        at = uri(502)
+        rule.waitForIdle()
+        rule.onNodeWithText("Regler").assertExists()
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        rule.runOnIdle { assertEquals(2, left) }
+    }
+
+    @Test
+    fun `Der Satz unter dem Abzug stimmt`() {
+        val tilted = Tilt(3f, 10f, 0.541f, 0.721f)
+        fun say(e: Edit, t: Tilt? = tilted) = storyOf(e, 900, 1200, t)
+        assertEquals("Gerade gerückt · Farben automatisch", say(Edit()))
+        assertEquals("Gerade gehalten: nichts zu rücken", "Farben automatisch", say(Edit(), Tilt(0.05f, 0f, 0.541f, 0.721f)))
+        assertEquals("Lage unbekannt", "Farben automatisch", say(Edit(), null))
+        assertEquals("Mit Absicht schräg gehalten bleibt schräg", "Farben automatisch", say(Edit(), Tilt(40f, 0f, 0.541f, 0.721f)))
+        assertEquals("Gold", say(Edit(look = Look.GOLD, straight = false)))
+        assertEquals("Gerade gerückt · Linien senkrecht · Gold", say(Edit(look = Look.GOLD, upright = 10f)))
+        assertEquals("Zugeschnitten · Gold", say(Edit(look = Look.GOLD, format = Format.POST), null))
+        assertEquals("3:4 ist schon das ganze Foto", "Gold", say(Edit(look = Look.GOLD, format = Format.CLASSIC), null))
+        assertEquals("Genau so, wie es aufgenommen wurde", say(Edit(look = Look.ORIGINAL, straight = false)))
+        assertNull(takenText(PhotoStore.Info("", Date())))
+    }
+
     @Test
     fun aufrichtenNurAufWunsch() {
         val room = Darkroom(photo, Tilt(0f, 10f, 0.541f, 0.721f), info)

@@ -185,6 +185,9 @@ private fun Root(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
 }
 
+/** Ein geöffnetes Foto. [fresh]: eben erst entstanden, dann zeigt es sich zuerst als Abzug statt im Editor. */
+private class Opened(val uri: Uri, val fresh: Boolean = false)
+
 /** Seiten, die über der Kamera aufgehen. */
 private enum class Page { SETTINGS, HELP, LICENSES, LIGHT }
 
@@ -195,7 +198,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     val androidView = LocalView.current
     val scope = rememberCoroutineScope()
     val engine = remember { CameraEngine(context.applicationContext, scope) }
-    var open by remember { mutableStateOf<Uri?>(null) }
+    var open by remember { mutableStateOf<Opened?>(null) }
     // Hier gemerkt, damit man nach dem Ansehen eines Fundes wieder bei den Schätzen landet
     var digging by remember { mutableStateOf(false) }
     // Genauso bei den besten Momenten aus einem Video. Übersteht auch, dass Android die App beim Filmen aufräumt
@@ -256,7 +259,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var counting by remember { mutableStateOf<Job?>(null) }
     fun take() {
         // Die Bestätigung in der Hand nur, wenn wirklich eins entsteht
-        if (engine.shoot { if (onward) engine.restart() else open = it }) androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        if (engine.shoot { if (onward) engine.restart() else open = Opened(it, fresh = true) }) androidView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
     fun stopCounting() {
         counting?.cancel()
@@ -397,7 +400,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             }
             if (all.size < s.images.size) Toast.makeText(context, if (s.images.size == 1) "Das Bild ließ sich nicht öffnen." else "Nicht alle Bilder ließen sich öffnen.", Toast.LENGTH_LONG).show()
             arrivals++
-            if (all.size == 1) open = all[0]
+            if (all.size == 1) open = Opened(all[0])
         } else {
             filming = false
             digging = false
@@ -419,9 +422,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
     LaunchedEffect(engine) { engine.changeNight(prefs.getBoolean("night", false)) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
-    val uri = open
-    if (uri != null) {
-        ResultRoute(uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders) {
+    val opened = open
+    if (opened != null) {
+        ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück") {
             open = null
             // Vielleicht wurde das Foto gerade gelöscht
             scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
@@ -438,7 +441,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 scope.launch {
                     try {
                         // Das beste gleich zum Bearbeiten öffnen, die anderen liegen unter „Fotos“
-                        open = engine.keepPicks(chosen).firstOrNull()
+                        open = engine.keepPicks(chosen).firstOrNull()?.let { Opened(it, fresh = true) }
                         if (chosen.size > 1) Toast.makeText(context, if (chosen.size == 2) "Das andere findest du unter „Fotos“" else "Die anderen findest du unter „Fotos“", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) {
                         Toast.makeText(context, "Speichern hat nicht geklappt. Ist noch Platz auf dem Handy?", Toast.LENGTH_LONG).show()
@@ -458,7 +461,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             // Aus dem Video kennt niemand die Lage des Handys
             PhotoStore.learnTilt(context, it)
             long = false
-            open = it
+            open = Opened(it, fresh = true)
         }) { long = false }
         return
     }
@@ -467,7 +470,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         MotionRoute(onDone = {
             PhotoStore.learnTilt(context, it)
             moves = false
-            open = it
+            open = Opened(it, fresh = true)
         }) { moves = false }
         return
     }
@@ -524,11 +527,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        if (digging) TreasuresRoute(engine::glance, engine::treasure, { open = it }) { digging = false }
-        else if (filming) MomentsRoute(hunt, { open = it }) { filming = false }
+        if (digging) TreasuresRoute(engine::glance, engine::treasure, { open = Opened(it) }) { digging = false }
+        else if (filming) MomentsRoute(hunt, { open = Opened(it, fresh = true) }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
-        else if (tasks) MissionsRoute(missions, { open = it }, { tasks = false; go(Place.CAMERA) }) { tasks = false }
-        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = it }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go, { moves = true }, { living = true }) { short = true } }
+        else if (tasks) MissionsRoute(missions, { open = Opened(it) }, { tasks = false; go(Place.CAMERA) }) { tasks = false }
+        else key(arrivals) { LibraryRoute(engine::piece, engine::fit, engine::layers, shared?.edit == true, { open = Opened(it) }, { digging = true }, { filming = true }, { trips = true }, missions, { tasks = true }, ::go, { moves = true }, { living = true }) { short = true } }
         return
     }
 
@@ -596,7 +599,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 timer = { timer = it; prefs.edit().putInt("timer", it).apply() },
                 long = { long = true },
                 moves = { moves = true },
-                last = { engine.lastPhoto?.let { open = it } ?: go(Place.PHOTOS) },
+                // Mit „Weiter fotografieren“ hat man es noch gar nicht fertig gesehen
+                last = { engine.lastPhoto?.let { open = Opened(it, fresh = Library.isNew(context, it) && !Library.isImported(context, it)) } ?: go(Place.PHOTOS) },
             )
         },
     ) {
