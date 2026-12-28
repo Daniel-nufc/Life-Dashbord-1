@@ -22,6 +22,7 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.FocusMeteringAction
@@ -247,6 +248,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var autoIso = 100
     @Volatile
     private var autoTime = 10_000_000L
+    /** Zoom, mit dem die Kamera gerade wirklich aufnimmt. */
+    @Volatile
+    private var realZoom = 0f
+    /** Ab welchem Zoom welche Linse übernimmt. */
+    private var steps = STEPS
+    /** Darf die Suche von selbst zum Ultraweit wechseln? Ohne schaut sie nur bei „Weite“ hindurch. */
+    var ultra = false
 
     /** Vorbild, das über der Kamera liegt; null = normal suchen. */
     var template by mutableStateOf<Template?>(null)
@@ -450,12 +458,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     message = "RAW klappt mit dieser Kamera nicht. Ich nehme normale Fotos auf."
                 }
                 guide.lens = lensOf(cam)
+                steps = stepsOf(cam)
                 limits = limitsOf(cam, rawPossible)
                 zoomRange = 1f..1f
                 cam.cameraInfo.zoomState.observe(owner) { z ->
                     if (camera === cam && z != null && z.maxZoomRatio > z.minZoomRatio) zoomRange = z.minZoomRatio..z.maxZoomRatio
                 }
                 sentZoom = 0f
+                if (guide.baseZoom == 1f && guide.phase == Phase.IDLE) guide.reset(SystemClock.uptimeMillis(), home)
                 sentEv = null
                 applyManual()
                 sendExposure(pro.ev ?: guard.ev)
@@ -600,7 +610,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (capturing || session != null) return false
         front = !front
         pro = Pro()
-        zoomTo(1f)
+        zoomTo(home)
         // Bis die neue Kamera läuft, sucht und fotografiert die alte nicht mehr
         wantFrame.set(false)
         camera = null
@@ -619,6 +629,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { autoIso = it }
                     result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { autoTime = it }
                 }
+                result.get(CaptureResult.CONTROL_ZOOM_RATIO)?.let { realZoom = it }
                 val state = result.get(CaptureResult.CONTROL_AE_STATE)
                 adjusting = state == CaptureResult.CONTROL_AE_STATE_SEARCHING || state == CaptureResult.CONTROL_AE_STATE_PRECAPTURE
             }
@@ -634,6 +645,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val long = minOf(maxOf(size.width, size.height), minOf(size.width, size.height) * 4 / 3)
         Lens(long * 3 / 4 / 2 / focal, long / 2 / focal)
     }.getOrNull()?.takeIf { it.tanX in 0.4f..0.75f } ?: Lens.DEFAULT
+
+    /** Brennweite durch Sensorgröße jeder Linse, verglichen mit der Hauptkamera: So viel Zoom hat sie von sich aus. */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun stepsOf(cam: Camera): List<Float> = runCatching {
+        fun reach(i: CameraInfo) = Camera2CameraInfo.from(i).let { c ->
+            c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first() / c.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!.let { maxOf(it.width, it.height) }
+        }
+        val main = reach(cam.cameraInfo)
+        cam.cameraInfo.physicalCameraInfos.map { reach(it) / main }.filter { it > 1.5f }
+    }.getOrDefault(emptyList()).let { (it + STEPS).sorted() }
 
     /** Einmal pro Bildschirmbild. */
     fun frame() {
@@ -656,7 +677,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Nach der Zoomfahrt schaut eine andere Linse: auf das Motiv (nicht auf ein Blatt davor) neu scharfstellen
         if (view.phase == Phase.READY && before != Phase.READY) heart.let { h -> focus(h?.first ?: 0.5f, h?.second ?: 0.5f) }
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
-            if (widened) guide.reset(now, 1f)
+            if (widened) guide.reset(now, home)
             clearTarget()
         }
         if (view.zoom != sentZoom) {
@@ -805,7 +826,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         match = null
         searchId++
         guide.forget()
-        val zoom = if (widened) 1f else guide.baseZoom
+        val zoom = if (widened) home else guide.baseZoom
         clearTarget()
         guide.reset(SystemClock.uptimeMillis(), zoom)
     }
@@ -860,7 +881,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Beim Fotografieren ohne Helfer steht das Bild: keine Suche, kein Zoom, keine Schärfe auf einen festen Punkt
         searchId++
         wantFrame.set(false)
-        guide.reset(SystemClock.uptimeMillis(), if (widened) 1f else guide.baseZoom)
+        guide.reset(SystemClock.uptimeMillis(), if (widened) home else guide.baseZoom)
         clearTarget()
         val s = make()
         session = s
@@ -993,8 +1014,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             s.saved ?: PhotoStore.publish(context, s.file, "Blickwinkel_${name}_${i + 1}").also { uri ->
                 s.saved = uri
                 withContext(Dispatchers.IO) { s.file.delete() }
-                s.tilt?.let { PhotoStore.rememberTilt(context, uri, it) }
-                if (s.format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = s.format))
+                PhotoStore.place(context, uri, s.tilt?.copy(room = 1f), s.format)
                 s.template?.let { Library.saveTemplate(context, uri, it, s.flip) }
             }
         }
@@ -1089,7 +1109,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return
         }
         val f = all.only(fresh)
-        val wide = zoomRange.start
+        // Ultraweit sieht nach Weitwinkel aus und lässt Häuser kippen: nur auf Wunsch. Sonst geht es höchstens zurück auf 1x
+        val wide = if (ultra || wish == Wish.WIDE) zoomRange.start else home
         tour?.let { t ->
             if (f.granted) t.add(f, f.best, f.best.name ?: motifText(f.best.motif))
             tourView = TourView(t.seen, t.names)
@@ -1097,7 +1118,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return
         }
         // Das Motiv passt nicht ganz ins Bild oder es gibt nur Umgebung: mit dem Ultraweit noch mal schauen. Wer selbst herangezoomt hat, meint genau das hier
-        if (!widened && f.zoom > wide * 1.1f && (f.granted && f.best.cutOff && wish != Wish.DETAIL || (wish == Wish.WIDE || wish == Wish.ALL && f.best.wantsWide) && canWiden(f.zoom))) {
+        if (!widened && f.zoom > wide * 1.1f && (f.granted && f.best.cutOff && wish != Wish.DETAIL || (wish == Wish.WIDE || ultra && wish == Wish.ALL && f.best.wantsWide) && canWiden(f.zoom))) {
             widened = true
             near = f
             guide.lookWider(now, wide)
@@ -1130,11 +1151,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         offer(best, first)
     }
 
-    private fun canWiden(zoom: Float) = !front && zoom > zoomRange.start * 1.1f && zoom < 1.05f
+    private fun canWiden(zoom: Float) = !front && zoom > zoomRange.start * 1.1f && zoom < HOME * 1.05f
 
     /** Kein Motiv im normalen Blick: Der zweite Blick kommt sicher. Also schon jetzt umschalten, während die Vorschläge aus dem ersten noch entstehen. */
     private fun goEarly(id: Int, zoom: Float) {
-        if (id != searchId || guide.phase != Phase.SEARCHING || widened || tour != null || wish == Wish.DETAIL || wish == Wish.LIFE || !canWiden(zoom)) return
+        if (id != searchId || guide.phase != Phase.SEARCHING || widened || tour != null || wish == Wish.DETAIL || wish == Wish.LIFE || !ultra && wish != Wish.WIDE || !canWiden(zoom)) return
         early = id
         widened = true
         guide.lookWider(SystemClock.uptimeMillis(), zoomRange.start)
@@ -1157,7 +1178,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         near = null
         if (!widened) return
         widened = false
-        guide.reset(now, 1f)
+        guide.reset(now, home)
     }
 
     /** Das Ultraweit hat nichts Besseres gezeigt: zurück zum Fund aus dem normalen Blick, falls es einen gibt. */
@@ -1224,7 +1245,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         useTemplate(null)
         searchId++
         guide.forget()
-        guide.reset(SystemClock.uptimeMillis(), 1f)
+        guide.reset(SystemClock.uptimeMillis(), home)
         clearTarget()
         tour = Tour()
         tourView = TourView(0, emptyList())
@@ -1316,7 +1337,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             suggestionPose?.let { r -> suggestions.forEach { guide.reject(it, r, suggestionZoom, now) } }
             guide.reject(motif, now)
         }
-        val zoom = if (widened) 1f else guide.baseZoom
+        val zoom = if (widened) home else guide.baseZoom
         clearTarget()
         insisted = true
         guide.reset(now, zoom)
@@ -1343,12 +1364,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         guide.auto = on
         if (on || guide.phase == Phase.READY) return
         searchId++
-        val zoom = if (widened) 1f else guide.baseZoom
+        val zoom = if (widened) home else guide.baseZoom
         clearTarget()
         guide.reset(SystemClock.uptimeMillis(), zoom)
     }
 
-    fun zoomTo(ratio: Float) {
+    /** Der normale Blick. Hinten einen Hauch enger als die ganze Linse: Aus dem Rest entsteht beim Auslösen die Reserve fürs Aufrichten. */
+    private val home get() = if (front) 1f else HOME
+
+    fun zoomTo(wanted: Float) {
+        val ratio = if (wanted == 1f) home else wanted
         searchId++
         guide.reset(SystemClock.uptimeMillis(), ratio.coerceIn(zoomRange))
         clearTarget()
@@ -1358,7 +1383,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun restart() {
         searchId++
         frozen = null
-        guide.reset(SystemClock.uptimeMillis(), if (widened) 1f else guide.baseZoom)
+        guide.reset(SystemClock.uptimeMillis(), if (widened) home else guide.baseZoom)
         clearTarget()
     }
 
@@ -1604,6 +1629,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Tiere und Kinder warten nicht, bis der Zoom sich gerührt hat. */
+    private fun moving() = wish == Wish.LIFE || motif == Motif.ANIMAL
+
     /** Quer gehaltenes Handy: Foto auch quer speichern. Liefert die Vierteldrehungen. */
     private fun turnTo(cap: ImageCapture, r: FloatArray?): Int {
         val turns = r?.takeIf { pose.displayRotation == Surface.ROTATION_0 }?.let(Tilt::quarterTurns)?.takeIf { it != 2 } ?: 0
@@ -1637,8 +1665,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         gathering = dark
         // Am Ziel füllt der Vorschlag das Bild, dann liegt das Motiv genau hier
         val spot = heart?.takeIf { view.phase == Phase.READY }
+        // Fürs Geraderücken ein kleines Stück weiter aufnehmen, als der Sucher zeigt. Dann geht dabei nichts verloren
+        val wider = if (dark || moving()) zoom else r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { stepBack(zoom, it.cost, steps, zoomRange.start) } ?: zoom
         fun finish() {
             if (shot != shotId) return
+            if (wider != zoom) camera?.cameraControl?.setZoomRatio(zoom)
             capturing = false
             gathering = false
         }
@@ -1666,11 +1697,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             else -> "Vorschlag ${suggestionIndex + 1}, ${motifName ?: motif}, " + if (view.phase == Phase.READY) "getroffen" else "unterwegs"
         }
 
-        fun done(uri: Uri, r: FloatArray?) {
+        suspend fun done(uri: Uri, r: FloatArray?) {
+            // Solange das Bild noch im Sucher steht, richtet es die App schon auf
+            PhotoStore.place(context, uri, r?.let { Tilt.of(it, lens, wider, turns) }?.copy(room = wider / zoom), format)
             val current = shot == shotId
             finish()
-            r?.let { Tilt.of(it, lens, zoom, turns) }?.let { PhotoStore.rememberTilt(context, uri, it) }
-            if (format != Format.CLASSIC) Library.saveEdit(context, uri, Edit(format = format))
             template?.let { Library.saveTemplate(context, uri, it.id, flipped) }
             taken?.let { Likes.learn(context, it, seen) }
             r?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
@@ -1690,9 +1721,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         scope.launch(Dispatchers.Main) {
             settleLight()
+            if (wider != zoom) {
+                camera?.cameraControl?.setZoomRatio(wider)
+                withTimeoutOrNull(STEP_BACK_MS) { while (abs(realZoom / wider - 1) > 0.01f) delay(15) }
+            }
             if (shot != shotId) return@launch
             if (pro.raw) {
-                shootRaw(cap, name, meta, r, ::done, ::failed)
+                shootRaw(cap, name, meta, r, { uri, p -> scope.launch(Dispatchers.Main) { done(uri, p) } }, ::failed)
                 return@launch
             }
             try {
@@ -1704,7 +1739,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     delay(NIGHT_SETTLE_MS)
                 } else cap
                 if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
-                val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, zoom, r)
+                val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, wider, r)
                 if (shot == shotId) gathering = false
                 done(PhotoStore.publish(context, file, name), pose)
             } catch (e: CancellationException) {
@@ -1923,6 +1958,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         /** Darüber wird auch das Teleobjektiv matschig. */
         const val MAX_SHARP = 8f
         const val MAX_SETTLE_MS = 700L
+        /** Länger soll man auf das Foto nicht warten; der Zoom gilt dann trotzdem schon. */
+        const val STEP_BACK_MS = 350L
+        /** Galaxy S25: Hauptkamera und dreifaches Tele. */
+        val STEPS = listOf(1f, 3f)
+        /** Reicht, um einen Blick von 7 Grad nach oben ganz aufzurichten. Weitwinkel wirkt es damit auch weniger. */
+        const val HOME = 1.1f
         const val SHOT_TIMEOUT_MS = 8000L
 
         /** So groß sind die kleinen Bilder der Vorschläge, auch auf einem scharfen Bildschirm noch genau genug. */
@@ -1957,3 +1998,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val UPRIGHT = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)
     }
 }
+
+/**
+ * Mit welchem Zoom aufgenommen wird, damit beim Geraderücken ([cost]: so viel bleibt übrig) nichts vom Sucherbild verloren geht.
+ * Nie so weit, dass eine andere Linse übernimmt ([steps]): Die sähe anders aus.
+ */
+internal fun stepBack(zoom: Float, cost: Float, steps: List<Float>, least: Float): Float {
+    // Bei genau 1x schaut sicher die Hauptkamera, beim Tele ist die Grenze nicht so genau bekannt
+    val floor = steps.lastOrNull { it <= zoom * 1.005f }?.let { if (it == 1f) it else it * 1.01f } ?: least
+    val wider = maxOf(zoom * cost.coerceIn(MIN_ROOM, 1f), floor)
+    return if (wider < zoom * 0.99f) wider else zoom
+}
+
+private const val MIN_ROOM = 0.8f

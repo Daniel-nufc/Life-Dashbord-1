@@ -416,7 +416,10 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     LaunchedEffect(engine.template) { if (engine.template == null) ghost = null }
     LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
     LaunchedEffect(engine) { engine.recover(); Library.sweep(context) }
-    LaunchedEffect(engine) { if (!prefs.getBoolean("auto", true)) engine.changeAuto(false) }
+    LaunchedEffect(engine) {
+        engine.ultra = prefs.getBoolean("ultra", false)
+        if (!prefs.getBoolean("auto", true)) engine.changeAuto(false)
+    }
     LaunchedEffect(engine) { engine.changeNight(prefs.getBoolean("night", false)) }
     LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
     val uri = open
@@ -487,9 +490,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             val journal = remember { Journal(context) }
             var reach by remember { mutableStateOf(Likes.reach(context)) }
             var habit by remember { mutableStateOf(Likes.habit(context)) }
+            var ultra by remember { mutableStateOf(engine.ultra) }
             SettingsScreen(
                 engine.auto, ::changeAuto, grid, ::changeGrid, onward, { onward = it; prefs.edit().putBoolean("onward", it).apply() }, versionOf(context), remember { journal.summary() },
                 reach, { reach = it; Likes.set(context, it) }, habit, { Likes.forget(context); habit = Likes.habit(context) },
+                ultra, { ultra = it; engine.ultra = it; prefs.edit().putBoolean("ultra", it).apply() },
                 onButton = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } },
                 onHelp = { page = Page.HELP },
                 onReport = {

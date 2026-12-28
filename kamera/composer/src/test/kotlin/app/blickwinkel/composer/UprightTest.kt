@@ -68,4 +68,15 @@ class UprightTest {
         }
         assertNull(Upright.tilt(house(0f, 0f)))
     }
+
+    @Test
+    fun `sieht am eigenen Foto, ob Haeuser kippen`() {
+        // Der Sensor liegt ein Stück daneben, das Bild weiß es genauer
+        val t = assertNotNull(Upright.lines(house(1f, 9f), Tilt(0.2f, 8f, tan * 0.75f, tan)))
+        assertEquals(1f, t.roll, 0.35f)
+        assertEquals(9f, assertNotNull(t.lean), 1.2f)
+        assertNull(Upright.lines(house(0f, 0f), Tilt(0f, 0.5f, tan * 0.75f, tan)), "gerade gehalten")
+        assertNull(Upright.lines(house(0f, 0f), Tilt(0f, 9f, tan * 0.75f, tan)), "der Sensor irrt, im Bild kippt nichts")
+        assertNull(Upright.lines(RgbImage(600, 800, IntArray(600 * 800) { 0xFF88AACC.toInt() }), Tilt(0f, 9f, tan * 0.75f, tan)), "nur Himmel")
+    }
 }

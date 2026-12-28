@@ -122,4 +122,39 @@ class LevelTest {
             assertEquals(l.corners[2 * i + 1], v, 0.001f)
         }
     }
+
+    @Test
+    fun `mit Reserve bleibt genau das Sucherbild uebrig`() {
+        val seen = Tilt(2f, 10f, 0.36f, 0.48f)
+        // So viel weiter fotografiert, wie das Geraderücken kostet
+        val k = seen.cost
+        val t = seen.copy(tanX = seen.tanX / k, tanY = seen.tanY / k, room = k)
+        assertEquals(k, assertNotNull(Leveling.of(t.wanted(straight = true, upright = t.lean))).scale, 0.012f)
+        // Auch ohne Aufrichten kommt die Reserve wieder weg, und zwar mittig
+        val flat = assertNotNull(Leveling.of(t.copy(roll = 0f).wanted(straight = true, upright = 0f)))
+        assertEquals(k, flat.scale, 0.001f)
+        assertEquals((1 - k) / 2, flat.corners[0], 0.001f)
+        assertEquals((1 - k) / 2, flat.corners[1], 0.001f)
+        assertEquals(k, assertNotNull(Leveling.of(t.copy(roll = 60f))).scale, 0.001f, "absichtlich gekippt")
+        assertNull(Leveling.of(Tilt(0f, 0f, 0.5f, 0.7f, 1f)))
+    }
+
+    @Test
+    fun `aufgerichtet wird nur, so weit die Reserve reicht`() {
+        val t = Tilt(0f, 5f, 0.54f, 0.72f, 0.91f)
+        assertEquals(5f, t.free, 0.01f, "genug Reserve")
+        val steep = t.copy(pitch = 13f)
+        assertTrue(steep.free in 5f..12f, "${steep.free}")
+        assertTrue(assertNotNull(Leveling.of(steep.wanted(straight = true, upright = steep.free))).scale >= 0.91f * 0.985f)
+        assertEquals(0f, t.copy(room = 1f, pitch = 9f).free, "ohne Reserve bleibt das Bild, wie es ist")
+        assertEquals(0f, t.copy(pitch = 1f).free)
+        assertTrue(t.copy(pitch = -5f).free < -4f)
+    }
+
+    @Test
+    fun `Reserve wird gemerkt, alte Angaben bleiben lesbar`() {
+        val t = Tilt(1f, 5f, 0.5f, 0.7f, 0.9f)
+        assertEquals(t, Tilt.decode(t.encode()))
+        assertEquals(t.copy(room = null), Tilt.decode("1.0;5.0;0.5;0.7"))
+    }
 }

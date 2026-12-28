@@ -336,7 +336,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 }
 
 /** Gibt es etwas gerade zu rücken? */
-private fun crooked(tilt: Tilt?) = tilt?.let { Leveling.of(it.wanted(straight = true, upright = 0f)) } != null
+private fun crooked(tilt: Tilt?) = tilt?.let { Leveling.of(it.wanted(straight = true, upright = 0f).copy(room = null)) } != null
 
 /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
 internal suspend fun export(context: Context, uri: Uri, e: Edit, insta: Boolean, share: Boolean): Uri {

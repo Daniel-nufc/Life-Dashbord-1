@@ -323,4 +323,16 @@ class LogicTest {
         assertNull(Refresher.Saved(Uri.EMPTY, 1).loss)
         assertEquals(Date(0), Date(0))
     }
+
+    @Test
+    fun `etwas weiter aufnehmen, aber nie mit einer anderen Linse`() {
+        val steps = listOf(1f, 3f)
+        assertEquals(1.8f, stepBack(2f, 0.9f, steps, 0.6f), 0.001f)
+        assertEquals("bei 1x ist kein Platz", 1f, stepBack(1f, 0.9f, steps, 0.6f), 0f)
+        assertEquals("nicht vom Tele zurueck zur Hauptkamera", 3.03f, stepBack(3.2f, 0.9f, steps, 0.6f), 0.001f)
+        assertEquals("nichts auszugleichen", 2f, stepBack(2f, 1f, steps, 0.6f), 0f)
+        assertEquals("vom normalen Blick bis zum Rand der Linse", 1f, stepBack(1.1f, 0.88f, steps, 0.6f), 0f)
+        assertEquals("selbst gewaehltes Ultraweit", 0.72f, stepBack(0.8f, 0.9f, steps, 0.6f), 0.001f)
+        assertEquals("hoechstens ein Fuenftel", 4f, stepBack(5f, 0.5f, steps, 0.6f), 0.001f)
+    }
 }

@@ -19,6 +19,8 @@ import android.provider.MediaStore
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.DoubleExposure
+import app.blickwinkel.composer.Format
+import kotlinx.coroutines.CancellationException
 import app.blickwinkel.composer.Leveling
 import androidx.core.content.FileProvider
 import app.blickwinkel.composer.Layers
@@ -287,6 +289,21 @@ object PhotoStore {
     fun forgetTilt(context: Context, uri: Uri) = tilts(context).edit().remove(uri.toString()).apply()
 
     fun tiltOf(context: Context, uri: Uri): Tilt? = Tilt.decode(tilts(context).getString(uri.toString(), null))
+
+    /** Eine neue Aufnahme einrichten: Lage merken, und kippen Häuser oder Laternen, stehen sie gleich senkrecht. „Linien senkrecht“ nimmt es zurück. */
+    suspend fun place(context: Context, uri: Uri, tilt: Tilt?, format: Format) {
+        val lines = tilt?.let { t ->
+            try {
+                withContext(Dispatchers.Default) { Upright.lines(rgb(load(context, uri, 800)), t) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+        }
+        (lines ?: tilt)?.let { rememberTilt(context, uri, it) }
+        val edit = Edit(format = format, upright = lines?.free ?: 0f)
+        if (edit != Edit()) Library.saveEdit(context, uri, edit)
+    }
 
     /** Bei Fotos aus der Galerie fehlt die Handylage; hier werden Schieflage und Neigung aus dem Bild gelesen. null = gerade oder nicht sicher. */
     suspend fun guessTilt(b: Bitmap): Tilt? = withContext(Dispatchers.Default) { Upright.tilt(rgb(b)) }

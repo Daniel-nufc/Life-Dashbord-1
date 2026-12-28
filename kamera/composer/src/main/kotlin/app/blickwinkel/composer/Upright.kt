@@ -37,6 +37,36 @@ object Upright {
         return if (roll == 0f && t.lean == null) null else t
     }
 
+    /**
+     * Ein eigenes Foto, dessen Lage [t] die Sensoren gemessen haben: Stehen darin Hauswände, Masten oder Türen, die kippen?
+     * Liefert die Lage, an den Kanten im Bild nachgestellt, oder null, wenn nichts zu sehen ist, was senkrecht stehen müsste.
+     */
+    fun lines(img: RgbImage, t: Tilt): Tilt? {
+        if (abs(t.pitch) !in LOW..STEEP || abs(t.roll) > Leveling.MAX_ROLL) return null
+        val s = SIDE.toFloat() / max(img.width, img.height)
+        val w = max(16, Math.round(img.width * s))
+        val h = max(16, Math.round(img.height * s))
+        val steep = edges(img.resample(Frame.FULL, w, h)).filter { abs(it.dy) > 0.82f }
+        val f = w / 2f / t.tanX
+        fun best(pitches: List<Float>): Triple<Float, Float, Float> = (-4..4).flatMap { r -> pitches.map { p -> (t.roll + r * 0.3f).let { Triple(it, p, support(steep, it, p, f)) } } }
+            .maxBy { (r, p, v) -> v * exp(-((r - t.roll) / 1.5f).let { it * it } / 2 - ((p - t.pitch) / 5f).let { it * it } / 2) }
+        val (roll, pitch, there) = best((-6..6).map { t.pitch + it * 0.5f })
+        if (there < SUPPORT || abs(pitch) < LOW) return null
+        // Gleich gut, wenn man nichts tut? Dann kippt hier auch nichts sichtbar
+        if (there < CLEARER * support(steep, roll, 0f, f)) return null
+        val shares = steep.map { fits(off(it, roll, pitch, f)) * it.length }
+        if (shares.sum().let { it * it / max(1e-6f, shares.fold(0f) { a, x -> a + x * x }) } < FEW) return null
+        // Die Neigung kennen Sensor und Bild etwa gleich gut, zusammen am besten
+        return t.copy(roll = roll, pitch = (pitch + t.pitch) / 2)
+    }
+
+    /** Wie viel Kante (in Bildlängen) zu dieser Lage passt. */
+    private fun support(steep: List<Edge>, roll: Float, pitch: Float, f: Float): Float {
+        var sum = 0f
+        for (e in steep) sum += fits(off(e, roll, pitch, f)) * e.length
+        return sum / SIDE
+    }
+
     fun guess(img: RgbImage, tanLong: Float = PHONE): Guess? {
         val s = SIDE.toFloat() / max(img.width, img.height)
         val w = max(16, Math.round(img.width * s))
@@ -191,4 +221,9 @@ object Upright {
     /** Weniger sieht niemand, es würde nur Rand kosten. */
     private const val LEAST = 0.5f
     private const val SUPPORT = 0.35f
+    /** Zwischen diesen Neigungen (Grad) kippen Häuser sichtbar, ohne dass der Blick absichtlich steil ist. */
+    private const val LOW = 2f
+    private const val STEEP = 22f
+    private const val CLEARER = 1.15f
+    private const val FEW = 2f
 }

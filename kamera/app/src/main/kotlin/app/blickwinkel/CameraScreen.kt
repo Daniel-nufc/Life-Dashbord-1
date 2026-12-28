@@ -677,7 +677,7 @@ private fun ZoomBar(ui: CameraUi, onZoom: (Float) -> Unit, modifier: Modifier) {
     }
     val z = ui.view.zoom
     val active = steps.lastOrNull { it <= z * 1.02f } ?: steps.first()
-    fun label(v: Float) = if (abs(v - Math.round(v)) < 0.05f) "${Math.round(v)}" else "%.1f".format(java.util.Locale.GERMANY, v)
+    fun label(v: Float) = if (v in 0.95f..1.105f || abs(v - Math.round(v)) < 0.05f) "${Math.round(v)}" else "%.1f".format(java.util.Locale.GERMANY, v)
     Row(modifier.background(Ink.copy(alpha = 0.6f), Corner).padding(2.dp), Arrangement.spacedBy(2.dp)) {
         steps.forEach { s ->
             val on = s == active

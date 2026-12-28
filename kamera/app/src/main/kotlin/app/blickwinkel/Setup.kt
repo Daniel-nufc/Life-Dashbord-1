@@ -59,22 +59,29 @@ private fun Entry(title: String, text: String, onClick: () -> Unit) = Column(Mod
     Text(text, Modifier.padding(top = 2.dp))
 }
 
+@Composable
+private fun Toggle(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(title, style = Label, fontSize = Heading.fontSize * 0.9f)
+        Text(text, Modifier.padding(top = 2.dp))
+    }
+    Switch(on, null, colors = SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = Yellow, uncheckedThumbColor = Soft, uncheckedTrackColor = Panel, uncheckedBorderColor = Edge))
+}
+
 /** [numbers]: was die App über sich selbst gezählt hat, nur auf diesem Handy. */
 @Composable
 fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
-    reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit,
+    reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit, ultra: Boolean, onUltra: (Boolean) -> Unit,
     onButton: () -> Unit, onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().toggleable(auto, role = Role.Switch, onValueChange = onAuto).padding(horizontal = 16.dp, vertical = 14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Von selbst suchen", style = Label, fontSize = Heading.fontSize * 0.9f)
-                Text("Die Suche startet, sobald du das Handy ruhig hältst. Aus: nur, wenn du auf „Suchen“ tippst.", Modifier.padding(top = 2.dp))
-            }
-            Switch(auto, null, colors = SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = Yellow, uncheckedThumbColor = Soft, uncheckedTrackColor = Panel, uncheckedBorderColor = Edge))
-        }
+        Toggle("Von selbst suchen", "Die Suche startet, sobald du das Handy ruhig hältst. Aus: nur, wenn du auf „Suchen“ tippst.", auto, onAuto)
+        Line()
+        Toggle("Ultraweit von selbst", "Aus: Die Suche bleibt bei 1x und näher, das wirkt natürlicher. An: Findet sie nichts Klares, schaut sie auch mit 0,6x.", ultra, onUltra)
         Line()
         Column(Modifier.padding(vertical = 14.dp)) {
             Text("Wie nah ran", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)

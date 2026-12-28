@@ -1473,7 +1473,7 @@ class ScreenshotTest {
         var onward by mutableStateOf(false)
         rule.show {
             when (page) {
-                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, {}, { page = 1 }, {}, { page = 2 }, {})
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, false, {}, {}, { page = 1 }, {}, { page = 2 }, {})
                 1 -> IntroScreen("Verstanden") { page = 0 }
                 else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
             }
@@ -1481,7 +1481,7 @@ class ScreenshotTest {
         shot("25_einstellungen")
         rule.onNodeWithText("Von selbst suchen").performClick()
         assertFalse(auto)
-        rule.onNodeWithText("So geht’s").performClick()
+        rule.onNodeWithText("So geht’s").performScrollTo().performClick()
         shot("26_erklaerung")
         rule.onNodeWithText("Verstanden").performClick()
         rule.onNodeWithText("Lizenzen").performSemanticsAction(SemanticsActions.OnClick)
