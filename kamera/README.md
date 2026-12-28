@@ -292,7 +292,7 @@ Runde an Abend- und Innenbildern (114 dunkle Fotos aus allen Sammlungen): Der er
 3. **Ausschnitte bewerten:** Motiv ganz im Bild, passende Größe, Goldener Schnitt oder Mitte, Horizont, ruhiger Rand, kleiner Bonus für Linien, die ins Bild führen; Abzug für Wiese/Straße, leeren Himmel, Gestrüpp, Dunkelheit und Wandkanten am Rand. Der Geschmack wählt daraus die Endrunde, dann entscheiden Gestaltungs-KI, Geschmack und Regeln zusammen, aber ein gefälliger Ausschnitt vom Drumherum überstimmt das schönste Ding nicht (`missed`). Den Feinschliff (`polish`: etwas verschieben, enger, weiter) entscheidet das Ausschnitt-Netz zusammen mit den Regeln. Jeder weitere Vorschlag muss eine andere Stelle zeigen (`same`), nicht dieselbe aus anderem Abstand, und auch anders aussehen (`TWIN`).
    **Wonach suchen?** (seit 3.9, Werkzeuge → „Suche“): „Alles“ ist der Normalfall. „Mensch und Tier“ lässt nur Lebendiges zu, „Details“ nur Ausschnitte ab doppeltem Zoom (bezogen auf die 1x-Kamera), „Weite“ nur weite Ausschnitte und immer mit dem Ultraweit. Gibt es das Gewünschte nicht (`Search.granted`), schwenkt man weiter, und bei liegendem Handy werden die Pausen länger. Nach einem Neustart steht wieder „Alles“ da.
 4. **Schwach?** (`Suggestion.weak`) → „Hier geht mehr. Dreh dich langsam weiter“, höchstens dreimal, dann der beste bisherige Vorschlag. **Rundum** (`Tour`): sechs Richtungen anschauen, Funde merken, zum besten zurückführen.
-5. **Kein klares Motiv, schwach, ragt das Motiv aus dem Bild oder füllt es den Sucher fast aus?** (`Suggestion.wantsWide`) → automatisch mit dem Ultraweit noch mal suchen („Kurz still, ich schaue weiter …“). Das weite Ergebnis gewinnt, wenn es dem Geschmack nach mithalten kann (`beats`), das andere bleibt als weiterer Vorschlag, ebenso der Fernblick (`faraway`) aus dem normalen Bild. Nicht mit der Selfiekamera, nicht, wenn man selbst herangezoomt hat, und im Dunkeln nie unter 1x (dort rauscht das Ultraweit).
+5. **Kein klares Motiv, schwach, ragt das Motiv aus dem Bild oder füllt es den Sucher fast aus?** (`Suggestion.wantsWide`) → nur mit der Einstellung „Ultraweit von selbst“ (`CameraEngine.ultra`, seit 4.6 aus) oder dem Wunsch „Weite“ noch mal mit dem Ultraweit suchen („Kurz still, ich schaue weiter …“). Sonst geht es höchstens zurück auf den normalen Blick (`HOME`, 1,1x). Das weite Ergebnis gewinnt, wenn es dem Geschmack nach mithalten kann (`beats`), das andere bleibt als weiterer Vorschlag, ebenso der Fernblick (`faraway`) aus dem normalen Bild. Nicht mit der Selfiekamera, nicht, wenn man selbst herangezoomt hat, und im Dunkeln nie unter 1x (dort rauscht das Ultraweit).
 
 ## Weitere Regeln
 - Menschen nie an Hüfte, Knie oder Knöchel abschneiden. Helle Himmel etwas dunkler belichten.
@@ -565,6 +565,26 @@ Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, da
 - **Nicht besser geworden:** Vorschläge unter der Grenze `WEAK` sind mit 37 statt 28 von 238 etwas häufiger (dort sucht die App noch einmal im Ultraweit). Grobe Fehlgriffe vorn (Note 2 und darunter) bleiben etwa gleich, 7 statt 8. Gruppen werden manchmal noch am Rand angeschnitten.
 - **Gleich schnell wie 4.4:** Erst dauerte die Suche ein Fünftel länger. Jetzt sieht sich das Auge jeden Ausschnitt nur einmal an, und der Mustervergleich läuft im Netz selbst (eine halbe statt fünf Millisekunden, dieselben Noten).
 - **Was mehr Noten brächten:** Doppelt so viele benotete Szenen erhöhten die Übereinstimmung zuletzt nur um 0,016. Das ganze Netz direkt an den Noten zu üben, machte es schlechter.
+
+### 4.6: Gerade, ohne Weitwinkel-Look, gleich fertig
+Anlass: Daniel hat 4.5 draußen ausprobiert. „Sah trotzdem schief aus“, „als ob es mit 0,6 geschossen hat“, und nach dem Foto soll gleich das fertige Bild schön dastehen.
+
+- **Warum es schief aussah:** Der Horizont stand waagerecht, aber das Handy schaute 7 bis 16 Grad nach oben, darum kippten Häuser und Laternen. Seit 3.6 wurde das nur auf Wunsch ausgeglichen.
+- **Neu – aufgerichtet wird von selbst, ohne dass Bild verloren geht:** Der normale Blick ist jetzt 1,1x. Beim Auslösen geht die Kamera um so viel zurück, wie das Geraderücken kosten wird (`stepBack`, `Tilt.cost`), nie bis zu einer anderen Linse. `Tilt.room` merkt sich, was im Sucher war, `Leveling` schneidet genau darauf zurück und rückt das Fenster so, dass oben und unten gleich viel drinbleibt. `Tilt.free` richtet nur so weit auf, wie die Reserve reicht.
+- **Nur wo wirklich etwas kippt** (`Upright.lines`): Die Lage vom Sensor wird an den Kanten im Bild geprüft und nachgestellt. An 160 nachgestellten Aufnahmen aus 16 Panoramen: in den vier Szenen ohne Häuser (Parks, Teich bei Nacht) nie, in Stadtszenen meist. Die Schieflage stimmt danach auf 0,28 statt 0,65 Grad.
+- **Blindvergleiche, nur gerade gerückt gegen aufgerichtet** (je Paar zwei Bewerter, gezählt sind Urteile):
+
+| Fassung | Paare | besser | schlechter | gleich |
+|---|---|---|---|---|
+| ohne Reserve, Fenster nach oben gerückt | 40 | 8 | 72 | 0 |
+| ohne Reserve, höchstens 5 % Rand | 51 | 17 | 58 | 27 |
+| mit Reserve, Fenster in der Mitte, Panoramen | 30 | 35 | 21 | 4 |
+| mit Reserve, Fenster in der Mitte, echte Fotos | 70 | 49 | 65 | 26 |
+| mit Reserve, oben und unten gleich viel, echte Fotos | 90 | 82 | 98 | 0 |
+
+  Ehrlich gelesen: Schöner macht es ein Foto im Schnitt nicht, es ist gleichauf. Es bleibt drin, weil Daniel es ausdrücklich gerade haben will und es jetzt nichts mehr kostet. Bei den verlorenen Paaren fehlten meist Turmspitzen; danach kam noch die Regel dazu, dass bei steilem Blick lieber weniger aufgerichtet wird (`free` prüft mit `cost`), nicht noch einmal benotet. Bei den echten Fotos wurde die Lage aus dem Bild geraten, das Handy misst sie.
+- **Ultraweit nur noch auf Wunsch:** In 2.5 gewann der zweite, weitere Blick die Blindvergleiche. Daniel will den Look nicht, also ist er aus und lässt sich unter Einstellungen wieder anschalten.
+- **Der Abzug (`RevealScreen.kt`):** Nach dem Auslösen liegt das Foto wie ein Abzug da und entwickelt sich einmal sichtbar von roh zu fertig. Darunter steht in Worten, was die App gemacht hat, dazu die fertigen Fassungen zum Antippen („Auto“ vorn), „Bearbeiten“, „Speichern“, „Instagram“. Halten zeigt das Original. Vorbild war der Ablauf in den Videos der iPhone-App. Laut deren Store-Seite wählt man dort den Look nach dem Foto selbst; dass er hier schon angewandt ist, ist unsere Zutat.
 
 ## Stand
 Version 4.5: neues Auge für Auswahl, Fernblick und Feinschliff, geübt an neuen Fotos. Alle 406 Tests grün, auch `RepeatTest`. Der war bei 4.4 sehr wahrscheinlich nur rot, weil er bei voll ausgelastetem Rechner zu kurz wartete (5 statt jetzt 15 Sekunden). Auf dem Handy noch nicht geprüft.

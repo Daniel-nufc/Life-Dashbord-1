@@ -116,7 +116,7 @@ internal fun storyOf(e: Edit, width: Int, height: Int, tilt: Tilt?): String {
     val side = e.turns % 2 == 1
     return listOfNotNull(
         "Gedreht".takeIf { e.turns != 0 || e.tilt != 0f },
-        "Gerade gerückt".takeIf { level && e.tilt == 0f && abs(lying.roll) >= 0.15f },
+        "Gerade gerückt".takeIf { level && e.tilt == 0f && abs(lying.roll) in 0.15f..Leveling.MAX_ROLL },
         "Linien senkrecht".takeIf { level && abs(lying.pitch) in 0.4f..<35f },
         "Gespiegelt".takeIf { e.flip },
         "Zugeschnitten".takeIf { PhotoStore.frameOf(if (side) height else width, if (side) width else height, e)?.let { it.width * it.height < 0.98f } == true },
