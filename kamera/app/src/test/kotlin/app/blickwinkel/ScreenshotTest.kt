@@ -491,8 +491,9 @@ class ScreenshotTest {
         // Das Beste ist gefunden, und daraus sind Reihen geworden
         done.clear()
         val shelves = listOf("Deine Auswahl" to found, "Bei Nacht" to found.reversed(), "12. bis 15. Juli 2024" to found.drop(1)).map { (t, f) -> Shelf(t, t, f, Shelf.Kind.THEME) }
-        ui = TreasuresUi(Gallery.Access.ALL, found, 5500, 5500, false, 1240, enough = true, shelves = shelves, today = found[1], undecided = 4)
+        ui = TreasuresUi(Gallery.Access.ALL, found, 5500, 5500, false, 1240, enough = true, shelves = shelves, today = found[1], undecided = 4, learned = true)
         shot("59b_schaetze_reihen")
+        rule.onNodeWithText("Nach deinem Geschmack sortiert, gelernt beim Durchsehen").assertExists()
         rule.onNodeWithText("Auch in den 1240 schwächeren suchen").performClick()
         rule.onNodeWithText("Bei Nacht").performClick()
         rule.onNodeWithText("Durchsehen").performClick()
@@ -1815,7 +1816,7 @@ class ScreenshotTest {
         var onward by mutableStateOf(false)
         rule.show {
             when (page) {
-                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, false, {}, {}, { page = 1 }, {}, { page = 2 }, {})
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, false, {}, {}, { page = 1 }, {}, { page = 2 }, {}, flair = app.blickwinkel.composer.Flair.of("GOLDEN;KINO;0.7;1;a\n".repeat(5) + "FOOD;SW;0.7;1;b\n".repeat(5)))
                 1 -> IntroScreen("Verstanden") { page = 0 }
                 else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
             }

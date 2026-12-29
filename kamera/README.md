@@ -630,7 +630,26 @@ Daniels Wunsch: jedes vorhandene Feature prüfen und besser machen oder als gut 
 - **Raster und Doppelte:** Im Raster verschwindet nichts von selbst; schon Entschiedenes trägt ein Schild. Bleibt von zwei gleichen Dateien eine unangetippt, ist sie geschützt (`Gallery.spare`) und wird auch später nicht von selbst aussortiert (`RepeatTest.rasterLaesstDieZweiteKopie`).
 - **Suche: zweimal hinsehen.** Das Auge sieht die letzten Kandidaten zusätzlich gespiegelt an und mittelt. An 1355 benoteten Szenen (Kreuzprobe) wählt es damit 111-mal besser und 78-mal schlechter, im Schnitt +0,018 ± 0,007 Noten. In der ganzen Suche änderte sich an 5 von 60 Szenen der Sieger deutlich. Verworfen: Noten mit denen der Nachbar-Ausschnitte glätten (−0,013), nur die Muster spiegeln (+0,006, im Rauschen).
 
+### 5.0: Die App lernt weiter, auch ohne Updates
+Nach dem 6.1.2027 kann niemand mehr den Algorithmus verbessern. Darum lernt die App jetzt selbst dazu, nur auf dem Handy und nur aus dem, was man ohnehin tut.
+
+- **Filter** (`composer/Flair.kt`): Gezählt wird, womit ein Foto gespeichert oder geteilt wird, je Foto einmal, getrennt nach Stimmung. Zweimal den zweiten Vorschlag selbst genommen, und er steht vorn; ein ganz anderer Filter braucht vier Fotos. So gelassene Vorschläge zählen nur zu 30 %, andere Stimmungen zu 12 %, sonst sähen bald alle Fotos gleich aus. Auch die Stärke wandert mit. „Auto“ bleibt immer dabei. Anzeige und „Filter vergessen“ in den Einstellungen, gesichert wird es mit „Jetzt sichern“.
+- **Schätze** (`composer/Appeal.kt`, `Impressions.kt`): Ab 10 Entscheidungen beim Durchsehen (mindestens 3 von jeder Sorte) rückt nach vorn, was Behaltenem ähnlich wirkt. Grundlage sind die 512 Zahlen, die das Geschmacks-Netz ohnehin je Ausschnitt rechnet.
+
+Gemessen an FLICKR-AES (24 echte Leute mit eigenen Noten 1 bis 5, 5400 Fotos; nur zum Messen, nichts daraus steckt in der App). Zahl = wie gut die Reihenfolge zu den eigenen Noten passt (Rangkorrelation), gerechnet in der besseren Hälfte der Fotos, denn nur solche werden Schätze:
+
+| Entscheidungen | vorher | nachher | besser / schlechter |
+|---|---|---|---|
+| 10 | 0,32 | 0,37 | 21 / 3 |
+| 20 | 0,33 | 0,40 | 22 / 2 |
+| 40 | 0,34 | 0,45 | 22 / 2 |
+
+Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (bei 20: +0,05 statt +0,08). Gut ein Drittel ist also wirklich eigener Geschmack.
+
+**Was nichts brachte:** das „Auge“ zusätzlich in die Schätze-Note zu mischen (0,452 → höchstens 0,455). Der Geschmacks-Anteil von 0,12 in der Note war schon genau der beste (0: 0,416; 0,06: 0,444; **0,12: 0,452**; 0,2: 0,442). In der Kamera lernt die App weiterhin nur „Wie nah ran“; Inhalte ließen sich dort auch aus 160 Fotos nicht lernen (siehe 4.3).
+
 ## Stand
+Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. TESTS Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
 Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle 451 Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.
 Version 4.7: „Schätze“ sucht schneller, findet mehr und hört auf, wenn es sich nicht mehr lohnt; aus den Funden werden fertige Reihen für Karussell, Video, Collage und Feed, dazu Durchsehen per Wischen und ein Fund des Tages. Auswahl der Ausschnitte in der Kamera wie in 4.5. Alle 440 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: das Tempo der Schätze-Suche und ob das Handy dabei warm wird.
