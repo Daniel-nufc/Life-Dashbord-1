@@ -44,6 +44,7 @@ import app.blickwinkel.composer.blinks
 import app.blickwinkel.composer.faceSharpness
 import app.blickwinkel.composer.sharpness
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -282,7 +283,7 @@ object PhotoStore {
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG)) }
     }
 
-    private fun tilts(context: Context) = context.getSharedPreferences("tilt", Context.MODE_PRIVATE)
+    internal fun tilts(context: Context) = context.getSharedPreferences("tilt", Context.MODE_PRIVATE)
 
     fun rememberTilt(context: Context, uri: Uri, tilt: Tilt) = tilts(context).edit().putString(uri.toString(), tilt.encode()).apply()
 
@@ -512,7 +513,8 @@ object PhotoStore {
     /** Beim Start: Aufnahmereihen und alte Dateien zum Teilen braucht niemand mehr. */
     suspend fun tidyCache(context: Context) = withContext(Dispatchers.IO) {
         File(context.cacheDir, "serie").deleteRecursively()
-        File(context.cacheDir, "teilen").listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
+        // Auch was nach einem Absturz oder bei vollem Speicher halb fertig liegen blieb
+        (File(context.cacheDir, "teilen").listFiles().orEmpty().toList() + context.cacheDir.listFiles().orEmpty().filter { it.isFile }).filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }.forEach { it.delete() }
     }
 
     /** Ein frisch gefilmtes Video nur für „Beste Momente“: Es kommt nicht in die Galerie und wird danach gelöscht. */
@@ -523,10 +525,12 @@ object PhotoStore {
         File(context.cacheDir, "teilen").listFiles { f -> f.name.startsWith("momente-") && f.name != keep?.lastPathSegment }?.forEach { it.delete() }
     }
 
-    /** Nur dieses eine, falls es überhaupt ein frisch gefilmtes ist. */
+    /** Die Datei dazu, falls es überhaupt ein frisch gefilmtes ist. */
+    fun momentFileOf(context: Context, uri: Uri): File? =
+        uri.lastPathSegment?.takeIf { uri.authority == context.packageName + ".teilen" && it.startsWith("momente-") }?.let { File(File(context.cacheDir, "teilen"), it) }
+
     fun dropMomentFile(context: Context, uri: Uri) {
-        val name = uri.lastPathSegment ?: return
-        if (uri.authority == context.packageName + ".teilen" && name.startsWith("momente-")) File(File(context.cacheDir, "teilen"), name).delete()
+        momentFileOf(context, uri)?.delete()
     }
 
     /** Wohin „Langzeit“ und „Bewegungsbild“ filmen; das Video wird gleich danach wieder gelöscht. */
@@ -544,6 +548,14 @@ object PhotoStore {
         return insert(context, name) { out -> checkNotNull(context.contentResolver.openInputStream(uri)).use { it.copyTo(out) } }
     }
 
+    /** Eine abgebrochene Aufnahme mit genau diesem Namen aus der Galerie nehmen. */
+    fun dropHalf(context: Context, name: String) {
+        runCatching {
+            val where = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+            context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, where, arrayOf(name, "$FOLDER%"))
+        }
+    }
+
     suspend fun save(context: Context, bitmap: Bitmap): Uri =
         insert(context, "Blickwinkel_Edit_${System.currentTimeMillis()}") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
 
@@ -557,11 +569,20 @@ object PhotoStore {
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            resolver.openOutputStream(uri)!!.use(write)
+            var sent = 0L
+            resolver.openOutputStream(uri)!!.use { o ->
+                write(object : FilterOutputStream(o) {
+                    override fun write(b: Int) { out.write(b); sent++ }
+                    override fun write(b: ByteArray, from: Int, count: Int) { out.write(b, from, count); sent += count }
+                })
+            }
+            // Ist wirklich alles angekommen? Danach wird die Quelle vielleicht gelöscht
+            val there = runCatching { resolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1
+            check(there < 0 || there == sent) { "Nur $there von $sent Bytes gespeichert" }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
+        } catch (e: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
             throw e
         }
     }

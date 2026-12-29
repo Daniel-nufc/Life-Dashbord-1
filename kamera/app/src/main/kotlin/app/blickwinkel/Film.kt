@@ -175,10 +175,12 @@ abstract class Film {
             val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
             try {
                 resolver.openOutputStream(uri)!!.use { o -> file.inputStream().use { it.copyTo(o) } }
+                val there = runCatching { resolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1
+                check(there < 0 || there == file.length()) { "Nur $there Bytes gespeichert" }
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 uri
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
+            } catch (e: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
                 throw e
             }
         }

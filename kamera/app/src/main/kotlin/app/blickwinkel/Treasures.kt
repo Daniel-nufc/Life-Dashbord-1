@@ -55,6 +55,25 @@ object Treasures {
 
     fun enough(context: Context, floor: Float) = write { file(context).appendText("$FLOOR\t$floor\n") }
 
+    /** Eine Zeile unter der neuen Adresse, null = das Foto gibt es nicht mehr. */
+    private fun moved(line: String, to: (String) -> String?): String? {
+        val p = line.split('\t')
+        if (p[0].isBlank()) return null
+        if (p[0] == FLOOR) return line
+        val at = if (p[0].length == 1) 1 else 0
+        val uri = to(p.getOrNull(at) ?: return null) ?: return null
+        return p.toMutableList().also { it[at] = uri }.joinToString("\t")
+    }
+
+    /** Nimmt die Zeilen einer Sicherung dazu, außer zu Fotos, über die hier schon etwas bekannt ist. Liefert, wie viele Funde neu sind. */
+    internal fun add(context: Context, lines: List<String>, to: (String) -> String?): Int {
+        val here = load(context)
+        val mine = here.found.keys + here.glances.keys
+        val more = lines.mapNotNull { moved(it, to) }.filter { l -> l.split('\t').let { p -> if (p[0] == FLOOR) here.floor == 0f else Uri.parse(if (p[0].length == 1) p[1] else p[0]) !in mine } }
+        if (more.isNotEmpty()) file(context).appendText("\n" + more.joinToString("\n", postfix = "\n"))
+        return parse(more).found.values.count { it != null }
+    }
+
     /** Der Fund des Tages, siehe [Shelves.today]. */
     fun today(context: Context, found: List<Treasure>): Treasure? {
         val prefs = context.getSharedPreferences("schaetze", Context.MODE_PRIVATE)

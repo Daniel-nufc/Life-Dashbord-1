@@ -86,7 +86,7 @@ class FakeGallery : ContentProvider() {
         }
     }
 
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(items.first { it.id == ContentUris.parseId(uri) }.file, ParcelFileDescriptor.MODE_READ_ONLY)
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(items.first { it.id == ContentUris.parseId(uri) }.file, ParcelFileDescriptor.parseMode(mode))
     override fun openTypedAssetFile(uri: Uri, type: String, opts: Bundle?) = AssetFileDescriptor(openFile(uri, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
     override fun call(authority: String, method: String, arg: String?, extras: Bundle?) = call(method, arg, extras)
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
@@ -101,7 +101,13 @@ class FakeGallery : ContentProvider() {
     }
 
     override fun getType(uri: Uri) = "image/jpeg"
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    /** Nimmt neue Bilder an. */
+    var open = false
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = if (!open) null else {
+        val id = (items.maxOfOrNull { it.id } ?: 0) + 1
+        items += Item(id, File.createTempFile(values!!.getAsString("_display_name"), ".jpg"), values.getAsString("relative_path"), 1)
+        ContentUris.withAppendedId(uri, id)
+    }
     override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
 }

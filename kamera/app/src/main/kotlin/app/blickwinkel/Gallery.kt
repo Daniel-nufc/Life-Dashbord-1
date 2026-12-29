@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Log
 import android.util.Size
 import app.blickwinkel.composer.SLOW_MS
 import app.blickwinkel.composer.Sight
@@ -19,6 +20,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -165,6 +167,11 @@ object Gallery {
         }
     }
 
+    /** Sind das noch genau die Dateien von vorhin? Wurde eine inzwischen bearbeitet, stimmt ihre Größe nicht mehr. */
+    fun unchanged(context: Context, all: List<Media>): Boolean = all.all { m ->
+        runCatching { context.contentResolver.query(m.uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { it.moveToFirst() && it.getLong(0) == m.size } }.getOrNull() == true
+    }
+
     /**
      * Was endgültig gelöscht werden darf: nur, was sicher nicht mehr in der Galerie liegt. Zurückgeholtes fliegt aus der Liste.
      * Ließ sich etwas nicht prüfen oder ist es ohne vollen Zugriff nicht zu sehen, bleibt es stehen, wird aber nicht gelöscht.
@@ -269,6 +276,13 @@ object Gallery {
     fun pair(same: List<Media>): Double {
         val best = same.sortedWith(compareByDescending<Media> { it.favorite }.thenByDescending { it.folder.startsWith("DCIM/Camera") }.thenBy { it.chat }.thenByDescending { it.folder.startsWith("DCIM/") }.thenBy { it.time })
         return Double(best.first(), best.drop(1))
+    }
+
+    /** Wie [photos]; antwortet Android nicht, ist die Liste leer. */
+    suspend fun calm(context: Context, side: Int): List<Media> = runCatching { photos(context, side) }.getOrElse {
+        if (it is CancellationException) throw it
+        Log.w("Blickwinkel", "Galerie", it)
+        emptyList()
     }
 
     /** Alle Fotos mit mindestens [side] Bildpunkten an der langen Seite, egal ob schon entschieden, ohne das, was weg soll. */

@@ -10,7 +10,6 @@ import android.net.Uri
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Patch
 import java.io.File
-import java.security.MessageDigest
 
 /** Eine weggeputzte Stelle: Bilddatei [id] liegt auf [box] im unbearbeiteten Foto. */
 data class Spot(val id: String, val box: Frame) {
@@ -28,8 +27,7 @@ data class Spot(val id: String, val box: Frame) {
 /** Weggeputztes liegt als kleines Bildstück neben dem Foto; das Original in der Galerie bleibt, wie es ist. */
 object PatchStore {
     private fun folder(context: Context, uri: Uri): File {
-        val name = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-        return context.filesDir.resolve("geputzt").resolve(name)
+        return context.filesDir.resolve("geputzt").resolve(Moving.name(uri.toString()))
     }
 
     fun save(context: Context, uri: Uri, p: Patch): Spot {

@@ -3,6 +3,7 @@ package app.blickwinkel
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -61,10 +62,10 @@ import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Fresh
-import app.blickwinkel.composer.Highlight
-import app.blickwinkel.composer.Highlights
 import app.blickwinkel.composer.Guide
 import app.blickwinkel.composer.GuideView
+import app.blickwinkel.composer.Highlight
+import app.blickwinkel.composer.Highlights
 import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Judges
 import app.blickwinkel.composer.Layers
@@ -356,7 +357,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private val shown get() = suggestions.getOrNull(suggestionIndex)?.takeIf { !touched && template == null }
 
     init {
-        scope.launch(Dispatchers.Default) {
+        if (!Starts.careful) scope.launch(Dispatchers.Default) {
             try {
                 Likes.apply(context)
                 composer = Brain.load(files)
@@ -370,7 +371,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** Die KI, sobald sie geladen ist: Wer gleich nach dem Start abdrückt, soll trotzdem Vorschläge bekommen. null = sie fehlt. */
-    private suspend fun ai(): Composer? = composer ?: try {
+    private suspend fun ai(): Composer? = composer ?: if (Starts.careful) null else try {
         Brain.load(files)
     } catch (e: CancellationException) {
         currentCoroutineContext().ensureActive()
@@ -386,6 +387,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
      * Wer gleich zurückkommt, soll nicht auf sie warten.
      */
     fun leave() {
+        showing = false
         leaving?.cancel()
         leaving = scope.launch(Dispatchers.Main) {
             delay(REST_MS)
@@ -406,11 +408,41 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         sendExposure(pro.ev ?: guard.ev)
     }
 
+    /** Der Sucher ist offen. */
+    private var showing = false
+    private var binding = false
+    private var restarting: Job? = null
+
+    /** Kamera neu starten, wenn sie hängt oder gar nicht erst anging: Sonst wartet jedes weitere Foto hinter dem hängenden. */
+    private fun again() {
+        val o = owner ?: return
+        val pv = previewView ?: return
+        if (!showing || binding || restarting?.isActive == true) return
+        restarting = scope.launch(Dispatchers.Main) { bind(o, pv) }
+    }
+
     suspend fun bind(owner: LifecycleOwner, pv: PreviewView) {
         leaving?.cancel()
+        showing = true
         previewView = pv
         this.owner = owner
-        val provider = ProcessCameraProvider.awaitInstance(context)
+        binding = true
+        try {
+            connect(owner, pv, ProcessCameraProvider.awaitInstance(context))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // Der Kameradienst antwortet nicht. Fotos ansehen und bearbeiten geht trotzdem
+            log("Kameradienst", e)
+            message = NO_CAMERA
+        } finally {
+            binding = false
+        }
+    }
+
+    /** Die Kamera läuft nur mit Vorschau und Foto. Dann gibt es keine Bilder für die Suche. */
+    private var simple = false
+
+    private fun connect(owner: LifecycleOwner, pv: PreviewView, provider: ProcessCameraProvider) {
         val fourThree = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
         fun selector(strategy: ResolutionStrategy) =
             ResolutionSelector.Builder().setAspectRatioStrategy(fourThree).setResolutionStrategy(strategy).build()
@@ -426,7 +458,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
 
         // Erst mit dem besten Format versuchen; manche Geräte schaffen das nicht zusammen mit der Analyse.
-        for (output in listOf(best, ImageCapture.OUTPUT_FORMAT_JPEG).distinct()) {
+        // Geht auch das nicht, bleibt wenigstens das Fotografieren.
+        for ((output, plain) in listOf(best to false, ImageCapture.OUTPUT_FORMAT_JPEG to false, ImageCapture.OUTPUT_FORMAT_JPEG to true).distinct()) {
             val preview = Preview.Builder()
                 .setResolutionSelector(selector(ResolutionStrategy(android.util.Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)))
                 .also(::watchLight).build()
@@ -434,7 +467,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val cap = ImageCapture.Builder()
                 // Sofort auslösen: Scharfgestellt ist schon, und auf langes Nachmessen wartet niemand gern
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setResolutionSelector(selector(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY))
+                .setResolutionSelector(if (plain) ResolutionSelector.Builder().setAspectRatioStrategy(fourThree).build() else selector(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY))
                 .setJpegQuality(97)
                 .setFlashMode(if (flash && !front) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
                 .setOutputFormat(output)
@@ -450,7 +483,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             analysis.setAnalyzer(worker, ::analyze)
             try {
                 provider.unbindAll()
-                val cam = provider.bindToLifecycle(owner, side, preview, cap, analysis)
+                val cam = if (plain) provider.bindToLifecycle(owner, side, preview, cap) else provider.bindToLifecycle(owner, side, preview, cap, analysis)
+                simple = plain
+                if (plain) message = "Die Suche geht mit dieser Kamera gerade nicht. Fotografieren kannst du trotzdem."
                 camera = cam
                 capture = cap
                 if (output != ImageCapture.OUTPUT_FORMAT_RAW_JPEG && pro.raw) {
@@ -472,17 +507,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 findNight(provider, side)
                 return
             } catch (e: Exception) {
-                log("Kamera starten (Format $output)", e)
+                log("Kamera starten (Format $output${if (plain) ", einfach" else ""})", e)
             }
         }
-        message = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und versuch es noch mal."
+        camera = null
+        capture = null
+        message = NO_CAMERA
     }
 
     /** Fragt Android im Hintergrund, je Kamera einmal: Das kann dauern und darf den Start nicht aufhalten. */
     private fun findNight(provider: ProcessCameraProvider, side: CameraSelector) {
         val selfie = front
         hasNight = nights[selfie] == true
-        if (selfie in nights) return
+        if (selfie in nights || Starts.careful) return
         scope.launch {
             val found = try {
                 withContext(Dispatchers.Default) {
@@ -663,7 +700,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
         if (capturing) return
         guardLight(now)
-        if (!holding && composer != null && camera != null && session == null && guide.wantsSearch(now)) search(now)
+        if (!holding && composer != null && !simple && camera != null && session == null && guide.wantsSearch(now)) search(now)
         // Nicht aus dem letzten Bild: Ein Knopf kann dazwischen alles auf Anfang gestellt haben, das ist kein verlorenes Ziel
         val before = guide.phase
         view = guide.update(r, now)
@@ -740,7 +777,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val result = try {
             // Vom Weitwinkel aus ist es weiter bis dorthin, wo das Teleobjektiv noch scharf ist
             composer?.search(img, (minOf(6f, zoomRange.endInclusive) / zoom).coerceIn(1.5f, 8f), format = format, wish = wish, zoom = zoom) { scope.launch(Dispatchers.Main) { goEarly(id, zoom) } }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Suche", e)
             null
         }
@@ -968,42 +1006,102 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Eine Sitzung, die Android mittendrin beendet hat, kommt beim nächsten Start doch noch zur Auswahl. */
     fun recover() {
+        if (Starts.careful) message = CAREFUL else if (context.filesDir.usableSpace < LITTLE_SPACE) message = "Auf deinem Handy ist kaum noch Platz. Unter „Fotos“, „Aufräumen“ schaffst du welchen."
         if (session != null || picks != null || sorting?.isActive == true) return
         sorting = scope.launch(Dispatchers.Main) {
+            // Vielleicht stürzt die App an genau diesen Bildern ab: Dann kommen sie ungesehen in die Galerie
+            if (Starts.careful) withContext(Dispatchers.IO) { setAside(File(context.filesDir, SOLO_FOLDER).listFiles { f -> f.extension == "jpg" }.orEmpty().toList()) }
+            rescue()
             val all = withContext(Dispatchers.IO) { File(context.filesDir, SOLO_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }.orEmpty().sortedBy { it.name }.map(Take::read) }
             if (all.isNotEmpty() && session == null) sort(all)
         }
     }
 
+    /** Lesbare Bilder samt Angaben für [rescue] zurücklegen, unlesbare wegwerfen. */
+    private fun setAside(files: List<File>) {
+        val folder = File(context.filesDir, RESCUE_FOLDER).apply { mkdirs() }
+        for (f in files) {
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { runCatching { BitmapFactory.decodeFile(f.path, it) } }
+            val to = File(folder, f.name)
+            if (size.outWidth > 0 && f.renameTo(to)) Take.noteOf(f).renameTo(Take.noteOf(to)) else {
+                f.delete()
+                Take.noteOf(f).delete()
+            }
+        }
+    }
+
+    /** Aufnahmen, die bei vollem Speicher nicht mehr in die Galerie gepasst haben, kommen dorthin, sobald wieder Platz ist. */
+    private suspend fun rescue() {
+        val all = withContext(Dispatchers.IO) { File(context.filesDir, RESCUE_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }.orEmpty().sortedBy { it.name }.map(Take::read) }
+        if (all.isEmpty()) return
+        // Fürs Geraderücken muss die Linse bekannt sein
+        withTimeoutOrNull(SHOT_TIMEOUT_MS) { while (camera == null) delay(100) }
+        var there = 0
+        for ((i, t) in all.withIndex()) {
+            val uri = try {
+                PhotoStore.publish(context, t.file, "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date(t.file.lastModified())) + "_${i + 1}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                log("Foto nachreichen", e)
+                break
+            }
+            withContext(NonCancellable + Dispatchers.IO) { t.file.delete(); Take.noteOf(t.file).delete() }
+            there++
+            lastPhoto = uri
+            if (!Starts.careful) try {
+                PhotoStore.place(context, uri, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }?.copy(room = t.room), t.format)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                log("Nachgereichtes Foto", e)
+            }
+        }
+        if (there > 0) message = if (there == 1) "Ein Foto von vorhin liegt jetzt unter „Fotos“." else "$there Fotos von vorhin liegen jetzt unter „Fotos“."
+    }
+
     /** Das schärfste Bild mit der besten Haltung nach vorn. */
     private suspend fun sort(all: List<Take>) {
         picks = emptyList()
-        val found = withContext(Dispatchers.Default) {
-            val model = all.first().template?.let { Templates.find(context, it) }
-            val want = model?.body?.let { if (all.first().flip) it.mirrored() else it }
-            val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
-            val match = try {
-                BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> if (want == null) 1f else coach(want, me, model.away, t.front, true).match } ?: 0f } }
-            } catch (e: Exception) {
-                log("Auswahl", e)
-                images.map { 0f }
-            }
-            val (sharp, closed) = try {
-                judge(images.size) { PhotoStore.half(images[it].first.file) }
-            } catch (e: Exception) {
-                log("Augen", e)
-                images.map { 0f } to images.map { 0f }
-            }
-            val order = rank(match, sharp, closed)
-            // In Bewegung zählt Abwechslung: das beste jeder Ansage liegt vorn und ist schon gewählt
-            val moving = want == null && images.any { it.first.round > 0 }
-            val picks = if (moving) order.distinctBy { images[it].first.round }.take(MOTION_PICKS) else order.take(1)
-            (if (moving) varied(order, images.map { it.first.round }) else order).map { i ->
-                images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }, t.template, t.flip, t.format, i in picks) }
-            }
+        val found = try {
+            compare(all)
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            log("Bilder vergleichen", e)
+            emptyList()
         }
         picks = found.ifEmpty { null }
-        if (found.isEmpty()) message = "Die Bilder ließen sich nicht lesen. Versuch es noch mal."
+        if (found.isNotEmpty()) return
+        // Nicht bei jedem Start wieder daran scheitern
+        withContext(Dispatchers.IO) { setAside(all.map { it.file }) }
+        message = "Die Bilder ließen sich nicht vergleichen."
+        rescue()
+    }
+
+    private suspend fun compare(all: List<Take>): List<SoloShot> = withContext(Dispatchers.Default) {
+        val model = all.first().template?.let { Templates.find(context, it) }
+        val want = model?.body?.let { if (all.first().flip) it.mirrored() else it }
+        val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
+        val match = try {
+            BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> if (want == null) 1f else coach(want, me, model.away, t.front, true).match } ?: 0f } }
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            log("Auswahl", e)
+            images.map { 0f }
+        }
+        val (sharp, closed) = try {
+            judge(images.size) { PhotoStore.half(images[it].first.file) }
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            log("Augen", e)
+            images.map { 0f } to images.map { 0f }
+        }
+        val order = rank(match, sharp, closed)
+        // In Bewegung zählt Abwechslung: das beste jeder Ansage liegt vorn und ist schon gewählt
+        val moving = want == null && images.any { it.first.round > 0 }
+        val picks = if (moving) order.distinctBy { images[it].first.round }.take(MOTION_PICKS) else order.take(1)
+        (if (moving) varied(order, images.map { it.first.round }) else order).map { i ->
+            images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }, t.template, t.flip, t.format, i in picks) }
+        }
     }
 
     /** Ausgewählte Bilder in die Galerie legen, den Rest wegwerfen. Liefert die Adressen in derselben Reihenfolge. */
@@ -1040,7 +1138,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val me = if (upright && want != null) BodyFinder(files, 4).use { it.find(img) } else null
             val (x, y, zoom) = if (want != null && me != null) align(want, me) else Triple(0f, 0f, 1f)
             Proposal(Look.AUTO, Edit.OWN_AMOUNT, Format.CLASSIC, x, y, zoom, model = true, palette = Palette.of(PhotoStore.rgb(model)))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Wie das Vorbild", e)
             null
         }
@@ -1061,7 +1160,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun lookCloser(img: RgbImage, id: Int, r: FloatArray, zoom: Float) {
         val s = try {
             composer?.closer(img, minOf(MAX_SHARP, zoomRange.endInclusive) / zoom, format)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Zweiter Blick", e)
             null
         } ?: return
@@ -1217,7 +1317,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val started = SystemClock.uptimeMillis()
             val s = try {
                 search.far()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
                 log("Fernblick", e)
                 null
             }
@@ -1342,7 +1443,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         insisted = true
         guide.reset(now, zoom)
         guide.requestSearch(now)
-        if (composer == null) message = "Einen Moment, die Bilderkennung lädt noch."
+        message = when {
+            Starts.careful -> CAREFUL
+            simple -> "Die Suche geht mit dieser Kamera gerade nicht. Fotografieren kannst du trotzdem."
+            composer == null -> "Einen Moment, die Bilderkennung lädt noch."
+            else -> return
+        }
     }
 
     /** Wonach die Suche schaut. Gilt, bis die App zugeht: Wer morgen wiederkommt, soll nicht rätseln, warum sie nur noch Tiere findet. */
@@ -1420,7 +1526,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
         try {
             ai()?.propose(PhotoStore.rgb(small), format).orEmpty()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Versionen", e)
             emptyList()
         }
@@ -1430,7 +1537,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun hunt(photo: Bitmap, side: Int): List<Proposal>? = withContext(Dispatchers.Default) {
         try {
             ai()?.finds(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Suche im Foto", e)
             null
         }
@@ -1504,7 +1612,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             ai()?.fit(PhotoStore.rgb(small), ratio)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             log("Ausschnitt anpassen", e)
             null
         }
@@ -1516,7 +1624,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try {
             // Selten gebraucht, darum danach gleich wieder aus dem Speicher
             PeopleFinder(files, 4).use { it.bystanders(PhotoStore.rgb(photo)) }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Leute im Hintergrund", e)
             emptyList()
         }
@@ -1526,7 +1635,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun piece(photo: Bitmap): Piece = withContext(Dispatchers.Default) {
         val head = try {
             BodyFinder(files, 4).use { it.find(PhotoStore.rgb(photo)) }?.joints?.take(5)?.filter { it.score > 0.3f }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Collage", e)
             null
         }
@@ -1539,7 +1649,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
         try {
             ai()?.layers(PhotoStore.rgb(small))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Tiefe", e)
             null
         }
@@ -1550,7 +1661,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val img = PhotoStore.rgb(photo)
         try {
             ai()?.freshen(img)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Auffrischen", e)
             null
         } ?: Look.traits(img).let { Fresh(withAuto(looksFor(it.mood, it)), null, it.mood) }
@@ -1649,6 +1761,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val cap = capture
         if (cap == null) {
             message = "Die Kamera startet noch. Drück gleich noch mal ab."
+            again()
+            return false
+        }
+        // Halbe RAW-Dateien blieben in der Galerie liegen
+        if (pro.raw && context.filesDir.usableSpace < LITTLE_SPACE) {
+            pro = pro.copy(raw = false)
+            message = "Für RAW ist kein Platz mehr. Ich habe es ausgeschaltet, drück noch mal ab."
+            again()
             return false
         }
         capturing = true
@@ -1682,7 +1802,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             capturing = false
             gathering = false
             restart()
-            message = "Die Kamera hat nicht geantwortet. Drück noch mal ab."
+            message = "Die Kamera hat nicht geantwortet. Ich starte sie neu, drück gleich noch mal ab."
+            again()
         }
         val name = "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
         // Selfies so speichern, wie man sich in der Vorschau gesehen hat
@@ -1720,7 +1841,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             if (shot != shotId || !capturing) return
             finish()
             restart()
-            message = "Das Foto hat nicht geklappt. Drück noch mal ab."
+            message = if (context.filesDir.usableSpace < LITTLE_SPACE) FULL else "Das Foto hat nicht geklappt. Drück noch mal ab."
         }
         scope.launch(Dispatchers.Main) {
             settleLight()
@@ -1744,7 +1865,26 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
                 val (file, pose) = quiet?.let { it.file to (it.pose ?: r) } ?: series(now, meta, wider, r)
                 if (shot == shotId) gathering = false
-                done(PhotoStore.publish(context, file, name).also { landed = true }, pose)
+                val uri = try {
+                    // Die anderen Bilder der Reihe brauchen nur Platz
+                    withContext(Dispatchers.IO) { file.parentFile?.listFiles()?.forEach { if (it != file) it.delete() } }
+                    PhotoStore.publish(context, file, name)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    log("Foto ablegen", e)
+                    val kept = withContext(Dispatchers.IO) {
+                        val to = File(File(context.filesDir, RESCUE_FOLDER).apply { mkdirs() }, "${System.currentTimeMillis()}.jpg")
+                        file.renameTo(to).also { if (it) runCatching { Take(to, pose).also { t -> t.zoom = wider; t.turns = turns; t.format = format; t.room = wider / zoom }.note() } }
+                    }
+                    if (!kept) throw IllegalStateException(e)
+                    landed = true
+                    finish()
+                    restart()
+                    message = (if (context.filesDir.usableSpace < LITTLE_SPACE) "Dein Handy ist voll. Das Foto ist sicher" else "Die Galerie nimmt gerade nichts an. Das Foto ist sicher") + " und kommt nach, sobald es geht und du die App neu öffnest."
+                    return@launch
+                }
+                landed = true
+                done(uri, pose)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1762,20 +1902,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         var format = Format.CLASSIC
         var round = 0
         var turns = 0
+        /** Reserve am Rand fürs Geraderücken, siehe [Tilt.room]. */
+        var room = 1f
 
         /** Angaben neben das Bild legen, damit eine Sitzung auch dann nicht verloren ist, wenn Android die App beendet. */
-        fun note() = File(file.path + NOTE).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty(), round, turns).joinToString("\n"))
+        fun note() = noteOf(file).writeText(listOf(zoom, front, template.orEmpty(), flip, format.name, pose?.joinToString(",").orEmpty(), round, turns, room).joinToString("\n"))
 
         companion object {
-            private const val NOTE = ".txt"
+            fun noteOf(file: File) = File(file.path + ".txt")
 
             fun read(file: File): Take = runCatching {
-                val all = File(file.path + NOTE).readLines()
+                val all = noteOf(file).readLines()
                 val (zoom, front, template, flip, format) = all
-                Take(file, all.getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.toFloatArray()).also {
+                Take(file, all.getOrNull(5)?.ifEmpty { null }?.split(',')?.map { it.toFloat() }?.takeIf { it.size == 9 }?.toFloatArray()).also {
                     it.zoom = zoom.toFloat(); it.front = front.toBoolean(); it.template = template.ifEmpty { null }; it.flip = flip.toBoolean(); it.format = Format.valueOf(format)
                     it.round = all.getOrNull(6)?.toIntOrNull() ?: 0
                     it.turns = all.getOrNull(7)?.toIntOrNull() ?: 0
+                    it.room = all.getOrNull(8)?.toFloatOrNull() ?: 1f
                 }
             }.getOrElse { Take(file, null) }
         }
@@ -1789,14 +1932,15 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try {
             val (sharp, closed) = judge(photos.size) { i -> PhotoStore.load(context, photos[i].uri, 1800).let { b -> PhotoStore.rgb(b).also { b.recycle() } } }
             rank(photos.map { 0f }, sharp, closed).first()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             log("Beste der Serie", e)
             0
         }
     }
 
     /** Erst beim ersten Bild mit Menschen nötig; fehlt etwas, zählt nur die Schärfe. */
-    private fun faces(): FaceReader? = if (closed) null else reader ?: try {
+    private fun faces(): FaceReader? = if (closed || Starts.careful) null else reader ?: try {
         FaceReader(files).also { reader = it }
     } catch (e: Throwable) {
         log("Gesichter", e)
@@ -1830,7 +1974,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 val turns = takes.map { t -> t.pose?.let { p -> first?.let { turnBetween(it, p) } } ?: 0f }
                 val (sharp, closed) = judge(takes.size, quick = true) { PhotoStore.half(takes[it].file) }
                 bestShot(sharp, turns, zoom, closed)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
                 log("Schärfe", e)
                 0
             }
@@ -1868,17 +2013,23 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             },
         )
         var pose = before
+        val whole = HashSet<Boolean>()
         cap.takePicture(options("image/x-adobe-dng").build(), options("image/jpeg").setMetadata(meta).build(), ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
             override fun onCaptureStarted() {
                 pose = poseAt(SystemClock.elapsedRealtimeNanos()) ?: pose
             }
 
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                whole += result.imageFormat == ImageFormat.RAW_SENSOR
                 if (result.imageFormat == ImageFormat.RAW_SENSOR) return
                 result.savedUri?.let { done(it, pose) } ?: failed(IllegalStateException("Foto ohne Adresse"))
             }
 
-            override fun onError(e: ImageCaptureException) = failed(e)
+            override fun onError(e: ImageCaptureException) {
+                // Was abgebrochen ist, liegt sonst als halbe Datei in der Galerie
+                scope.launch(Dispatchers.IO) { for (raw in listOf(true, false)) if (raw !in whole) PhotoStore.dropHalf(context, name + if (raw) ".dng" else ".jpg") }
+                if (false in whole) message = "Das Foto ist da, aber die RAW-Datei hat nicht geklappt." else failed(e)
+            }
         })
     }
 
@@ -1989,6 +2140,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         /** So viele verschiedene Bilder sind nach „Shooting“ schon gewählt. */
         const val MOTION_PICKS = 4
         const val SOLO_FOLDER = "allein"
+        const val RESCUE_FOLDER = "gerettet"
+        /** Darunter wird es eng: Ein Foto braucht mit seiner Reihe und der Kopie in der Galerie bis zu 100 MB. */
+        const val LITTLE_SPACE = 200_000_000L
+        const val FULL = "Dein Handy ist voll. Mach unter „Fotos“, „Aufräumen“ Platz, dann drück noch mal ab."
+        const val NO_CAMERA = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und drück auf den Auslöser, dann versuche ich es noch mal."
+        const val CAREFUL = "Die App ist zuletzt beim Start abgestürzt. Diesmal läuft sie ohne Suche. Schließ sie danach ganz und öffne sie neu."
         const val PICK_SIDE = 1100
 
         /** So lange darf die Serie nach dem ersten Bild höchstens dauern. */

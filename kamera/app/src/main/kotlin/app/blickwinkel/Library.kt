@@ -28,6 +28,36 @@ object Library {
 
     private fun prefs(context: Context) = context.getSharedPreferences("library", Context.MODE_PRIVATE)
 
+    /** Alles vergessen, was an einem Foto hängt; die eigenen Filter bleiben. true = steht so auf dem Speicher. */
+    internal fun clear(context: Context) = prefs(context).edit().apply { prefs(context).all.keys.filter { it != FILTERS }.forEach(::remove) }.commit()
+
+    /** Fotos, deren Bearbeitung die Karte von nah und fern braucht. */
+    internal fun layered(context: Context) = prefs(context).all.filter { (k, v) -> k.startsWith(EDIT) && Edit.decode(v as? String)?.needsLayers == true }.keys.map { it.removePrefix(EDIT) }
+
+    /** Zu welchen Fotos es eine Bearbeitung gibt. */
+    internal fun edited(all: Map<String, *>) = all.keys.filter { it.startsWith(EDIT) }.map { it.removePrefix(EDIT) }
+
+    /** Dasselbe mit neuen Adressen, siehe [Moving]. Was keine mehr hat, fällt weg. */
+    internal fun moved(all: Map<String, Any?>, to: (String) -> String?): Map<String, Any> = buildMap {
+        for ((k, v) in all) {
+            if (v == null || k == FILTERS || k.startsWith(COPY)) continue
+            val kind = listOf(EDIT, CHOSEN, SAVED, MODEL, IMPORT).find { k.startsWith(it) }
+            val key = if (kind == null) k else kind + (to(k.removePrefix(kind)) ?: continue)
+            put(key, if (kind != SAVED) v else v.toString().lines().chunked(2).filter { it.size == 2 }.mapNotNull { (f, e) -> to(f)?.let { "$it\n$e" } }.ifEmpty { null }?.joinToString("\n") ?: continue)
+        }
+        // Die eigenen Filter hängen an keinem Foto
+        all[FILTERS]?.let { put(FILTERS, it) }
+    }
+
+    /** Nimmt die eigenen Filter einer Sicherung dazu; gleiche gibt es nicht doppelt. */
+    internal fun addFilters(context: Context, from: Map<String, Any?>) {
+        val here = filters(context)
+        val more = parseFilters(from[FILTERS] as? String).filter { n -> here.none { it.palette == n.palette } }
+        if (more.isNotEmpty()) saveFilters(context, here + more.map { n -> if (here.any { it.name == n.name }) n.copy(name = n.name + " (alt)") else n })
+    }
+
+    private fun parseFilters(text: String?) = text.orEmpty().lines().mapNotNull { l -> Palette.decode(l.substringAfter('|'))?.let { OwnFilter(l.substringBefore('|'), it) } }
+
     fun isOriginal(name: String) = ORIGINAL.matches(name)
 
     fun rawName(name: String) = name.substringBeforeLast('.') + ".dng"
@@ -44,12 +74,25 @@ object Library {
         (taken + imported).sortedByDescending { it.time }
     }
 
+    /** Das neueste Foto; null auch dann, wenn die Galerie gerade nicht antwortet. */
+    suspend fun last(context: Context): Uri? = try {
+        all(context).firstOrNull()?.uri
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Blickwinkel", "Galerie", e)
+        null
+    }
+
     fun edit(context: Context, uri: Uri): Edit = Edit.decode(prefs(context).getString(EDIT + uri, null)) ?: Edit()
 
     fun saveEdit(context: Context, uri: Uri, edit: Edit) = prefs(context).edit().putString(EDIT + uri, edit.encode()).apply()
 
+    /** Steht alles Gemerkte wirklich auf dem Speicher? Android sagt es sonst nicht, wenn kein Platz mehr war. */
+    suspend fun settled(context: Context): Boolean = withContext(Dispatchers.IO) { prefs(context).edit().commit() }
+
     /** Eigene Filter, der neueste zuerst. */
-    fun filters(context: Context): List<OwnFilter> = prefs(context).getString(FILTERS, null).orEmpty().lines().mapNotNull { l -> Palette.decode(l.substringAfter('|'))?.let { OwnFilter(l.substringBefore('|'), it) } }
+    fun filters(context: Context): List<OwnFilter> = parseFilters(prefs(context).getString(FILTERS, null))
 
     fun addFilter(context: Context, p: Palette): OwnFilter {
         val old = filters(context)
@@ -208,10 +251,17 @@ object Library {
 
     /** Vergisst Fotos, die es nirgends mehr gibt, auch nicht im Papierkorb: Bearbeitung, Tiefenkarte, geputzte Stücke. */
     suspend fun sweep(context: Context) = withContext(Dispatchers.IO) {
+        runCatching { sweepAll(context) }.onFailure { if (it is CancellationException) throw it else Log.w("Blickwinkel", "Aufräumen beim Start", it) }
+    }
+
+    private suspend fun sweepAll(context: Context) {
         PhotoStore.tidyCache(context)
+        Moving.settle(context)
+        Moving.remember(context)
+        DepthStore.trim(context, layered(context))
         // Ohne vollen Zugriff zeigt Android ältere Aufnahmen vielleicht nur nicht an
-        if (Gallery.access(context) != Gallery.Access.ALL) return@withContext
-        if (all(context).none { !it.imported }) return@withContext
+        if (Gallery.access(context) != Gallery.Access.ALL) return
+        if (all(context).none { !it.imported }) return
         val withTrash = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
         val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString()
         for (key in prefs(context).all.keys.filter { it.startsWith(EDIT + own) }) {
@@ -226,7 +276,7 @@ object Library {
     private const val EDIT = "edit:"
     private const val CHOSEN = "chosen:"
     private const val SAVED = "saved:"
-    private const val VERSIONS = 8
+    private const val VERSIONS = 3
     private const val COPY = "copy:"
     private const val MODEL = "model:"
     private const val IMPORT = "import:"

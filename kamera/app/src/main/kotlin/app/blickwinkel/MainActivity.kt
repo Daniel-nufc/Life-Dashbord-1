@@ -48,16 +48,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Phase
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -131,6 +134,11 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
+    override fun onStop() {
+        super.onStop()
+        Starts.well(this)
+    }
+
     private fun take(intent: Intent?) {
         // Aus der Übersicht wieder geöffnet, liefert Android die alte Anfrage noch einmal
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
@@ -140,6 +148,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Journal(this).watchCrashes()
+        Starts.begin(this)
+        Moving.check(this)
+        lifecycleScope.launch { delay(Starts.SURVIVED_MS); Starts.well(this@MainActivity) }
         // Nach dem Drehen oder Wiederherstellen nicht noch einmal
         if (savedInstanceState == null) take(intent)
         val black = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -284,7 +295,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     fun go(to: Place) {
         if (to == Place.CAMERA) {
-            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
+            scope.launch { engine.showLast(Library.last(context)) }
             engine.restart()
         }
         place = to
@@ -304,6 +315,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             }
         }
     }
+    // Im geteilten Bildschirm dreht sich das Fenster, ohne dass die App es verlässt
+    val turned = LocalConfiguration.current
+    LaunchedEffect(turned) { engine.pose.displayRotation = androidView.display?.rotation ?: 0 }
     fun useTemplate(t: Template) {
         scope.launch {
             val s = Templates.stencil(context, t) ?: return@launch
@@ -418,19 +432,20 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     // Der Rundumblick legt das Vorbild weg
     LaunchedEffect(engine.template) { if (engine.template == null) ghost = null }
     LaunchedEffect(engine) { own = withContext(Dispatchers.IO) { Templates.own(context) } }
-    LaunchedEffect(engine) { engine.recover(); Library.sweep(context) }
+    LaunchedEffect(engine) { engine.recover(); if (!Starts.careful) Library.sweep(context) }
     LaunchedEffect(engine) {
         engine.ultra = prefs.getBoolean("ultra", false)
         if (!prefs.getBoolean("auto", true)) engine.changeAuto(false)
     }
     LaunchedEffect(engine) { engine.changeNight(prefs.getBoolean("night", false)) }
-    LaunchedEffect(engine) { engine.showLast(Library.all(context).firstOrNull()?.uri) }
+    LaunchedEffect(engine) { engine.showLast(Library.last(context)) }
     val opened = open
     if (opened != null) {
         ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück") {
             open = null
+            Errands.run(context, say = { c, t -> Errands.toast(c, t) }) { if (Library.settled(context)) null else "Dein Handy ist voll. Die letzte Bearbeitung ließ sich nicht merken." }
             // Vielleicht wurde das Foto gerade gelöscht
-            scope.launch { engine.showLast(Library.all(context).firstOrNull()?.uri) }
+            scope.launch { engine.showLast(Library.last(context)) }
             engine.restart()
         }
         return
@@ -494,6 +509,27 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             var reach by remember { mutableStateOf(Likes.reach(context)) }
             var habit by remember { mutableStateOf(Likes.habit(context)) }
             var ultra by remember { mutableStateOf(engine.ultra) }
+            var securing by remember { mutableStateOf<String?>(null) }
+            val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { to ->
+                if (to != null) {
+                    securing = "Sichert"
+                    Errands.run(context, { securing = null }) { Backup.save(context.applicationContext, to) }
+                }
+            }
+            val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { from ->
+                if (from != null) {
+                    securing = "Liest ein"
+                    Errands.run(context, { securing = null }) {
+                        Errands.attempt("Das Einlesen hat nicht geklappt. Ist noch Platz auf dem Handy?") {
+                            Backup.load(context.applicationContext, from).also {
+                                Likes.apply(context)
+                                // Damit überall gleich gilt, was dazugekommen ist
+                                (context as? android.app.Activity)?.takeIf { !it.isDestroyed }?.recreate()
+                            }
+                        }
+                    }
+                }
+            }
             SettingsScreen(
                 engine.auto, ::changeAuto, grid, ::changeGrid, onward, { onward = it; prefs.edit().putBoolean("onward", it).apply() }, versionOf(context), remember { journal.summary() },
                 reach, { reach = it; Likes.set(context, it) }, habit, { Likes.forget(context); habit = Likes.habit(context) },
@@ -506,6 +542,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 },
                 onLicenses = { page = Page.LICENSES },
                 onBack = { page = null },
+                onSave = { backup.launch("Blickwinkel-Sicherung-${LocalDate.now()}.zip") },
+                onRead = { restore.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) },
+                working = securing,
             )
             return
         }

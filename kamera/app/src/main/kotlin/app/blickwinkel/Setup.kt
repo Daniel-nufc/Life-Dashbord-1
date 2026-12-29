@@ -76,6 +76,7 @@ fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
     reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit, ultra: Boolean, onUltra: (Boolean) -> Unit,
     onButton: () -> Unit, onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
+    onSave: () -> Unit = {}, onRead: () -> Unit = {}, working: String? = null,
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -108,6 +109,16 @@ fun SettingsScreen(
         Entry("Mit der Seitentaste starten", "Handy-Einstellungen, „Erweiterte Funktionen“, „Funktionstaste“, „Zweimal drücken“: dort Blickwinkel wählen.", onButton)
         Line()
         Entry("So geht’s", "In drei Schritten zum Foto", onHelp)
+        Line()
+        Column(Modifier.padding(vertical = 14.dp)) {
+            Text("Sichern", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)
+            Text("Für ein neues Handy: Bearbeitungen, eigene Filter und Posen, Schätze und Einstellungen in einer Datei. Die Fotos selbst sind nicht dabei.", Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp))
+            if (working != null) Text(working, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), color = Yellow, style = Label)
+            else Row(Modifier.padding(start = 4.dp)) {
+                QuietButton("Jetzt sichern", color = Yellow, onClick = onSave)
+                QuietButton("Einlesen", onClick = onRead)
+            }
+        }
         Line()
         Entry("Bericht teilen", (numbers ?: "Noch keine Suche gezählt.") + " Hilft beim Verbessern, wenn etwas hakt. Ohne Fotos und ohne Ort, und nur, wenn du ihn selbst verschickst.", onReport)
         Line()

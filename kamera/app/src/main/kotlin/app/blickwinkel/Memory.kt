@@ -170,5 +170,20 @@ class Memory(context: Context) {
         check(new.renameTo(file))
     }
 
-    private companion object { const val GONE = "x|" }
+    companion object {
+        private const val GONE = "x|"
+
+        /**
+         * Nimmt die Entscheidungen einer Sicherung dazu, ohne hier schon Entschiedenes zu ändern. Erkannt werden Bilder am Inhalt;
+         * die Adresse braucht nur das Zurückholen, sie darf also fehlen.
+         */
+        internal fun add(context: Context, lines: List<String>, to: (String) -> String?) {
+            val file = File(context.filesDir, "entschieden.txt")
+            fun id(l: String) = l.split('|').getOrNull(2)
+            val known = if (file.exists()) file.readLines().mapNotNullTo(HashSet(), ::id) else emptySet()
+            val gone = lines.filter { it.startsWith(GONE) }.mapTo(HashSet()) { it.removePrefix(GONE) }
+            val more = lines.filter { l -> !l.startsWith(GONE) && id(l)?.let { it !in known && it !in gone } == true }.map { l -> l.split('|').toMutableList().also { it[1] = to(it[1]).orEmpty() }.joinToString("|") }
+            if (more.isNotEmpty()) file.appendText("\n" + more.joinToString("\n", postfix = "\n"))
+        }
+    }
 }

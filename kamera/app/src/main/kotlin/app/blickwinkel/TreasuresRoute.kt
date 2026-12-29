@@ -154,8 +154,8 @@ internal fun TreasuresRoute(
     LaunchedEffect(Unit) { Previews.tidy(context) }
     LaunchedEffect(access) {
         if (access == Gallery.Access.NONE) return@LaunchedEffect
-        val every = Gallery.photos(context, 0)
-        val all = Gallery.photos(context, Treasures.MIN_SIDE)
+        val every = Gallery.calm(context, 0)
+        val all = Gallery.calm(context, Treasures.MIN_SIDE)
         val memory = withContext(Dispatchers.IO) { Treasures.load(context) }
         known = memory.found
         glances = memory.glances

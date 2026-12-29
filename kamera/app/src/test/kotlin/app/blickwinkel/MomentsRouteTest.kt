@@ -159,4 +159,26 @@ class MomentsRouteTest {
         assertTrue(hunt.progress == null && hunt.found == null && said.isEmpty())
         scope.cancel()
     }
+
+    @Test
+    fun `frisch Gefilmtes geht nicht ungefragt verloren`() {
+        var kept = 0
+        var dropped = 0
+        rule.show { DropFilmDialog({}, { dropped++ }) { kept++ } }
+        rule.onNodeWithText("Was wird aus dem Video?").assertExists()
+        rule.onNodeWithText("In die Galerie").performClick()
+        rule.onNodeWithText("Verwerfen").performClick()
+        assertEquals(1 to 1, kept to dropped)
+        val context = rule.activity.applicationContext
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val hunt = MomentHunt(context, scope, { _, _ -> emptyList() }, { _, _ -> Fake() }, { _, _ -> Uri.EMPTY }, { _, _ -> })
+        val file = PhotoStore.momentFile(context).apply { writeText("film") }
+        val own = PhotoStore.shareUri(context, file)
+        assertEquals("Noch nichts gefilmt", null, hunt.fresh(null))
+        rule.runOnUiThread { hunt.start(own) }
+        assertEquals(file, hunt.fresh(own))
+        rule.runOnUiThread { hunt.start(Uri.parse("content://media/external/video/media/3")) }
+        assertEquals("Ein Video aus der Galerie bleibt ohnehin", null, hunt.fresh(own))
+        scope.cancel()
+    }
 }

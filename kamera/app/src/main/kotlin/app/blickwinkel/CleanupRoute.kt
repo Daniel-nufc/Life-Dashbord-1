@@ -462,8 +462,10 @@ fun CleanupRoute(freshen: suspend (Bitmap) -> Fresh, go: (Place) -> Unit, best: 
                     trashDoubles = { chosen ->
                         if (!moved()) scope.launch(Dispatchers.Main.immediate) {
                             // Kurz vorher nachsehen, ob das Bild, das bleiben soll, wirklich noch da ist
-                            val there = withContext(Dispatchers.IO) { Gallery.where(context, chosen.map { it.keep.uri }) }
-                            val safe = chosen.filter { there[it.keep.uri] == Gallery.Where.GALLERY }
+                            val safe = withContext(Dispatchers.IO) {
+                                val there = Gallery.where(context, chosen.map { it.keep.uri })
+                                chosen.filter { there[it.keep.uri] == Gallery.Where.GALLERY && Gallery.unchanged(context, it.extra + it.keep) }
+                            }
                             if (safe.size < chosen.size) {
                                 doubles = DoublesUi()
                                 recount++

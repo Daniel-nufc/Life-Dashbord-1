@@ -50,10 +50,15 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shots by remember { mutableStateOf<List<Shot>?>(null) }
-    fun refresh() = scope.launch { shots = Library.all(context) }
+    suspend fun list(): List<Shot> = runCatching { Library.all(context) }.getOrElse {
+        if (it is CancellationException) throw it
+        Errands.toast(context, "Die Galerie antwortet gerade nicht. Öffne die App noch mal.")
+        shots.orEmpty()
+    }
+    fun refresh() = scope.launch { shots = list() }
     var picked by remember { mutableStateOf<List<Shot>?>(null) }
     val work = LibraryWork
-    LaunchedEffect(work.version) { shots = Library.all(context) }
+    LaunchedEffect(work.version) { shots = list() }
     var here by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { here = false } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MOST_AT_ONCE)) { all ->

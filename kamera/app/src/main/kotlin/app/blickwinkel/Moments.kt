@@ -12,11 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.Moment
 import app.blickwinkel.composer.Tilt
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -183,6 +186,9 @@ class MomentHunt(
         saved.clear()
     }
 
+    /** Selbst gefilmt und noch nicht gespeichert: Das Video gäbe es nach dem Verlassen nirgends mehr. */
+    fun fresh(own: Uri?): File? = own?.let { PhotoStore.momentFileOf(context, it) }?.takeIf { video == own && it.length() > 0 }
+
     /** Die Seite ist zu: Auch das eben Gefilmte kann weg. Läuft noch das Speichern, erst danach. */
     fun leave() {
         stop()
@@ -199,20 +205,43 @@ fun MomentsRoute(hunt: MomentHunt, onOpen: (Uri) -> Unit, onBack: () -> Unit) {
     fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     val context = LocalContext.current
     var own by rememberSaveable { mutableStateOf<String?>(null) }
-    val film = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok -> own?.takeIf { ok }?.let { hunt.start(Uri.parse(it)) } }
+    var storing by remember { mutableStateOf(false) }
+    val film = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok ->
+        // Manche Kamera-Apps melden „abgebrochen“, obwohl das Video da ist
+        own?.let(Uri::parse)?.takeIf { ok || (PhotoStore.momentFileOf(context, it)?.length() ?: 0) > 0 }?.let(hunt::start)
+    }
     fun record() {
         val to = PhotoStore.shareUri(context, PhotoStore.momentFile(context))
         own = to.toString()
         // Ohne Kamera-Erlaubnis oder ohne Kamera-App geht nur die Galerie
         runCatching { film.launch(to) }.onFailure { Errands.toast(context, "Filmen geht hier nicht. Nimm ein Video aus der Galerie.") }
     }
-    fun back() {
+    fun leave() {
         hunt.leave()
         onBack()
     }
-    BackHandler(onBack = ::back)
-    MomentsScreen(hunt.progress, hunt.found, hunt.picked, hunt.saved, hunt.saving, hunt::toggle, { hunt.keep(onOpen) }, ::choose, ::record, ::back)
+    var asking by remember { mutableStateOf(false) }
+    fun back() { if (hunt.saving == null && hunt.fresh(own?.let(Uri::parse)) != null) asking = true else leave() }
+    if (asking) DropFilmDialog({ asking = false }, onDrop = { asking = false; leave() }) {
+        asking = false
+        val film = hunt.fresh(own?.let(Uri::parse)) ?: return@DropFilmDialog leave()
+        // Erst wenn es sicher in der Galerie liegt, darf das Original weg
+        storing = true
+        Errands.run(context, { storing = false }) { Film.save(context, film).let { leave(); "Das Video liegt in der Galerie." } }
+    }
+    BackHandler { if (!storing) back() }
+    MomentsScreen(hunt.progress, hunt.found, hunt.picked, hunt.saved, if (storing) "Speichert das Video" else hunt.saving, hunt::toggle, { hunt.keep(onOpen) }, ::choose, ::record, ::back)
 }
+
+@Composable
+fun DropFilmDialog(onClose: () -> Unit, onDrop: () -> Unit, onKeep: () -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = { QuietButton("In die Galerie", color = Yellow, onClick = onKeep) },
+    dismissButton = { QuietButton("Verwerfen", onClick = onDrop) },
+    title = { Text("Was wird aus dem Video?") },
+    text = { Text("Du hast es nur für diese Seite gefilmt. Verworfen ist es weg, gespeicherte Fotos daraus bleiben.") },
+    containerColor = Panel, shape = Corner,
+)
 
 @Composable
 fun MomentsScreen(

@@ -105,7 +105,7 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
     var making by remember { mutableStateOf<Pair<OutingUse, List<Shot>>?>(null) }
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { access = Gallery.access(context) }
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { access = Gallery.access(context) } }
-    LaunchedEffect(access) { if (access != Gallery.Access.NONE) trips = withContext(Dispatchers.Default) { Outings.of(Gallery.photos(context, 0)) } }
+    LaunchedEffect(access) { if (access != Gallery.Access.NONE) trips = withContext(Dispatchers.Default) { Outings.of(Gallery.calm(context, 0)) } }
     making?.let { (what, all) ->
         return when (what) {
             OutingUse.POST -> PostRoute(all, fit) { making = null }
