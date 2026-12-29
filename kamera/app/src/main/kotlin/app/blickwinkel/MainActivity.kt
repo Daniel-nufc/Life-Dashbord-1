@@ -204,7 +204,7 @@ private fun Root(shared: Shared?, keys: Keys, onShared: () -> Unit) {
 private class Opened(val uri: Uri, val fresh: Boolean = false)
 
 /** Seiten, die über der Kamera aufgehen. */
-private enum class Page { SETTINGS, HELP, LICENSES, LIGHT }
+private enum class Page { SETTINGS, HELP, LICENSES, LIGHT, CHECK }
 
 @Composable
 private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
@@ -563,15 +563,13 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 ultra, { ultra = it; engine.ultra = it; prefs.edit().putBoolean("ultra", it).apply() },
                 onButton = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } },
                 onHelp = { page = Page.HELP },
-                onReport = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journal.report(versionOf(context)))
-                    context.startActivity(Intent.createChooser(send, null))
-                },
+                onReport = { shareReport(context, journal) },
                 onLicenses = { page = Page.LICENSES },
                 onBack = { page = null },
                 onSave = { secure(false) },
                 onRead = { secure(true) },
                 working = securing,
+                onCheck = { page = Page.CHECK },
                 flair = flair, onForgetFlair = { Likes.forgetFlair(context); flair = Likes.flair(context) },
             )
             return
@@ -579,6 +577,17 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         Page.HELP -> {
             BackHandler { page = Page.SETTINGS }
             IntroScreen("Verstanden") { page = Page.SETTINGS }
+            return
+        }
+        Page.CHECK -> {
+            BackHandler { page = Page.SETTINGS }
+            val journal = remember { Journal(context) }
+            var turn by remember { mutableIntStateOf(0) }
+            val all by produceState<List<Finding>?>(null, turn) {
+                value = null
+                value = Check.run(context) { Brain.load(engine.files) }.also { journal.add("Selbsttest", Check.line(it)) }
+            }
+            CheckScreen(all, { turn++ }, { shareReport(context, journal) }) { page = Page.SETTINGS }
             return
         }
         Page.LICENSES -> {
@@ -700,4 +709,9 @@ private fun send(context: Context, send: Intent, app: String?) {
         Toast.makeText(context, "Instagram ist nicht installiert.", Toast.LENGTH_SHORT).show()
         send(context, send.setPackage(null), null)
     }
+}
+
+private fun shareReport(context: Context, journal: Journal) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journal.report(versionOf(context)))
+    context.startActivity(Intent.createChooser(send, null))
 }

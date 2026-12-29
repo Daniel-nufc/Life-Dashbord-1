@@ -1793,6 +1793,24 @@ class ScreenshotTest {
     }
 
     @Test
+    fun selbsttest() {
+        val all = listOf(
+            Finding("Motivsuche", "Findet das Testmotiv in 1,4 Sekunden."), Finding("Kamera", "Bereit, Zoom von 0,6x bis 100x."), Finding("Gerade Fotos", "Der Lagesensor ist da."),
+            Finding("Galerie", "Ich sehe nur einen Teil. Für „Schätze“ und „Aufräumen“ gib alle Fotos frei: Handy-Einstellungen, Apps, Blickwinkel.", Finding.State.HINT),
+            Finding("Speicherplatz", "0,1 GB frei. 2 Fotos warten noch auf Platz. Räum etwas weg und öffne dann die Kamera.", Finding.State.BAD),
+        )
+        var now by mutableStateOf<List<Finding>?>(null)
+        var again = 0
+        rule.show { CheckScreen(now, { again++ }, {}, {}) }
+        rule.onNodeWithText("Noch mal prüfen").assertDoesNotExist()
+        now = all
+        shot("25c_selbsttest")
+        rule.onNodeWithText("Eine Sache geht nicht").assertExists()
+        rule.onNodeWithText("Noch mal prüfen").performClick()
+        assertEquals(1, again)
+    }
+
+    @Test
     fun einstellungen() {
         val day = java.time.LocalDate.of(2026, 12, 23)
         val utc = java.time.ZoneOffset.UTC

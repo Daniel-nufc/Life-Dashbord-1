@@ -129,6 +129,24 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         return Search(list, granted, further)
     }
 
+    /**
+     * Probe für den Selbsttest: ein gemalter heller Strandfleck unter viel Himmel. [PROBED] kommt heraus, wenn das Handy die 8-Bit-Netze genau
+     * rechnet; Prozessoren, die dabei überlaufen, nehmen einen viel weiteren Rahmen. Null = gar nichts gefunden. Eigene Vorlieben zählen hier nicht.
+     */
+    fun probe(): Frame? {
+        val img = RgbImage(600, 800, IntArray(600 * 800) { i ->
+            val x = i % 600
+            val y = i / 600
+            val noise = (x * 7919 + y * 104729) % 23
+            when {
+                y < 400 -> 0xFF3C78D2.toInt()
+                x in 120..220 && y in 405..470 -> 0xFFF0DCAA.toInt() - noise * 0x010101
+                else -> 0xFF285028.toInt() + noise * 0x010101
+            }
+        })
+        return search(img, 6f, 1, Format.CLASSIC, signs = true).list.firstOrNull()?.frame
+    }
+
     /** Alles auf einmal; mit [far] steht der Fernblick an zweiter Stelle. */
     fun suggest(img: RgbImage, maxZoom: Float = 6f, count: Int = 3, format: Format = Format.CLASSIC, far: Boolean = false, scenery: () -> Unit = {}): List<Suggestion> {
         val s = search(img, maxZoom, count, format, scenery = scenery)
@@ -1754,3 +1772,6 @@ class Scene(
         private fun percentile(a: FloatArray, p: Float) = a.sortedArray()[((a.size - 1) * p).toInt()].coerceAtLeast(1e-4f)
     }
 }
+
+/** So breit ist der Rahmen von [Composer.probe], wenn genau gerechnet wird. */
+const val PROBED = 0.432f

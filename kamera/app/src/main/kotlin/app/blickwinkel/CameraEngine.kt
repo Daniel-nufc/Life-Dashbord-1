@@ -2304,7 +2304,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         /** So viele verschiedene Bilder sind nach „Shooting“ schon gewählt. */
         const val MOTION_PICKS = 4
         const val SOLO_FOLDER = "allein"
-        const val RESCUE_FOLDER = "gerettet"
         const val JPEG_LATE_MS = 3000L
         /** Darunter wird es eng: Ein Foto braucht mit seiner Reihe und der Kopie in der Galerie bis zu 100 MB. */
         const val LITTLE_SPACE = 200_000_000L
@@ -2350,3 +2349,8 @@ internal fun stepBack(zoom: Float, cost: Float, steps: List<Float>, least: Float
 }
 
 private const val MIN_ROOM = 0.8f
+
+/** Hier warten Fotos, die nicht mehr in die Galerie passten. */
+private const val RESCUE_FOLDER = "gerettet"
+
+internal fun rescued(context: Context) = File(context.filesDir, RESCUE_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }?.size ?: 0

@@ -127,8 +127,10 @@ private class TreasuresPage {
     var sifting by mutableStateOf<List<Treasure>?>(null)
     val decided = mutableStateListOf<Pair<Treasure, Boolean>>()
     val tints = mutableStateMapOf<Uri, Hue?>()
-    /** Was die App aus dem Durchsehen gelernt hat, siehe [Appeal]; leer = noch nichts. */
+    /** Was zur Note der Suche dazukommt, siehe [Appeal.notes]. */
     var appeal by mutableStateOf<Map<Uri, Float>>(emptyMap())
+    /** Steckt darin schon etwas aus dem Durchsehen? */
+    var learned by mutableStateOf(false)
     var busy by mutableStateOf<String?>(null)
 }
 
@@ -311,17 +313,13 @@ internal fun TreasuresRoute(
     LaunchedEffect(findings == null, page.sifting == null, searching) {
         if (findings == null || page.sifting != null || searching) return@LaunchedEffect
         val finds = known.values.filterNotNull().filter { here?.containsKey(it.uri) == true }
+        val power = context.getSystemService(PowerManager::class.java)
+        // Beim ersten Mal sind es viele: nur, solange man zuschaut und das Handy nicht heiß ist. Was fertig ist, bleibt gemerkt
+        val new = owner.lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.RESUMED) }.distinctUntilChanged().transformLatest { on ->
+            if (on) emit(Impressions.notes(context, finds, Treasures.Memory(liked = liked, hidden = hidden), { power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }, see))
+        }.first()
         val uris = finds.mapTo(HashSet()) { it.uri }
-        val yes = liked.filter { it in uris }
-        val no = hidden.filter { it in uris }
-        val new = if (!Appeal.ready(yes.size, no.size)) emptyMap() else {
-            val power = context.getSystemService(PowerManager::class.java)
-            // Beim ersten Mal sind es viele: nur, solange man zuschaut und das Handy nicht heiß ist. Was fertig ist, bleibt gemerkt
-            val views = owner.lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.RESUMED) }.distinctUntilChanged().transformLatest { on ->
-                if (on) emit(Impressions.of(context, finds, { power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }, see))
-            }.first()
-            withContext(Dispatchers.Default) { Appeal.learn(views, yes, no, finds.associate { it.uri to it.worth }) }
-        }
+        page.learned = Appeal.ready(liked.count { it in uris }, hidden.count { it in uris })
         if (new == page.appeal) return@LaunchedEffect
         // Wer schon weiter unten blättert, dem soll nichts unter dem Finger wegspringen
         snapshotFlow { page.grid.firstVisibleItemIndex }.first { it == 0 }
@@ -414,7 +412,7 @@ internal fun TreasuresRoute(
     val f = findings
     TreasuresScreen(
         TreasuresUi(
-            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0, learned = page.appeal.isNotEmpty(),
+            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0, learned = page.learned,
         ),
         TreasuresActions(
             open = ::open,

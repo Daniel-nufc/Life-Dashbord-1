@@ -77,7 +77,7 @@ fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
     reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit, ultra: Boolean, onUltra: (Boolean) -> Unit,
     onButton: () -> Unit, onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
-    onSave: () -> Unit = {}, onRead: () -> Unit = {}, working: String? = null, flair: Flair = Flair(), onForgetFlair: () -> Unit = {},
+    onSave: () -> Unit = {}, onRead: () -> Unit = {}, working: String? = null, flair: Flair = Flair(), onForgetFlair: () -> Unit = {}, onCheck: () -> Unit = {},
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -126,6 +126,8 @@ fun SettingsScreen(
                 QuietButton("Einlesen", onClick = onRead)
             }
         }
+        Line()
+        Entry("Selbsttest", "Prüft Motivsuche, Kamera, Galerie und Speicher und sagt, was zu tun ist, wenn etwas hakt.", onCheck)
         Line()
         Entry("Bericht teilen", (numbers ?: "Noch keine Suche gezählt.") + " Hilft beim Verbessern, wenn etwas hakt. Ohne Fotos und ohne Ort, und nur, wenn du ihn selbst verschickst.", onReport)
         Line()

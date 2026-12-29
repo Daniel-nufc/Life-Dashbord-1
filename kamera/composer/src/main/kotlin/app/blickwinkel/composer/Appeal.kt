@@ -1,5 +1,7 @@
 package app.blickwinkel.composer
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 /** Wie ein Ausschnitt wirkt, als 512 Zahlen, siehe [Models.impressions]. Klein genug, um es für Tausende Fotos zu merken. */
@@ -14,6 +16,26 @@ class View private constructor(internal val parts: ByteArray) {
             return View(ByteArray(SIZE) { Math.round(all[it] / most * 127).toByte() })
         }
         fun of(all: ByteArray): View = View(all.copyOf().also { require(it.size == SIZE) })
+    }
+}
+
+/**
+ * Was den meisten gefällt, gelernt aus den eigenen Noten für 1071 gewöhnliche Szenen. Die Note der Suche vergleicht Ausschnitte im selben
+ * Foto gut, ganz verschiedene Fotos aber nur mäßig; genau das kann das hier. Siehe README 5.1. [bytes]: appeal.bin, 512 Gewichte und ein Abstand.
+ */
+class Crowd(bytes: ByteBuffer) {
+    private val weights = FloatArray(View.SIZE + 1).also { bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it) }
+
+    fun of(v: View): Float {
+        val u = Appeal.unit(v)
+        var sum = weights[View.SIZE]
+        for (i in u.indices) sum += weights[i] * u[i]
+        return SAY * sum
+    }
+
+    private companion object {
+        /** So viel gegen die übliche Note. */
+        const val SAY = 1.6f
     }
 }
 
@@ -35,6 +57,16 @@ object Appeal {
 
     fun ready(yes: Int, no: Int) = yes + no >= LEAST && yes >= LEAST_EACH && no >= LEAST_EACH
 
+    /** Beides zusammen: was den meisten gefällt und was dieser eine mag. Im Schnitt aller Funde null, damit einer ohne Eindruck nicht verliert. */
+    fun <K> notes(crowd: Crowd, views: Map<K, View>, yes: Collection<K>, no: Collection<K>, worth: Map<K, Float>): Map<K, Float> {
+        val all = worth.keys.mapNotNull { k -> views[k]?.let { k to crowd.of(it) } }.toMap()
+        if (all.isEmpty()) return emptyMap()
+        val middle = all.values.average().toFloat()
+        val common = all.mapValues { it.value - middle }
+        val own = learn(views, yes, no, worth.mapValues { (k, w) -> w + (common[k] ?: 0f) })
+        return common.mapValues { (k, c) -> c + (own[k] ?: 0f) }
+    }
+
     /**
      * Was zur Note jedes Fundes dazukommt. [views]: Eindruck von allem, worüber entschieden wurde und was zu ordnen ist; [worth]: die üblichen Noten der Funde.
      * Leer, solange es zu wenig zu lernen gibt.
@@ -46,7 +78,7 @@ object Appeal {
         if (!ready(picks.count { it.second > 0 }, picks.count { it.second < 0 }) || open.size < 2) return emptyMap()
         // Erst was alle gemeinsam haben, abziehen: Sonst wären sich alle Fotos ähnlich
         val here = (open + picks.map { it.first }).distinct()
-        val raw = here.associateWith { k -> unit(views.getValue(k).parts.let { b -> FloatArray(b.size) { b[it].toFloat() } }) }
+        val raw = here.associateWith { k -> unit(views.getValue(k)) }
         val mean = FloatArray(View.SIZE)
         for (v in raw.values) for (i in mean.indices) mean[i] += v[i] / raw.size
         val near = raw.mapValues { (_, v) -> unit(FloatArray(v.size) { v[it] - mean[it] }) }
@@ -68,6 +100,8 @@ object Appeal {
         for (i in a.indices) s += a[i] * b[i]
         return s.toDouble()
     }
+
+    internal fun unit(v: View) = unit(FloatArray(View.SIZE) { v.parts[it].toFloat() })
 
     private fun unit(v: FloatArray): FloatArray {
         val length = sqrt(dot(v, v)).toFloat()

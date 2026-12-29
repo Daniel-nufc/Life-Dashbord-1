@@ -650,7 +650,25 @@ Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (b
 
 **Was nichts brachte:** das „Auge“ zusätzlich in die Schätze-Note zu mischen (0,452 → höchstens 0,455). Der Geschmacks-Anteil von 0,12 in der Note war schon genau der beste (0: 0,416; 0,06: 0,444; **0,12: 0,452**; 0,2: 0,442). In der Kamera lernt die App weiterhin nur „Wie nah ran“; Inhalte ließen sich dort auch aus 160 Fotos nicht lernen (siehe 4.3).
 
+### 5.1: Was allen gefällt, und ein Selbsttest
+- **Schätze besser sortiert (`Crowd`, `appeal.bin`, 2 KB):** Die Note der Suche vergleicht Ausschnitte im selben Foto gut, ganz verschiedene Fotos nur mäßig. Aus den eigenen Noten für 1071 gewöhnliche Szenen (je Szene der Mittelwert ihrer Ausschnitte, ohne Panoramax) ist jetzt gelernt, welche Fotos überhaupt gefallen: eine lineare Gewichtung der 512 Zahlen des Geschmacks-Netzes. Sie kommt beim Anzeigen zur Note dazu, gilt also auch für schon gefundene Schätze, ohne neue Suche. Danach erst zählt das eigene Wischen (`Appeal.notes`).
+  - Gemessen an FLICKR-AES (echte Leute, nur zum Messen). Eingestellt an 24 Leuten, dann festgelegt und **einmal** an 20 anderen mit 3747 anderen Fotos geprüft:
+
+| Schlussprobe, 20 Leute | vorher | nachher | besser / schlechter |
+|---|---|---|---|
+| alle Fotos | 0,387 | 0,469 | 19 / 1 |
+| nur die bessere Hälfte | 0,290 | **0,437** | 18 / 2 |
+| dazu 20-mal gewischt | 0,382 | 0,439 | 19 / 1 |
+| dazu 40-mal gewischt | 0,383 | 0,461 | 18 / 2 |
+
+  (Die zwei letzten Zeilen haben einen eigenen Ausgangswert, weil dort nach der neuen Note ausgewählt und ein Teil der Fotos zum Wischen gebraucht wird.)
+  - Auf den Mittelwert je Szene kommt es an: Aus Unterschieden innerhalb der Szenen gelernt, bringt es fast nichts (0,340 statt 0,447). Mehr Szenen helfen noch (270: 0,435; 540: 0,443; 1071: 0,454).
+  - Welche Fotos überhaupt Schätze werden und was die Kamera vorschlägt, ist unverändert.
+- **Selbsttest (`Check.kt`, Einstellungen):** prüft Motivsuche, Kamera, Lagesensor, Galerie und Speicher und sagt, was zu tun ist. Das Ergebnis steht auch im Bericht. Gedacht für die Zeit ohne Updates.
+- **Rundung je nach Prozessor:** Die 8-Bit-Netze laufen auf Prozessoren ohne VNNI über. Von sechs Proben bei GitHub lief eine auf so einem (EPYC 7763), und nur dort nahm die Suche im gemalten Testbild einen weiteren Rahmen (Breite 0,78 statt 0,43). Handys mit ARM sollten genau rechnen; ob das S25 es tut, zeigt der Selbsttest: `Motivsuche gut (… 0.0992 0.3005 0.4325)`.
+
 ## Stand
+Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. TESTS Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
 Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle 451 Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.

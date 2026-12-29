@@ -3,10 +3,13 @@ package app.blickwinkel
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import app.blickwinkel.composer.Appeal
+import app.blickwinkel.composer.Crowd
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.View
 import java.io.DataInputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,14 +45,14 @@ internal object Impressions {
         }
     }
 
-    /** Der Eindruck aller [finds], soweit lesbar. [see] sieht einen Ausschnitt an, null = geht gerade nicht; ist es dem Handy zu [hot], wartet es. */
-    suspend fun of(context: Context, finds: Collection<Treasure>, hot: () -> Boolean = { false }, see: suspend (Bitmap, Frame) -> View?): Map<Uri, View> = withContext(Dispatchers.IO) {
+    /** Der Eindruck aller [finds], soweit lesbar. [see] sieht einen Ausschnitt an, null = geht gerade nicht; ist es dem Handy zu [hot], wartet es. Ohne [see] nur, was schon gemerkt ist. */
+    suspend fun of(context: Context, finds: Collection<Treasure>, hot: () -> Boolean = { false }, see: (suspend (Bitmap, Frame) -> View?)?): Map<Uri, View> = withContext(Dispatchers.IO) {
         val version = Gallery.version(context).orEmpty()
         val file = file(context)
         val known = runCatching { read(file) }.getOrDefault(emptyMap())
         val out = HashMap<Uri, View>()
         val fresh = finds.map { it to keyOf(version, it) }.filter { (t, key) -> known[name(key)]?.also { out[t.uri] = it } == null }
-        for (some in fresh.chunked(8)) {
+        if (see != null) for (some in fresh.chunked(8)) {
             while (hot()) delay(10_000)
             val seen = coroutineScope { some.map { (t, key) -> async { Triple(t.uri, key, one(context, t, see)) } }.awaitAll() }
             val new = seen.filter { it.third != null }
@@ -61,6 +64,20 @@ internal object Impressions {
         }
         out
     }
+
+    /** Was zur Note der Funde dazukommt, siehe [Appeal.notes]. */
+    suspend fun notes(context: Context, finds: Collection<Treasure>, memory: Treasures.Memory, hot: () -> Boolean = { false }, see: (suspend (Bitmap, Frame) -> View?)? = null): Map<Uri, Float> {
+        val here = finds.mapTo(HashSet()) { it.uri }
+        val views = of(context, finds, hot, see)
+        return withContext(Dispatchers.Default) {
+            Appeal.notes(crowd(context), views, memory.liked.filter { it in here }, memory.hidden.filter { it in here }, finds.associate { it.uri to it.worth })
+        }
+    }
+
+    @Volatile
+    private var known: Crowd? = null
+
+    private fun crowd(context: Context) = known ?: Crowd(ByteBuffer.wrap(context.assets.open("appeal.bin").use { it.readBytes() })).also { known = it }
 
     /** Das Vorschaubild von Android genügt: Es geht um die Wirkung, nicht um Einzelheiten. */
     private suspend fun one(context: Context, t: Treasure, see: suspend (Bitmap, Frame) -> View?): View? = try {
