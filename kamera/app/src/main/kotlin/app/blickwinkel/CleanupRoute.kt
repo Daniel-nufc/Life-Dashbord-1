@@ -664,6 +664,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
                 scope.launch {
                     val problem = try {
                         val new = Refresher.save(context, m, ui.edit)
+                        Likes.finished(context, m.uri, ui.edit, ui.fresh?.looks?.firstOrNull()?.first)
                         // Der Filter steckt schon im Bild: Unter „Fotos“ darf „Auto“ nicht noch einmal darüber
                         Library.saveEdit(context, new.uri, Edit(look = Look.ORIGINAL, straight = false))
                         Library.chosen(context, new.uri)

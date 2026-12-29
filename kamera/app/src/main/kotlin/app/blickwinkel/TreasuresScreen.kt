@@ -58,6 +58,8 @@ import app.blickwinkel.composer.Frame
 data class TreasuresUi(
     val access: Gallery.Access, val found: List<Treasure>?, val seen: Int, val total: Int, val searching: Boolean, val waiting: Int = 0, val enough: Boolean = false,
     val shelves: List<Shelf> = emptyList(), val today: Treasure? = null, val order: Sorting = Sorting.BEST, val undecided: Int = 0,
+    /** Sortiert sie schon nach dem eigenen Geschmack? */
+    val learned: Boolean = false,
 )
 
 class TreasuresActions(
@@ -115,6 +117,7 @@ fun TreasuresScreen(ui: TreasuresUi, actions: TreasuresActions, grid: LazyGridSt
                     Text(if (found.size == 1) "1 Fund" else "${found.size} Funde", Modifier.weight(1f), style = Heading)
                     if (ui.undecided > 1) ActionButton("Durchsehen", onClick = actions.sift)
                 }
+                if (ui.learned && ui.order == Sorting.BEST) Text("Nach deinem Geschmack sortiert, gelernt beim Durchsehen", Modifier.padding(start = 4.dp, top = 2.dp), style = Small, color = Soft)
                 if (found.size > 3) Row(Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                     Sorting.entries.forEach { o -> Option(o.title, ui.order == o) { actions.order(o) } }
                 }

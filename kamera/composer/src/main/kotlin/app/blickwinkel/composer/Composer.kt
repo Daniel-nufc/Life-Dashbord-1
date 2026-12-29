@@ -100,8 +100,11 @@ enum class Wish {
  * 2. Für jedes Motiv und für die ganze Szene Ausschnitte bilden und nach Fotoregeln vorsortieren
  * 3. Zwei KIs vergeben Noten: Ist es gut gestaltet, und würde man es posten? Sie entscheiden hauptsächlich
  */
-/** [near]: wie nah es jemand mag, siehe [Habit]; 0 = keine Vorliebe. Gilt nur für die Suche durch die Kamera, in fertigen Fotos zählt allein der beste Fund. */
-class Composer(private val models: Models, private val near: () -> Float = { 0f }) {
+/** [near]: wie nah es jemand mag, siehe [Habit]; 0 = keine Vorliebe. Gilt nur für die Suche durch die Kamera, in fertigen Fotos zählt allein der beste Fund. [flair]: welche Filter jemand nimmt. */
+class Composer(private val models: Models, private val flair: () -> Flair = { Flair() }, private val near: () -> Float = { 0f }) {
+
+    /** Was zu dieser Stimmung passt, das, was man selbst am liebsten nimmt, zuerst; siehe [Flair]. */
+    private fun looks(mood: Mood, t: Traits) = flair().order(mood, looksFor(mood, t))
 
     /** Ergebnis einer Suche. [far] rechnet den Fernblick erst auf Wunsch: Er steht nie vorn, also muss niemand auf ihn warten. */
     class Search(val list: List<Suggestion>, /** false = nichts Gewünschtes im Bild, [list] zeigt das Übliche. */ val granted: Boolean, private val further: () -> Suggestion?) {
@@ -584,7 +587,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         fun centered(c: Cut) = symmetry.moved(c.frame)?.let { Cut(((it.left / (1 - it.width)) * 2 - 1).coerceIn(-1f, 1f), c.y, c.zoom) }?.takeIf { it.broken <= c.broken + 0.05f } ?: c
         val both = centered(wide) to centered(close)
         var i = 0
-        return withAuto(looksFor(mood, traits)).map { (look, amount) ->
+        return withAuto(looks(mood, traits)).map { (look, amount) ->
             // „Auto“ steht ganz vorn und ist schnell angetippt: Das bleibt immer weit. Die anderen wechseln sich ab
             val c = if (look == Look.AUTO || i++ % 2 == 0) both.first else both.second
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
@@ -643,7 +646,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
                 Motif.PERSON -> Mood.PEOPLE
                 else -> t.mood
             }
-            val (look, amount) = looksFor(mood, t).first()
+            val (look, amount) = looks(mood, t).first()
             out += Proposal(look, amount, format, x, y, zoom, mood, find = s) to cut
             if (out.size == 3) break
         }
@@ -700,6 +703,9 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
     private fun mark(beauty: Float, taste: Float) = beauty + TASTE_SHARE * taste
 
     fun whole(img: RgbImage): Whole = models.impressions(img, listOf(Frame.FULL))[0].let { Whole(mark(models.beauty(img, Frame.FULL), it.taste), it) }
+
+    /** Wie dieser Ausschnitt wirkt, siehe [Appeal]. */
+    fun view(img: RgbImage, frame: Frame): View = View.of(models.impressions(img, listOf(frame))[0].view)
 
     /** Siehe [Models.spy]. */
     fun spy(img: RgbImage): List<Detection> = models.spy(img)
@@ -758,7 +764,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val crop = best.mapIndexed { i, (c, rule) -> c to CROP_WEIGHT * (marks[i + 1] - marks[0]) + RULE_WEIGHT * (rule - rule0) }
             .filterIndexed { i, (_, gain) -> marks[i + 1] > marks[0] && gain > SURE_GAIN }.maxByOrNull { it.second }?.first
             ?.takeIf { models.beauty(img, it.frame) > models.beauty(img, Frame.FULL) - 0.01f }
-        return Fresh(withAuto(looksFor(mood, traits)), crop, mood)
+        return Fresh(withAuto(looks(mood, traits)), crop, mood)
     }
 
     /** Nah und fern in einem fertigen Foto, scharf auf das, was zuerst ins Auge fällt. */

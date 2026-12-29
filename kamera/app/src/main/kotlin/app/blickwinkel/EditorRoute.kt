@@ -268,11 +268,18 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         }
     }
 
+    /** Fertig heißt: So gefällt es. Daraus lernt die App, welche Filter sie zuerst vorschlägt. */
+    fun liked(e: Edit) {
+        val offer = ready.orEmpty().map { it.first }.filter { !it.model && it.find == null }
+        Likes.finished(context, uri, if (e.mood != null) e else e.copy(mood = offer.firstNotNullOfOrNull { it.mood }), offer.firstOrNull()?.look)
+    }
+
     /** Speichern geht zu Ende, auch wenn man schon weiterfotografiert. */
     fun save() {
         if (doing != null) return
         doing = Doing.SAVE
         val e = steps.now
+        liked(e)
         Errands.run(context, { doing = null }) { if (export(context, uri, e, insta = false, share = false) == uri) Errands.KNOWN else Errands.SAVED }
     }
 
@@ -280,6 +287,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     fun share(to: Doing, app: String?) {
         if (doing != null) return
         doing = to
+        liked(steps.now)
         scope.launch {
             try {
                 Errands.attempt(Errands.NOT_SHARED) {
@@ -347,7 +355,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
         // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier
         busy = doing != null || shown == null || wiping || isNew,
-        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.takeIf { !told }?.let { "Filter passt zu: ${it.title}" } },
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.takeIf { !told }?.let { Likes.reason(Brain.flair, it) } },
         onEdit = ::change,
         actions = ResultActions(
             back = { if (from == null) onBack() else leave() },

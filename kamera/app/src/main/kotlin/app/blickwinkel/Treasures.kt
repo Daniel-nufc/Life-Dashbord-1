@@ -101,7 +101,7 @@ object Treasures {
         val found = HashMap<Uri, Treasure?>()
         val glances = HashMap<Uri, Float>()
         val liked = LinkedHashSet<Uri>()
-        val hidden = HashSet<Uri>()
+        val hidden = LinkedHashSet<Uri>()
         var floor = 0f
         for (l in lines) {
             val p = l.split('\t')
@@ -137,6 +137,9 @@ object Treasures {
         val all = best(m.found.values.filter { it != null && it.uri in here }, m.hidden) { here[it] == true }.takeIf { it.size >= Shelf.LEAST } ?: return@withContext null
         today(context, all)?.let { Previews.of(context, it) }?.let { it.done to all.size }
     }
+
+    /** Dieselben Funde in der Reihenfolge des eigenen Geschmacks, siehe [app.blickwinkel.composer.Appeal]. */
+    fun favored(found: List<Treasure>, appeal: Map<Uri, Float>) = if (appeal.isEmpty()) found else found.map { t -> appeal[t.uri]?.let { t.copy(worth = t.worth + it) } ?: t }.sortedByDescending { it.worth }
 
     /** Die schönsten zuerst; von mehreren Fotos desselben Augenblicks nur das beste. Ohne Aufnahmezeit ([dated]) lässt sich das nicht sagen. Für [hidden] rückt kein ähnliches nach. */
     fun best(all: Collection<Treasure?>, hidden: Set<Uri> = emptySet(), dated: (Uri) -> Boolean = { true }): List<Treasure> {

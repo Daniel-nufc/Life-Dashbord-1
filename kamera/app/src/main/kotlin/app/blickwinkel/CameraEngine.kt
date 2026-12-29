@@ -105,6 +105,7 @@ import app.blickwinkel.composer.tipFor
 import app.blickwinkel.composer.turnBetween
 import app.blickwinkel.composer.varied
 import app.blickwinkel.composer.withAuto
+import app.blickwinkel.composer.View
 import java.io.File
 import java.io.FileInputStream
 import java.nio.channels.FileChannel
@@ -1632,6 +1633,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun glance(small: Bitmap): Float? = withContext(Dispatchers.Default) {
         checkNotNull(ai()) { "Die KI fehlt" }.glance(PhotoStore.rgb(with(Gallery) { small.soft() }))
     }
+
+    /** Wie ein Ausschnitt wirkt, null ohne KI; siehe [Impressions]. */
+    suspend fun view(small: Bitmap, frame: Frame): View? = withContext(Dispatchers.Default) { ai()?.view(PhotoStore.rgb(small), frame) }
 
     /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
     suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {

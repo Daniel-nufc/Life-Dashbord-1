@@ -523,6 +523,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             val journal = remember { Journal(context) }
             var reach by remember { mutableStateOf(Likes.reach(context)) }
             var habit by remember { mutableStateOf(Likes.habit(context)) }
+            var flair by remember { mutableStateOf(Likes.flair(context)) }
             var ultra by remember { mutableStateOf(engine.ultra) }
             var securing by remember { mutableStateOf<String?>(null) }
             val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { to ->
@@ -571,6 +572,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 onSave = { secure(false) },
                 onRead = { secure(true) },
                 working = securing,
+                flair = flair, onForgetFlair = { Likes.forgetFlair(context); flair = Likes.flair(context) },
             )
             return
         }
@@ -597,7 +599,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         return
     }
     if (place == Place.PHOTOS) {
-        if (digging) TreasuresRoute(engine::glance, engine::treasure, engine::fit, engine::piece, { open = Opened(it) }) { digging = false }
+        if (digging) TreasuresRoute(engine::glance, engine::treasure, engine::view, engine::fit, engine::piece, { open = Opened(it) }) { digging = false }
         else if (filming) MomentsRoute(hunt, { open = Opened(it, fresh = true) }) { filming = false }
         else if (trips) OutingsRoute(engine::highlights, engine::fit) { trips = false }
         else if (tasks) MissionsRoute(missions, { open = Opened(it) }, { tasks = false; go(Place.CAMERA) }) { tasks = false }

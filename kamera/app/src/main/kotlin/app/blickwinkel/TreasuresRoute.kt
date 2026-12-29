@@ -27,10 +27,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.blickwinkel.composer.Appeal
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Hue
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.View
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -120,16 +122,18 @@ private class TreasuresPage {
     var sifting by mutableStateOf<List<Treasure>?>(null)
     val decided = mutableStateListOf<Pair<Treasure, Boolean>>()
     val tints = mutableStateMapOf<Uri, Hue?>()
+    /** Was die App aus dem Durchsehen gelernt hat, siehe [Appeal]; leer = noch nichts. */
+    var appeal by mutableStateOf<Map<Uri, Float>>(emptyMap())
     var busy by mutableStateOf<String?>(null)
 }
 
 /**
  * Sucht in der ganzen Galerie nach Schätzen und macht etwas daraus. [glance]: ein Vorschaubild kurz ansehen, null = lohnt nicht; [dig]: ein Foto
- * gründlich durchsuchen, siehe [CameraEngine.treasure]; [fit] und [piece] wie bei [LibraryRoute].
+ * gründlich durchsuchen, siehe [CameraEngine.treasure]; [see]: wie ein Ausschnitt wirkt; [fit] und [piece] wie bei [LibraryRoute].
  */
 @Composable
 internal fun TreasuresRoute(
-    glance: suspend (Bitmap) -> Float?, dig: suspend (Bitmap, Int) -> Pair<Proposal, Float>?, fit: suspend (Bitmap, Float) -> Frame, piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onBack: () -> Unit,
+    glance: suspend (Bitmap) -> Float?, dig: suspend (Bitmap, Int) -> Pair<Proposal, Float>?, see: suspend (Bitmap, Frame) -> View?, fit: suspend (Bitmap, Float) -> Frame, piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -276,10 +280,10 @@ internal fun TreasuresRoute(
     // Während der Suche ändert sich dauernd etwas, und es sind Tausende Fotos: höchstens ein paarmal in der Sekunde neu rechnen
     val findings by produceState<Findings?>(null, here, trips) {
         val h = here ?: return@produceState
-        snapshotFlow { Treasures.Memory(known, glances, liked, floor, hidden) to page.tints.toMap() }.conflate().collect { (m, tints) ->
+        snapshotFlow { Triple(Treasures.Memory(known, glances, liked, floor, hidden), page.tints.toMap(), page.appeal) }.conflate().collect { (m, tints, appeal) ->
             value = withContext(Dispatchers.Default) {
                 // Was inzwischen gelöscht wurde, zählt nicht mehr
-                val best = Treasures.best(m.found.values.filter { it != null && it.uri in h }, m.hidden) { h[it] == true }
+                val best = Treasures.best(m.found.values.filter { it != null && it.uri in h }, m.hidden) { h[it] == true }.let { Treasures.favored(it, appeal) }
                 val waiting = h.keys.filter { it in m.glances }
                 val seen = waiting.size + h.keys.count { it in m.found }
                 Findings(
@@ -296,6 +300,20 @@ internal fun TreasuresRoute(
         best.orEmpty().filter { it.uri !in page.tints }.chunked(24).forEach { some ->
             page.tints.putAll(coroutineScope { some.map { t -> async { t.uri to Previews.tint(context, t.uri, t.edit) } }.awaitAll() })
         }
+    }
+    // Beim Durchsehen bleibt die Reihenfolge stehen, danach zählt, was dabei behalten wurde. Während der Suche hat das Handy genug zu tun
+    val places = remember(best) { best.orEmpty().mapTo(HashSet()) { it.uri } }
+    LaunchedEffect(places, page.sifting == null, searching) {
+        if (page.sifting != null || searching) return@LaunchedEffect
+        val yes = liked.filter { known[it] != null }
+        val no = hidden.filter { known[it] != null }
+        if (!Appeal.ready(yes.size, no.size)) {
+            page.appeal = emptyMap()
+            return@LaunchedEffect
+        }
+        val finds = (places + yes + no).mapNotNull { known[it] }
+        val views = Impressions.of(context, finds, see)
+        page.appeal = withContext(Dispatchers.Default) { Appeal.learn(views, yes, no, finds.filter { it.uri in places }.associate { it.uri to it.worth }) }
     }
     val sorted = remember(findings, page.order) { best?.let { b -> page.order.sort(b, page.tints.mapNotNull { (u, t) -> t?.let { u to it } }.toMap()) } }
     val today = remember(best) { best?.takeIf { it.size >= Shelf.LEAST }?.let { Treasures.today(context, it) } }
@@ -384,7 +402,7 @@ internal fun TreasuresRoute(
     val f = findings
     TreasuresScreen(
         TreasuresUi(
-            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0,
+            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0, learned = page.appeal.isNotEmpty(),
         ),
         TreasuresActions(
             open = ::open,

@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.Habit
+import app.blickwinkel.composer.Flair
 import app.blickwinkel.composer.Reach
 
 /** Kopf einer Unterseite mit Weg zurück. */
@@ -76,7 +77,7 @@ fun SettingsScreen(
     auto: Boolean, onAuto: (Boolean) -> Unit, grid: Grid, onGrid: (Grid) -> Unit, onward: Boolean, onOnward: (Boolean) -> Unit, version: String, numbers: String?,
     reach: Reach, onReach: (Reach) -> Unit, habit: Habit, onForget: () -> Unit, ultra: Boolean, onUltra: (Boolean) -> Unit,
     onButton: () -> Unit, onHelp: () -> Unit, onReport: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit,
-    onSave: () -> Unit = {}, onRead: () -> Unit = {}, working: String? = null,
+    onSave: () -> Unit = {}, onRead: () -> Unit = {}, working: String? = null, flair: Flair = Flair(), onForgetFlair: () -> Unit = {},
 ) = Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
     BackHead("Einstellungen", onBack)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -91,6 +92,12 @@ fun SettingsScreen(
                 Reach.entries.forEach { r -> Option(r.title, r == reach) { onReach(r) } }
             }
             if (reach == Reach.LEARN && habit.count > 0) QuietButton("Gelerntes vergessen", Modifier.padding(start = 4.dp), Soft, onForget)
+        }
+        Line()
+        Column(Modifier.padding(vertical = 14.dp)) {
+            Text("Deine Filter", Modifier.padding(horizontal = 16.dp), style = Label, fontSize = Heading.fontSize * 0.9f)
+            Text(Likes.summary(flair), Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp))
+            if (flair.count > 0) QuietButton("Filter vergessen", Modifier.padding(start = 4.dp), Soft, onForgetFlair)
         }
         Line()
         Column(Modifier.padding(vertical = 14.dp)) {

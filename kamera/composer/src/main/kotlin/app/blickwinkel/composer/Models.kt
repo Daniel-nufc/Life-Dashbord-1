@@ -34,7 +34,7 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
 /** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. */
-internal class Impression(val taste: Float, private val view: FloatArray) {
+internal class Impression(val taste: Float, internal val view: FloatArray) {
     private val length = sqrt(view.fold(0f) { a, v -> a + v * v })
 
     /** Wie ähnlich zwei Ausschnitte wirken, 1 = gleich; zwei beliebige Fotos liegen um 0,6. */
