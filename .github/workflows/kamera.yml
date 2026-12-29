@@ -33,6 +33,15 @@ jobs:
       - name: Gradle einrichten
         uses: gradle/actions/setup-gradle@v4
 
+      # Die Quelle der Bausteine ist manchmal überlastet (Fehler 429). Dann kurz warten und noch einmal.
+      - name: Bausteine laden
+        run: |
+          for pause in 60 180 0; do
+            if ./gradlew --no-daemon :app:copyRobolectricJars :composer:testClasses :app:compileDebugUnitTestKotlin; then exit 0; fi
+            sleep "$pause"
+          done
+          exit 1
+
       - name: Tests
         run: ./gradlew --no-daemon --continue :composer:test :app:testDebugUnitTest
 

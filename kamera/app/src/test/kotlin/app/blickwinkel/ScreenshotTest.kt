@@ -339,21 +339,26 @@ class ScreenshotTest {
         }
         rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("73_doppelbelichtung")
+        // Der Knopf ist nach jeder Änderung und jedem Speichern einen Moment gesperrt
+        fun save() {
+            until { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Speichern").performClick()
+        }
         rule.onNodeWithText("Schwarz").performClick()
         rule.onNodeWithContentDescription("Stärke").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
-        rule.onNodeWithText("Speichern").performClick()
+        save()
         until { said.isNotEmpty() }
         assertEquals("In der Galerie gespeichert", said)
         assertEquals("volle Größe", photo.width to photo.height, saved.single().width to saved.single().height)
         assertTrue("schwarzer Grund", Color.red(saved.single().getPixel(3, 3)) < 25)
         // Noch einmal auf Speichern getippt: kein zweites Bild, erst nach einer Änderung wieder
         said = ""
-        rule.onNodeWithText("Speichern").performClick()
+        save()
         until { said.isNotEmpty() }
         assertEquals("Ist schon in deiner Galerie", said)
         assertEquals(1, saved.size)
         rule.onNodeWithText("Weiß").performClick()
-        rule.onNodeWithText("Speichern").performClick()
+        save()
         until { saved.size == 2 }
         // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen
         said = ""
