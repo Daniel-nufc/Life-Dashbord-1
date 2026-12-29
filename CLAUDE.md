@@ -7,6 +7,8 @@ Nicht im Play Store. Die APK wird per Datei geschickt und von Hand installiert (
 **Code:** `main` enthält den aktuellen Stand (Version 29, auf Daniels Wunsch übernommen). Gearbeitet wurde auf `ccr-4b9f7b2a-x8cb8a` (baut auf `claude/life-dashboard-android-1h4pmk` = Version 23 auf). Neue Updates: auf dem Arbeits-Branch der Sitzung entwickeln und nur mit Daniels OK nach `main` übernehmen.
 
 **Zweite App im Repo:** `kamera/` = **Blickwinkel**, eine eigenständige Kamera-App mit eigenem Gradle-Projekt, eigener Signatur und eigener Versionszählung. Hat mit dem Life Dashboard nichts zu tun – alles Wichtige steht in `kamera/README.md`.
+**Stand Blickwinkel:** Version 4.8 (versionCode 49) auf `claude/confident-sagan-3bpi0e`. Daniels Abo endet am 6.1.2027; die App ist darauf ausgelegt, ohne Updates zu laufen. **Wer hier wieder anfängt:** zuerst Daniel nach dem „Bericht teilen“ aus den Einstellungen und nach dem Alltag mit der App fragen, denn fast nichts ist auf dem echten Handy bestätigt.
+**Bauen ohne Claude Code:** Beide Apps werden bei jedem Push auf GitHub getestet (`.github/workflows/android.yml` und `kamera.yml`). Das Life Dashboard liegt danach fertig signiert unter „Releases“; für Blickwinkel muss Daniel erst zwei Schlüssel hinterlegen. Schritte in `kamera/README.md` unter „Ohne eigenen Rechner bauen“.
 
 ## Wie mit Daniel arbeiten
 - Immer **auf Deutsch**, einfach und kurz erklären. Daniel ist kein Entwickler und liest oft auf dem Handy.
@@ -116,4 +118,4 @@ Nicht im Play Store. Die APK wird per Datei geschickt und von Hand installiert (
 - Abgleich Handy ↔ Tablet auf den echten Geräten bestätigen lassen (v23 behebt den Fehler beim Knopf „Jetzt abgleichen“).
 - Etsy-API anbinden, sobald der Shop live ist.
 - Später: Upgrade auf AGP 9 / API 37.
-- `.github/workflows/android.yml` baut bei jedem Push. Die Releases brauchen die Secrets `SIGNING_STORE_PASSWORD` und `SIGNING_KEYSTORE_BASE64`. Ob der Workflow nach der früheren GitHub-Sperre wieder läuft, ist nicht geprüft.
+- `.github/workflows/android.yml` baut bei jedem Push, der das Life Dashboard betrifft, und legt die **richtig signierte APK** unter „Releases“ ab (geprüft am 29.12.2026: `build-158`, SHA-256 stimmt). Die Schlüssel sind also schon hinterlegt. **Achtung Versionsnummer:** GitHub nimmt die Laufnummer (158 und höher). Hat Daniel einmal so eine APK installiert, muss jede spätere von Hand gebaute eine höhere Nummer haben, „30“ ließe sich dann nicht mehr installieren.

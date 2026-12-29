@@ -1790,7 +1790,9 @@ class ScreenshotTest {
             }
         }
         shot("25_einstellungen")
-        rule.onNodeWithText("Von selbst suchen").performClick()
+        rule.onNodeWithText("Einlesen").performScrollTo()
+        shot("25b_sichern")
+        rule.onNodeWithText("Von selbst suchen").performScrollTo().performClick()
         assertFalse(auto)
         rule.onNodeWithText("So geht’s").performScrollTo().performClick()
         shot("26_erklaerung")
