@@ -48,8 +48,21 @@ object Moving {
 
     internal fun read(lines: List<String>): Map<Long, String> = buildMap { for (l in lines) l.substringBefore('\t').toLongOrNull()?.let { put(it, l.substringAfter('\t')) } }
 
-    /** Bei jedem Start einmal: aufschreiben, welches Foto gerade welche Nummer hat. */
+    /** Beim Start und beim Verlassen: aufschreiben, welches Foto gerade welche Nummer hat. */
     fun remember(context: Context) {
+        // Sonst ginge verloren, welches Foto welche alte Nummer hatte
+        if (!settled(context)) return
+        write(context)
+    }
+
+    /** Alles Gemerkte gehört zu den Nummern, die Android gerade benutzt. false = ein Umzug steht noch aus, oder Android antwortet nicht: dann nichts wegräumen. */
+    fun settled(context: Context): Boolean {
+        val version = Gallery.version(context) ?: return false
+        return !context.filesDir.resolve(CLEARING).exists() && file(context).let { f -> !f.exists() || runCatching { f.useLines { it.firstOrNull() } }.getOrNull() == version }
+    }
+
+    @Synchronized
+    private fun write(context: Context) {
         val version = Gallery.version(context) ?: return
         val now = now(context) ?: return
         runCatching {
@@ -57,7 +70,8 @@ object Moving {
             val before = if (f.exists()) f.readLines() else emptyList()
             // Ohne vollen Zugriff zeigt Android nur einen Teil, dann bleibt das Alte dazu stehen
             val all = if (Gallery.access(context) == Gallery.Access.ALL || before.firstOrNull() != version) now else read(before.drop(1)) + now
-            put(f, version + "\n" + write(all))
+            val text = version + "\n" + write(all)
+            if (text != before.joinToString("\n", postfix = "\n")) put(f, text)
         }.onFailure { Log.w("Blickwinkel", "Nummern nicht gemerkt", it) }
     }
 
@@ -70,6 +84,8 @@ object Moving {
 
     /** So viele Tage lang wird nach einem Umzug noch nach Fotos gesucht: Android baut seine Liste erst nach und nach wieder auf. */
     private const val DAYS = 21
+    /** Und so viele, wenn sich die Ablage kein einziges Mal lesen ließ. */
+    private const val MOST_DAYS = 120
     private const val WAITING = "umzug-"
     private const val CLEARING = "umzug.leeren"
 
@@ -79,7 +95,9 @@ object Moving {
      * Ganz am Anfang aufrufen, bevor jemand eine Bearbeitung liest. Hat Android neu nummeriert, kommt alles Gemerkte in eine Sicherung
      * und von dort unter den neuen Nummern zurück. Bricht es irgendwo ab, geht es beim nächsten Start weiter.
      */
+    @Synchronized
     fun check(context: Context) {
+        val part = context.filesDir.resolve(WAITING + "neu")
         runCatching {
             val f = file(context)
             val clearing = context.filesDir.resolve(CLEARING)
@@ -88,15 +106,17 @@ object Moving {
             if (!f.exists() || f.useLines { it.firstOrNull() } == version) return
             Log.i("Blickwinkel", "Android hat neu nummeriert, die Bearbeitungen ziehen um")
             val names = read(f.readLines().drop(1))
-            val part = context.filesDir.resolve(WAITING + "neu")
             part.outputStream().use { Backup.pack(context, it, names, inside = true) }
             check(part.renameTo(context.filesDir.resolve("$WAITING${System.currentTimeMillis()}.zip")))
             // Ab hier ist alles sicher verpackt, das Alte darf weg
             check(f.renameTo(clearing))
             clear(context, clearing)
             settle(context)
-            remember(context)
-        }.onFailure { Log.w("Blickwinkel", "Umzug", it) }
+            write(context)
+        }.onFailure {
+            part.delete()
+            Log.w("Blickwinkel", "Umzug", it)
+        }
     }
 
     private fun clear(context: Context, clearing: File) {
@@ -107,10 +127,23 @@ object Moving {
     }
 
     /** Holt zurück, was noch auf seine Fotos wartet. */
+    @Synchronized
     fun settle(context: Context) {
-        for (f in waiting(context)) {
-            val lost = runCatching { f.inputStream().use { Backup.unpack(context, it, strange = true) } }.onFailure { Log.w("Blickwinkel", "Umzug", it) }.getOrNull()?.lost
-            if (lost == 0 || f.lastModified() < System.currentTimeMillis() - DAYS * 86_400_000L) f.delete()
+        val all = waiting(context)
+        if (all.isEmpty()) return
+        val clearing = context.filesDir.resolve(CLEARING)
+        // Erst fertig leeren: Sonst nähme der nächste Start alles wieder weg, was hier zurückkommt
+        if (clearing.exists() && runCatching { clear(context, clearing) }.isFailure) return
+        for (f in all) {
+            // Was schon zurück ist, kommt kein zweites Mal: Vielleicht wurde es inzwischen absichtlich entfernt
+            val list = File(f.path + ".da")
+            val back = runCatching { list.readLines().toSet() }.getOrDefault(emptySet())
+            val r = runCatching { f.inputStream().use { Backup.unpack(context, it, strange = true, skip = back) } }.onFailure { Log.w("Blickwinkel", "Umzug", it) }.getOrNull()
+            val age = (System.currentTimeMillis() - f.lastModified()) / 86_400_000L
+            if (r != null && (r.open == 0 || age >= DAYS) || age >= MOST_DAYS) {
+                f.delete()
+                list.delete()
+            } else if (r != null) runCatching { list.writeText((back + r.back).joinToString("\n")) }
         }
     }
 

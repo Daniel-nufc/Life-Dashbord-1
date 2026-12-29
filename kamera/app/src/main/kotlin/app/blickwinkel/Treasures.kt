@@ -55,6 +55,9 @@ object Treasures {
 
     fun enough(context: Context, floor: Float) = write { file(context).appendText("$FLOOR\t$floor\n") }
 
+    /** Um welches Foto es in einer Zeile geht. */
+    internal fun uriOf(line: String): String? = line.split('\t').let { p -> if (p[0].isBlank() || p[0] == FLOOR) null else if (p[0].length == 1) p.getOrNull(1) else p[0] }
+
     /** Eine Zeile unter der neuen Adresse, null = das Foto gibt es nicht mehr. */
     private fun moved(line: String, to: (String) -> String?): String? {
         val p = line.split('\t')

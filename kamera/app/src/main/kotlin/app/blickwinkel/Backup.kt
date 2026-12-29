@@ -53,20 +53,20 @@ object Backup {
         }
     }
 
-    /** Was danach da ist: [edits] Bearbeitungen und [finds] Schätze, [lost] Fotos sind nicht auf diesem Handy. */
-    class Report(val edits: Int, val finds: Int, val lost: Int)
+    /** Was danach da ist: [edits] Bearbeitungen und [finds] Schätze, [lost] Fotos sind nicht auf diesem Handy. [back]: alte Adressen, die ihr Foto gefunden haben, [open]: wie viele noch suchen. */
+    class Report(val edits: Int, val finds: Int, val lost: Int, val back: Set<String>, val open: Int)
 
     /** Liest eine Sicherung ein. Was es hier schon gibt, bleibt; nur Fehlendes kommt dazu. null = keine Sicherung dieser App. */
     suspend fun read(context: Context, input: InputStream): Report? = withContext(Dispatchers.IO) { unpack(context, input, strange = false) }
 
     @Synchronized
-    internal fun unpack(context: Context, input: InputStream, strange: Boolean): Report? {
+    internal fun unpack(context: Context, input: InputStream, strange: Boolean, skip: Set<String> = emptySet()): Report? {
         val folder = context.cacheDir.resolve("sicherung").apply { deleteRecursively(); mkdirs() }
         try {
             extract(input, folder)
             if (!folder.resolve(MARK).exists() || !folder.resolve(NAMES).exists()) return null
             val numbers = Numbers(Moving.read(folder.resolve(NAMES).readLines()), checkNotNull(Moving.now(context)) { "Galerie antwortet nicht" }, strange)
-            return merge(context, folder, numbers)
+            return merge(context, folder, numbers, skip)
         } finally {
             folder.deleteRecursively()
         }
@@ -90,14 +90,15 @@ object Backup {
         }
     }
 
-    private fun merge(context: Context, folder: File, numbers: Numbers): Report {
+    private fun merge(context: Context, folder: File, numbers: Numbers, skip: Set<String>): Report {
         fun values(name: String) = folder.resolve("werte/$name").takeIf { it.exists() }?.let { decode(it.readText()) }.orEmpty()
         /** Fügt hinzu, was fehlt, und schreibt es wirklich, bevor es weitergeht. */
         fun add(name: String, all: Map<String, Any>) {
             val p = prefs(context, name)
             if (!p.edit().also { e -> all.forEach { (k, v) -> if (k !in p) e.any(k, v) } }.commit()) throw IOException("kein Platz")
         }
-        val library = values("library")
+        val library = Library.without(values("library"), skip)
+        val tilts = values("tilt") - skip
         val edits = Library.edited(library)
         val here = Library.edited(prefs(context, "library").all).toSet()
         val moves = edits.mapNotNull { u -> numbers.of(u)?.takeIf { it !in here }?.let { u to it } }
@@ -110,11 +111,13 @@ object Backup {
         Library.addFilters(context, library)
         // Zu einem Foto, das hier schon bearbeitet ist, kommt auch sonst nichts dazu
         add("library", Library.moved(library) { u -> numbers.of(u)?.takeIf { it !in here } })
-        add("tilt", values("tilt").mapNotNull { (k, v) -> numbers.of(k)?.let { it to v } }.toMap())
+        add("tilt", tilts.mapNotNull { (k, v) -> numbers.of(k)?.let { it to v } }.toMap())
         for (s in listOf("likes", "camera")) add(s, values(s))
-        val finds = folder.resolve(TREASURES).takeIf { it.exists() }?.let { Treasures.add(context, it.readLines().drop(1), numbers::of) } ?: 0
+        val lines = folder.resolve(TREASURES).takeIf { it.exists() }?.readLines()?.drop(1).orEmpty().filter { Treasures.uriOf(it) !in skip }
+        val finds = Treasures.add(context, lines, numbers::of)
         folder.resolve(DECIDED).takeIf { it.exists() }?.let { Memory.add(context, it.readLines(), numbers::of) }
-        return Report(moves.size, finds, edits.count { numbers.of(it) == null })
+        val (back, open) = (Library.uris(library) + tilts.keys + lines.mapNotNull(Treasures::uriOf)).toSet().partition { numbers.of(it) != null }
+        return Report(moves.size, finds, edits.count { numbers.of(it) == null }, back.toSet(), open.size)
     }
 
     private fun copy(from: File, to: File) {

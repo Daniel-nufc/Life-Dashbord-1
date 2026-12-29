@@ -143,7 +143,7 @@ class MomentHunt(
         saving = "Speichert"
         reading = uri
         // Läuft zu Ende, auch wenn man inzwischen weitergeht
-        Errands.run(context, { saving = null; reading = null; if (video != uri) PhotoStore.dropMomentFile(context, uri) }, say) {
+        Errands.run(context, { saving = null; reading = null; if (video == null) PhotoStore.dropMomentFile(context, uri) }, say) {
             var last: Uri? = null
             val again = try {
                 withContext(Dispatchers.IO) { read(context, uri) }
@@ -186,9 +186,6 @@ class MomentHunt(
         saved.clear()
     }
 
-    /** Selbst gefilmt und noch nicht gespeichert: Das Video gäbe es nach dem Verlassen nirgends mehr. */
-    fun fresh(own: Uri?): File? = own?.let { PhotoStore.momentFileOf(context, it) }?.takeIf { video == own && it.length() > 0 }
-
     /** Die Seite ist zu: Auch das eben Gefilmte kann weg. Läuft noch das Speichern, erst danach. */
     fun leave() {
         stop()
@@ -221,15 +218,24 @@ fun MomentsRoute(hunt: MomentHunt, onOpen: (Uri) -> Unit, onBack: () -> Unit) {
         onBack()
     }
     var asking by remember { mutableStateOf(false) }
-    fun back() { if (hunt.saving == null && hunt.fresh(own?.let(Uri::parse)) != null) asking = true else leave() }
+    fun back() {
+        if (storing) return
+        // Selbst Gefilmtes gäbe es nach dem Verlassen nirgends mehr
+        if (PhotoStore.momentFiles(context).isEmpty()) return leave()
+        if (hunt.saving != null) Errands.toast(context, "Einen Moment, ich speichere noch.") else asking = true
+    }
     if (asking) DropFilmDialog({ asking = false }, onDrop = { asking = false; leave() }) {
         asking = false
-        val film = hunt.fresh(own?.let(Uri::parse)) ?: return@DropFilmDialog leave()
-        // Erst wenn es sicher in der Galerie liegt, darf das Original weg
         storing = true
-        Errands.run(context, { storing = false }) { Film.save(context, film).let { leave(); "Das Video liegt in der Galerie." } }
+        Errands.run(context, { storing = false }) {
+            val all = PhotoStore.momentFiles(context)
+            // Erst wenn es sicher in der Galerie liegt, darf das Original weg
+            for (f in all) Film.save(context, f).also { f.delete() }
+            leave()
+            if (all.size == 1) "Das Video liegt in der Galerie." else "${all.size} Videos liegen in der Galerie."
+        }
     }
-    BackHandler { if (!storing) back() }
+    BackHandler(onBack = ::back)
     MomentsScreen(hunt.progress, hunt.found, hunt.picked, hunt.saved, if (storing) "Speichert das Video" else hunt.saving, hunt::toggle, { hunt.keep(onOpen) }, ::choose, ::record, ::back)
 }
 

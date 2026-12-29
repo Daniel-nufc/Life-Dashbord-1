@@ -50,7 +50,11 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shots by remember { mutableStateOf<List<Shot>?>(null) }
-    suspend fun list(): List<Shot> = runCatching { Library.all(context) }.getOrElse {
+    suspend fun list(): List<Shot> = runCatching {
+        // Nach einem Umzug hat Android vielleicht gerade wieder Fotos gefunden: erst ihre Bearbeitung zurückholen
+        withContext(Dispatchers.IO) { Moving.settle(context) }
+        Library.all(context)
+    }.getOrElse {
         if (it is CancellationException) throw it
         Errands.toast(context, "Die Galerie antwortet gerade nicht. Öffne die App noch mal.")
         shots.orEmpty()

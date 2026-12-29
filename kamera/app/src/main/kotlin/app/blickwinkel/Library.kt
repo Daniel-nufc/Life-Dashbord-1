@@ -37,6 +37,13 @@ object Library {
     /** Zu welchen Fotos es eine Bearbeitung gibt. */
     internal fun edited(all: Map<String, *>) = all.keys.filter { it.startsWith(EDIT) }.map { it.removePrefix(EDIT) }
 
+    private fun uriOf(key: String) = listOf(EDIT, CHOSEN, SAVED, MODEL, IMPORT).find { key.startsWith(it) }?.let { key.removePrefix(it) }
+
+    /** Alle Fotos, zu denen etwas gemerkt ist. */
+    internal fun uris(all: Map<String, *>) = all.keys.mapNotNull(::uriOf)
+
+    internal fun without(all: Map<String, Any>, uris: Set<String>) = all.filterKeys { uriOf(it) !in uris }
+
     /** Dasselbe mit neuen Adressen, siehe [Moving]. Was keine mehr hat, fällt weg. */
     internal fun moved(all: Map<String, Any?>, to: (String) -> String?): Map<String, Any> = buildMap {
         for ((k, v) in all) {
@@ -256,6 +263,9 @@ object Library {
 
     private suspend fun sweepAll(context: Context) {
         PhotoStore.tidyCache(context)
+        // Fehlte beim Umzug der Platz, ist er jetzt vielleicht da
+        if (!Moving.settled(context)) Moving.check(context)
+        if (!Moving.settled(context)) return
         Moving.settle(context)
         Moving.remember(context)
         DepthStore.trim(context, layered(context))

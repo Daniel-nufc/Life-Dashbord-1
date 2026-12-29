@@ -406,6 +406,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         sentZoom = 0f
         sentEv = null
         sendExposure(pro.ev ?: guard.ev)
+        catchUp()
     }
 
     /** Der Sucher ist offen. */
@@ -1009,9 +1010,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (Starts.careful) message = CAREFUL else if (context.filesDir.usableSpace < LITTLE_SPACE) message = "Auf deinem Handy ist kaum noch Platz. Unter „Fotos“, „Aufräumen“ schaffst du welchen."
         if (session != null || picks != null || sorting?.isActive == true) return
         sorting = scope.launch(Dispatchers.Main) {
+            // Jetzt schon anlegen: Bei ganz vollem Speicher ginge es nicht mehr
+            withContext(Dispatchers.IO) { File(context.filesDir, RESCUE_FOLDER).mkdirs() }
             // Vielleicht stürzt die App an genau diesen Bildern ab: Dann kommen sie ungesehen in die Galerie
             if (Starts.careful) withContext(Dispatchers.IO) { setAside(File(context.filesDir, SOLO_FOLDER).listFiles { f -> f.extension == "jpg" }.orEmpty().toList()) }
-            rescue()
+            catchUp()
             val all = withContext(Dispatchers.IO) { File(context.filesDir, SOLO_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }.orEmpty().sortedBy { it.name }.map(Take::read) }
             if (all.isNotEmpty() && session == null) sort(all)
         }
@@ -1023,14 +1026,20 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         for (f in files) {
             val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { runCatching { BitmapFactory.decodeFile(f.path, it) } }
             val to = File(folder, f.name)
-            if (size.outWidth > 0 && f.renameTo(to)) Take.noteOf(f).renameTo(Take.noteOf(to)) else {
+            if (size.outWidth > 0) { if (f.renameTo(to)) Take.noteOf(f).renameTo(Take.noteOf(to)) } else {
                 f.delete()
                 Take.noteOf(f).delete()
             }
         }
     }
 
+    private var rescuing: Job? = null
+
     /** Aufnahmen, die bei vollem Speicher nicht mehr in die Galerie gepasst haben, kommen dorthin, sobald wieder Platz ist. */
+    private fun catchUp() {
+        if (rescuing?.isActive != true) rescuing = scope.launch(Dispatchers.Main) { rescue() }
+    }
+
     private suspend fun rescue() {
         val all = withContext(Dispatchers.IO) { File(context.filesDir, RESCUE_FOLDER).listFiles { f -> f.extension == "jpg" && f.length() > 0 }.orEmpty().sortedBy { it.name }.map(Take::read) }
         if (all.isEmpty()) return
@@ -1039,14 +1048,18 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         var there = 0
         for ((i, t) in all.withIndex()) {
             val uri = try {
-                PhotoStore.publish(context, t.file, "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date(t.file.lastModified())) + "_${i + 1}")
+                // In einem Zug, sonst käme es nach einer Unterbrechung doppelt
+                withContext(NonCancellable) {
+                    PhotoStore.publish(context, t.file, "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date(t.file.lastModified())) + "_${i + 1}").also {
+                        withContext(Dispatchers.IO) { t.file.delete(); Take.noteOf(t.file).delete() }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 log("Foto nachreichen", e)
-                break
+                if (context.filesDir.usableSpace < LITTLE_SPACE) break else continue
             }
-            withContext(NonCancellable + Dispatchers.IO) { t.file.delete(); Take.noteOf(t.file).delete() }
             there++
             lastPhoto = uri
             if (!Starts.careful) try {
@@ -1074,7 +1087,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Nicht bei jedem Start wieder daran scheitern
         withContext(Dispatchers.IO) { setAside(all.map { it.file }) }
         message = "Die Bilder ließen sich nicht vergleichen."
-        rescue()
+        catchUp()
     }
 
     private suspend fun compare(all: List<Take>): List<SoloShot> = withContext(Dispatchers.Default) {
@@ -1880,11 +1893,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     landed = true
                     finish()
                     restart()
-                    message = (if (context.filesDir.usableSpace < LITTLE_SPACE) "Dein Handy ist voll. Das Foto ist sicher" else "Die Galerie nimmt gerade nichts an. Das Foto ist sicher") + " und kommt nach, sobald es geht und du die App neu öffnest."
+                    message = (if (context.filesDir.usableSpace < LITTLE_SPACE) "Dein Handy ist voll. Das Foto ist sicher" else "Die Galerie nimmt gerade nichts an. Das Foto ist sicher") + " und kommt in die Galerie, sobald es wieder geht."
                     return@launch
                 }
                 landed = true
                 done(uri, pose)
+                catchUp()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2027,8 +2041,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
             override fun onError(e: ImageCaptureException) {
                 // Was abgebrochen ist, liegt sonst als halbe Datei in der Galerie
-                scope.launch(Dispatchers.IO) { for (raw in listOf(true, false)) if (raw !in whole) PhotoStore.dropHalf(context, name + if (raw) ".dng" else ".jpg") }
-                if (false in whole) message = "Das Foto ist da, aber die RAW-Datei hat nicht geklappt." else failed(e)
+                scope.launch(Dispatchers.Main) {
+                    if (true !in whole) withContext(Dispatchers.IO) { PhotoStore.dropHalf(context, "$name.dng") }
+                    // Das JPEG entsteht getrennt davon und ist vielleicht noch unterwegs
+                    withTimeoutOrNull(JPEG_LATE_MS) { while (false !in whole) delay(100) }
+                    if (false in whole) message = "Das Foto ist da, aber die RAW-Datei hat nicht geklappt." else {
+                        failed(e)
+                        delay(SHOT_TIMEOUT_MS)
+                        if (false !in whole) withContext(Dispatchers.IO) { PhotoStore.dropHalf(context, "$name.jpg") }
+                    }
+                }
             }
         })
     }
@@ -2141,6 +2163,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val MOTION_PICKS = 4
         const val SOLO_FOLDER = "allein"
         const val RESCUE_FOLDER = "gerettet"
+        const val JPEG_LATE_MS = 3000L
         /** Darunter wird es eng: Ein Foto braucht mit seiner Reihe und der Kopie in der Galerie bis zu 100 MB. */
         const val LITTLE_SPACE = 200_000_000L
         const val FULL = "Dein Handy ist voll. Mach unter „Fotos“, „Aufräumen“ Platz, dann drück noch mal ab."

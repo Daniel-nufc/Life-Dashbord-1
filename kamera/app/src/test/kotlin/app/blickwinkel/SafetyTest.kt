@@ -125,6 +125,56 @@ class SafetyTest {
     }
 
     @Test
+    fun `Umzug scheitert, nichts geht verloren`() {
+        register()
+        gallery.version = "1:alt"
+        add(1, "Blickwinkel_20260101_100000.jpg")
+        Library.saveEdit(context, uri(1), Edit(look = Look.KINO))
+        Moving.remember(context)
+        val a = gallery.items.removeAt(0)
+        gallery.items += FakeGallery.Item(9, a.file, a.folder, 1)
+        gallery.version = "1:neu"
+        // Kein Platz: Die Ablage lässt sich nicht schreiben
+        val block = context.filesDir.resolve("umzug-neu").apply { mkdirs() }.resolve("voll").apply { writeText("x") }
+        Moving.check(context)
+        assertFalse(Moving.settled(context))
+        Moving.remember(context)
+        assertEquals("Die alte Zuordnung bleibt", "alt", context.filesDir.resolve("namen.txt").readLines()[0])
+        // Beim Aufräumen klappt es dann
+        block.delete()
+        block.parentFile!!.delete()
+        runBlocking { Library.sweep(context) }
+        assertTrue(Moving.settled(context))
+        assertEquals(Look.KINO, Library.edit(context, uri(9)).look)
+        assertEquals(Edit(), Library.edit(context, uri(1)))
+    }
+
+    @Test
+    fun `Schaetze warten auch ohne Bearbeitungen, Entferntes bleibt weg`() {
+        register()
+        gallery.version = "1:alt"
+        add(1, "a.jpg")
+        add(2, "bb.jpg")
+        Library.import(context, uri(1))
+        Library.saveEdit(context, uri(1), Edit(look = Look.KINO))
+        Treasures.load(context)
+        Treasures.note(context, uri(2), Treasure(uri(2), 5, 0.9f, "Lampe", Edit()))
+        Moving.remember(context)
+        val (a, b) = gallery.items.toList()
+        gallery.items.clear()
+        gallery.items += FakeGallery.Item(11, a.file, a.folder, 1)
+        gallery.version = "1:neu"
+        Moving.check(context)
+        assertTrue(Library.isImported(context, uri(11)))
+        runBlocking { Library.remove(context, listOf(Shot(uri(11), 1, true))) }
+        gallery.items += FakeGallery.Item(12, b.file, b.folder, 1)
+        Moving.settle(context)
+        assertEquals("Lampe", Treasures.load(context).found[uri(12)]?.title)
+        assertFalse(Library.isImported(context, uri(11)))
+        assertTrue(context.filesDir.listFiles()!!.none { it.name.startsWith("umzug") })
+    }
+
+    @Test
     fun `mittendrin abgebrochener Umzug geht weiter`() {
         register()
         gallery.version = "1:alt"

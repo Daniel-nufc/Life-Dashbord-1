@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Starts.well(this)
+        // Auch die Fotos von eben sollen nach einer neuen Nummerierung wiederzufinden sein
+        lifecycleScope.launch(Dispatchers.IO) { Moving.remember(applicationContext) }
     }
 
     private fun take(intent: Intent?) {
@@ -530,6 +532,17 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                     }
                 }
             }
+            fun choose(read: Boolean) = if (read) restore.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) else backup.launch("Blickwinkel-Sicherung-${LocalDate.now()}.zip")
+            var reading by rememberSaveable { mutableStateOf(false) }
+            val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                if (Gallery.access(context) == Gallery.Access.ALL) choose(reading)
+                else Errands.toast(context, "Dafür brauche ich alle Fotos, sonst finde ich nicht, was zu welchem gehört. Handy-Einstellungen, Apps, Blickwinkel, Berechtigungen: „Immer alle zulassen“.")
+            }
+            /** Ohne Zugriff auf alle Fotos zeigt Android alte Aufnahmen nach einer Neuinstallation nicht, und nichts fände sein Foto. */
+            fun secure(read: Boolean) {
+                reading = read
+                if (Gallery.access(context) == Gallery.Access.ALL) choose(read) else allow.launch(Gallery.permissions)
+            }
             SettingsScreen(
                 engine.auto, ::changeAuto, grid, ::changeGrid, onward, { onward = it; prefs.edit().putBoolean("onward", it).apply() }, versionOf(context), remember { journal.summary() },
                 reach, { reach = it; Likes.set(context, it) }, habit, { Likes.forget(context); habit = Likes.habit(context) },
@@ -542,8 +555,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 },
                 onLicenses = { page = Page.LICENSES },
                 onBack = { page = null },
-                onSave = { backup.launch("Blickwinkel-Sicherung-${LocalDate.now()}.zip") },
-                onRead = { restore.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) },
+                onSave = { secure(false) },
+                onRead = { secure(true) },
                 working = securing,
             )
             return

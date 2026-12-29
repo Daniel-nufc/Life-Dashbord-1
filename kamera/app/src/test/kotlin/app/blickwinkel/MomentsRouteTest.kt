@@ -141,6 +141,7 @@ class MomentsRouteTest {
         // Selbst Gefilmtes liegt nur auf Zeit in der App
         val own = PhotoStore.momentFile(context).apply { writeText("x") }
         rule.onNodeWithContentDescription("Zurück").performClick()
+        rule.onNodeWithText("Verwerfen").performClick()
         assertEquals(1, backs)
         assertFalse(own.exists())
         scope.cancel()
@@ -170,15 +171,28 @@ class MomentsRouteTest {
         rule.onNodeWithText("Verwerfen").performClick()
         assertEquals(1 to 1, kept to dropped)
         val context = rule.activity.applicationContext
+        PhotoStore.momentFile(context).createNewFile()
+        assertEquals("Abgebrochen gefilmt zählt nicht", 0, PhotoStore.momentFiles(context).size)
+    }
+
+    @Test
+    fun `zurueck fragt auch nach dem Bearbeiten eines Fundes`() {
+        val context = rule.activity.applicationContext
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val hunt = MomentHunt(context, scope, { _, _ -> emptyList() }, { _, _ -> Fake() }, { _, _ -> Uri.EMPTY }, { _, _ -> })
-        val file = PhotoStore.momentFile(context).apply { writeText("film") }
-        val own = PhotoStore.shareUri(context, file)
-        assertEquals("Noch nichts gefilmt", null, hunt.fresh(null))
-        rule.runOnUiThread { hunt.start(own) }
-        assertEquals(file, hunt.fresh(own))
-        rule.runOnUiThread { hunt.start(Uri.parse("content://media/external/video/media/3")) }
-        assertEquals("Ein Video aus der Galerie bleibt ohnehin", null, hunt.fresh(own))
+        var backs = 0
+        // Die Seite ist neu aufgebaut und weiß nichts mehr vom Filmen
+        val film = PhotoStore.momentFile(context).apply { writeText("film") }
+        rule.show { MomentsRoute(hunt, {}) { backs++ } }
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        rule.onNodeWithText("Was wird aus dem Video?").assertExists()
+        assertEquals(0, backs)
+        assertTrue(film.exists())
+        rule.onNodeWithText("Verwerfen").performClick()
+        assertEquals(1, backs)
+        assertFalse(film.exists())
+        rule.onNodeWithContentDescription("Zurück").performClick()
+        assertEquals("Ohne Video keine Frage", 2, backs)
         scope.cancel()
     }
 }
