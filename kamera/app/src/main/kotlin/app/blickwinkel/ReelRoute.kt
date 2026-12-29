@@ -144,7 +144,7 @@ private enum class Pace(val title: String, val hold: Float = 0f, val fade: Float
  * [reveal]: Es sind Schätze, das Video zeigt erst das ganze alte Foto und dann, was darin steckt.
  */
 @Composable
-internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, reveal: Boolean = false, onBack: () -> Unit) {
+internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, reveal: Boolean = false, tools: SeriesTools = SeriesTools(), onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val edits = remember { shots.map { shared(context, it.uri).copy(stamp = false) } }
@@ -164,7 +164,7 @@ internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame,
             val moods = mutableListOf<Mood>()
             val chosen = look?.let { l -> looks?.find { it.first == l } ?: (l to 0.9f) }
             all = shots.mapIndexed { i, s ->
-                val room = Darkroom.open(context, s.uri, edits[i].side(side))
+                val room = tools.open(context, s.uri, edits[i].side(side))
                 if (looks == null) moods += withContext(Dispatchers.Default) { moodOf(room, edits[i]) }
                 make(i, room, edits[i].inSeries(chosen, 0f)).also { ready++ }
             }

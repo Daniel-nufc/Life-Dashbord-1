@@ -86,6 +86,26 @@ class TogetherTest {
         Bitmap.createBitmap(Bitmap.createScaledBitmap(photo, 900, 1200, true), 0, 300, 900, 600)
 
     @Test
+    fun videoMitFilter() {
+        val raw = raw()
+        val shots = raw.indices.map { Shot(Uri.parse("content://film/$it"), 0L, false) }
+        rule.show {
+            ShowRoute(
+                shots, { b, r -> (b.width / b.height.toFloat()).let { own -> if (own > r) Frame((1 - r / own) / 2, 0f, r / own, 1f) else Frame.FULL } },
+                tools = SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, info) }),
+            ) {}
+        }
+        fun ready() = until { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        rule.onNodeWithText("Wie jetzt").assertIsSelected()
+        rule.onNodeWithText("Auto").performClick()
+        rule.onNodeWithText("Zügig").performClick()
+        ready()
+        rule.onNodeWithText("Auto").assertIsSelected()
+        shot("88_video_filter")
+    }
+
+    @Test
     fun beitrag() {
         val raw = raw()
         val shots = raw.indices.map { Shot(Uri.parse("content://post/$it"), 0L, false) }

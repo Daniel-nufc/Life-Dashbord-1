@@ -390,7 +390,7 @@ class LogicTest {
         assertEquals(Errands.FAILED, said.last())
         full = false
         row()
-        assertEquals(listOf(0, 1, 2) to "3 Seiten in der Galerie gespeichert", steps to said.last())
+        assertEquals("genannt wird, was neu dazukam", listOf(0, 1, 2) to "2 Seiten in der Galerie gespeichert", steps to said.last())
         row()
         assertEquals(3 to Errands.KNOWN, steps.size to said.last())
         assertFalse(out.busy)
