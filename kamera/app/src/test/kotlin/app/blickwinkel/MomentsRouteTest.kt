@@ -54,7 +54,7 @@ class MomentsRouteTest {
         File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun until(what: () -> Boolean) = rule.waitUntil(30_000) {
+    private fun until(what: () -> Boolean) = rule.await(30_000) {
         shadowOf(Looper.getMainLooper()).idle()
         what()
     }

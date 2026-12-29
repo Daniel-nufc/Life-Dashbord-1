@@ -84,7 +84,7 @@ class ScreenshotTest {
     }
 
     /** Gespeichert wird außerhalb der Seite, darum muss die Test-Uhr dem Handy zwischendurch Zeit geben. */
-    private fun until(what: () -> Boolean) = rule.waitUntil(30_000) {
+    private fun until(what: () -> Boolean) = rule.await(30_000) {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         what()
     }
@@ -297,7 +297,7 @@ class ScreenshotTest {
         val saved = mutableListOf<Bitmap>()
         var said = ""
         rule.show { FeedRoute(shots, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, PhotoStore.Info("", java.util.Date(0))) }, { _, b -> saved += b; android.net.Uri.parse("content://saved/${saved.size}") }, { _, text -> said = text })) {} }
-        fun ready() = rule.waitUntil(30_000) { rule.onAllNodesWithText("Alle speichern").fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.await(30_000) { rule.onAllNodesWithText("Alle speichern").fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertEquals(3, rule.onAllNodesWithContentDescription("Foto auf Platz", substring = true).fetchSemanticsNodes().size)
         rule.onNodeWithText("Auto").performClick()
@@ -337,7 +337,7 @@ class ScreenshotTest {
             if (!none) DoubleRoute(uri, Edit(), { layers }, { _, _, _ -> room() }, { _, _ -> photo }, ::keep, { _, t -> said = t }, first = uri) { left++ }
             else DoubleRoute(uri, Edit(), { Layers(w, h, body, 0f..1f, true, FloatArray(w * h)) }, { _, _, _ -> room() }, { _, _ -> photo }, ::keep, { _, t -> said = t }) { left++ }
         }
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.await(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("73_doppelbelichtung")
         // Der Knopf ist während des Speicherns gesperrt
         fun save() {
@@ -360,8 +360,7 @@ class ScreenshotTest {
         rule.onNodeWithText("Weiß").performClick()
         save()
         until { saved.size == 2 && "gespeichert" in said }
-        // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen.
-        // Hier `until`: Den Wechsel von [none] bemerkt Compose erst, wenn die Warteschlange von Android läuft
+        // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen
         said = ""
         none = true
         until { left == 1 }
@@ -1509,11 +1508,11 @@ class ScreenshotTest {
         }
         until { said.isNotEmpty() }
         assertTrue("Handy stiller" in said.single())
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
         shot("83_langzeit_start")
         clip = Fake()
         key = 1
-        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         rule.onNodeWithText("Lichtspuren").performClick()
         ready()
@@ -1521,12 +1520,12 @@ class ScreenshotTest {
         rule.onNodeWithText("Ohne Leute").performClick()
         ready()
         rule.onNodeWithText("Speichern und ansehen").performClick()
-        rule.waitUntil(5_000) { done.isNotEmpty() }
+        rule.await(5_000) { done.isNotEmpty() }
         assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
     }
 
     @Test
@@ -1567,13 +1566,13 @@ class ScreenshotTest {
                 }
             }
         }
-        rule.waitUntil(60_000) { said.isNotEmpty() }
+        rule.await(60_000) { said.isNotEmpty() }
         assertTrue(said.single(), "nichts, das sich bewegt" in said.single())
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
         shot("85_bewegungsbild_start")
         clip = Fake(cut = true)
         key = 1
-        fun ready() = rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertTrue("nur die nötigen Bilder groß: ${clip.big}", clip.big in 3..6)
         rule.onNodeWithText("zehn Sekunden aus der Mitte", substring = true).assertExists()
@@ -1585,14 +1584,14 @@ class ScreenshotTest {
         ready()
         shot("87_bewegungsbild_viele")
         rule.onNodeWithText("Speichern und ansehen").performClick()
-        rule.waitUntil(5_000) { done.isNotEmpty() }
+        rule.await(5_000) { done.isNotEmpty() }
         assertTrue("nur ein schmaler Rand fällt weg: ${kept!!.width}", kept!!.width in 270..300)
         assertEquals(1, said.size)
         // Jede Absage sagt, was hilft
         app.blickwinkel.composer.MotionShot.Trouble.entries.forEach { assertTrue(it.text.count { c -> c == '.' } == 2) }
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
     }
 
     /** Das Foto als Film, 15 Bilder je Sekunde: Die Kamera wackelt, in der Mitte rauscht Wasser. */
@@ -1632,13 +1631,13 @@ class ScreenshotTest {
         rule.setContent {
             BlickwinkelTheme { androidx.compose.runtime.key(key) { LivingRoute({ _, _ -> clip }, { _, t -> said += t }, android.net.Uri.parse("content://film")) { left++ } } }
         }
-        rule.waitUntil(60_000) { said.isNotEmpty() }
+        rule.await(60_000) { said.isNotEmpty() }
         assertTrue(said.single(), "nichts, das sich bewegt" in said.single())
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
         shot("88_lebend_start")
         clip = River(by = 2)
         key = 1
-        fun ready() = rule.waitUntil(90_000) { rule.onAllNodes(hasText("Weiter") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        fun ready() = rule.await(90_000) { rule.onAllNodes(hasText("Weiter") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertEquals("nur das eine Bild, das steht, in voller Größe", 1, clip.big.size)
         shot("89_lebend_bereich")
@@ -1655,7 +1654,7 @@ class ScreenshotTest {
         }
         shot("90_lebend_malen")
         area.performTouchInput { up() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Zurücksetzen").fetchSemanticsNodes().isNotEmpty() }
+        rule.await(5_000) { rule.onAllNodesWithText("Zurücksetzen").fetchSemanticsNodes().isNotEmpty() }
         ready()
         rule.mainClock.advanceTimeBy(300)
         shot("91_lebend_weniger")
@@ -1664,7 +1663,7 @@ class ScreenshotTest {
         ready()
         rule.onNodeWithText("Zurücksetzen").assertDoesNotExist()
         rule.onNodeWithText("Weiter").performClick()
-        rule.waitUntil(60_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.await(60_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Sekunden, läuft endlos", substring = true).assertExists()
         shot("92_lebend_film")
         rule.onNodeWithText("Hin und zurück").performClick()
@@ -1677,13 +1676,13 @@ class ScreenshotTest {
         // Nichts geändert: Der Film ist noch da, kein Bild wird noch einmal geholt
         val read = clip.big.size
         rule.onNodeWithText("Weiter").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.await(5_000) { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(read, clip.big.size)
         rule.onNodeWithContentDescription("Zurück").performClick()
         ready()
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
-        rule.waitUntil(5_000) { clip.closed }
+        rule.await(5_000) { clip.closed }
         assertEquals(1, said.size)
         assertEquals(0, left)
         app.blickwinkel.composer.LivingShot.Trouble.entries.forEach { assertTrue(it.text.count { c -> c == '.' } == 2) }

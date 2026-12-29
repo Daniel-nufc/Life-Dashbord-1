@@ -294,14 +294,14 @@ class SafetyTest {
         register()
         val engine = CameraEngine(context, scope)
         engine.recover()
-        rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); solo.listFiles().isNullOrEmpty() }
-        rule.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); engine.picks == null }
+        rule.await(30_000) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); solo.listFiles().isNullOrEmpty() }
+        rule.await(30_000) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); engine.picks == null }
         assertTrue("Es bleibt liegen", saved.resolve("5.jpg").exists())
         assertNull(engine.lastPhoto)
         gallery.open = true
         // Der erste Versuch läuft vielleicht noch aus
         val end = System.currentTimeMillis() + 25_000
-        rule.waitUntil(30_000) { if (System.currentTimeMillis() > end) throw AssertionError("Bericht: " + context.filesDir.resolve("tagebuch.txt").readText()); engine.recover(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); engine.lastPhoto != null && saved.listFiles().isNullOrEmpty() }
+        rule.await(30_000) { if (System.currentTimeMillis() > end) throw AssertionError("Bericht: " + context.filesDir.resolve("tagebuch.txt").readText()); engine.recover(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500)); engine.lastPhoto != null && saved.listFiles().isNullOrEmpty() }
         scope.cancel()
     }
 }

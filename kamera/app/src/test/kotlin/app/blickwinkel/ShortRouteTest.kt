@@ -93,7 +93,7 @@ class ShortRouteTest {
         override fun roles(img: RgbImage) = emptyList<app.blickwinkel.composer.Role>()
     }
 
-    private fun ready() = rule.waitUntil(90_000) { rule.onAllNodes(hasText("Sekunden. Stelle antippen", substring = true)).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    private fun ready() = rule.await(90_000) { rule.onAllNodes(hasText("Sekunden. Stelle antippen", substring = true)).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
     private val takes get() = rule.onAllNodes(hasContentDescription("Stelle", substring = true)).fetchSemanticsNodes().size
 
     @Test
@@ -170,19 +170,19 @@ class ShortRouteTest {
         rule.setContent {
             BlickwinkelTheme { key(turn) { ShortRoute({ critic }, { _, _ -> film ?: throw IOException("kaputt") }, { _, a -> a.map { null } }, { _, t -> said += t }, listOf(Uri.parse("content://film/0"))) {} } }
         }
-        rule.waitUntil(20_000) { said.size == 1 }
+        rule.await(20_000) { said.size == 1 }
         assertTrue(said.last(), "lassen sich nicht lesen" in said.last())
         rule.onNodeWithText("Videos wählen").assertExists()
         shot("102_kurzfilm_start")
         film = Wander(0.5f, seconds = 0.8f)
         turn = 1
         rule.waitForIdle()
-        runCatching { rule.waitUntil(20_000) { said.size == 2 } }.onFailure { error("$said") }
+        runCatching { rule.await(20_000) { said.size == 2 } }.onFailure { error("$said") }
         assertTrue(said.last(), "zu kurz" in said.last())
         film = Wander(0.5f, dark = true)
         turn = 2
         rule.waitForIdle()
-        rule.waitUntil(40_000) { said.size == 3 }
+        rule.await(40_000) { said.size == 3 }
         assertTrue(said.last(), "keine gute Stelle" in said.last())
     }
 

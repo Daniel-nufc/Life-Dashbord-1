@@ -152,7 +152,7 @@ class RepeatTest {
     }
 
     private fun wait(text: String) = try {
-        rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.await(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     } catch (e: ComposeTimeoutException) {
         val there = rule.onAllNodesWithText("", substring = true).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
         throw AssertionError("„$text“ fehlt, zu sehen ist: $there")
@@ -222,7 +222,7 @@ class RepeatTest {
         rule.onNodeWithText("Weg").performClick()
         wait("1 in den Papierkorb")
         rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
-        rule.waitUntil(8000) { gallery.asked.isNotEmpty() }
+        rule.await(8000) { gallery.asked.isNotEmpty() }
         rule.waitForIdle()
         assertTrue(Gallery.trash(rule.activity).isEmpty())
         again()
@@ -293,7 +293,7 @@ class RepeatTest {
         wait("2 in den Papierkorb")
         rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
         wait("Papierkorb 2")
-        rule.waitUntil(15_000) { rule.onAllNodesWithText("Ansehen").fetchSemanticsNodes().isEmpty() }
+        rule.await(15_000) { rule.onAllNodesWithText("Ansehen").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Papierkorb 2").performClick()
         wait("2 Dateien")
         // In der Samsung-Galerie zurückgeholt, während diese Seite offen ist
@@ -545,7 +545,7 @@ class RepeatTest {
         wait("noch 2")
         rule.onNodeWithText("Raster").performClick()
         // Beim Wischen lagen beide auf einer Karte, hier hat jedes seine eigene
-        rule.waitUntil(8000) { rule.onAllNodesWithText("3 Dateien", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.await(8000) { rule.onAllNodesWithText("3 Dateien", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("${gallery.items[0].file.name}, ", substring = true).performClick()
         rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
         wait("Papierkorb leeren macht")
@@ -569,7 +569,7 @@ class RepeatTest {
         wait("2 in den Papierkorb")
         rule.waitForIdle()
         rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
-        rule.waitUntil(8000) { gallery.asked.isNotEmpty() }
+        rule.await(8000) { gallery.asked.isNotEmpty() }
         rule.waitForIdle()
         assertEquals(setOf(1L, 2L), gallery.asked.single().toSet())
         rule.onNodeWithText("Letzte Serie zurückholen").assertDoesNotExist()
