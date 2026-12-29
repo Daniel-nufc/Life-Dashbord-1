@@ -651,7 +651,7 @@ Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (b
 **Was nichts brachte:** das „Auge“ zusätzlich in die Schätze-Note zu mischen (0,452 → höchstens 0,455). Der Geschmacks-Anteil von 0,12 in der Note war schon genau der beste (0: 0,416; 0,06: 0,444; **0,12: 0,452**; 0,2: 0,442). In der Kamera lernt die App weiterhin nur „Wie nah ran“; Inhalte ließen sich dort auch aus 160 Fotos nicht lernen (siehe 4.3).
 
 ## Stand
-Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. TESTS Auf dem Handy noch nicht geprüft.
+Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
 Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle 451 Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.
 Version 4.7: „Schätze“ sucht schneller, findet mehr und hört auf, wenn es sich nicht mehr lohnt; aus den Funden werden fertige Reihen für Karussell, Video, Collage und Feed, dazu Durchsehen per Wischen und ein Fund des Tages. Auswahl der Ausschnitte in der Kamera wie in 4.5. Alle 440 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: das Tempo der Schätze-Suche und ob das Handy dabei warm wird.
