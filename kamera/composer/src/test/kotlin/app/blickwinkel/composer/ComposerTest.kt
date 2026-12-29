@@ -28,7 +28,7 @@ class ComposerTest {
         assertTrue(s.isNotEmpty())
         val f = s.first().frame
         assertTrue(f.left < 170f / 600 && f.right > 170f / 600 && f.top < 435f / 800 && f.bottom > 435f / 800, "$f")
-        assertTrue(f.zoom > 1.5f, "zu weit: ${f.zoom}")
+        assertTrue(f.zoom > 1.5f, "zu weit: ${s.map { listOf(it.frame, it.frame.zoom, it.motif, it.score) }}")
     }
 
     @Test

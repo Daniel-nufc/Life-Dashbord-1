@@ -29,4 +29,6 @@ tasks.test {
         providers.gradleProperty(key).orNull?.let { systemProperty(key, it); outputs.upToDateWhen { false } }
     }
     testLogging.showStandardStreams = true
+    // Auf GitHub sieht man nur diese Ausgabe: Woran es lag, soll dabeistehen
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
 }

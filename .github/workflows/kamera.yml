@@ -42,6 +42,10 @@ jobs:
           done
           exit 1
 
+      # Die Netze rechnen mit 8 Bit und runden je nach Prozessor etwas anders. Schlägt ein Test fehl, hilft das beim Einordnen
+      - name: Welcher Prozessor?
+        run: lscpu | grep -E "Model name|Flags" | grep -oE "Model name.*|avx2|avx512f|avx512_vnni|avx_vnni|amx_int8" | sort -u
+
       - name: Tests
         run: ./gradlew --no-daemon --continue :composer:test :app:testDebugUnitTest
 
