@@ -669,7 +669,7 @@ Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (b
 - **Rundung je nach Prozessor:** Die 8-Bit-Netze laufen auf Prozessoren ohne VNNI über. Von sechs Proben bei GitHub lief eine auf so einem (EPYC 7763), und nur dort nahm die Suche im gemalten Testbild einen weiteren Rahmen (Breite 0,78 statt 0,43). Handys mit ARM sollten genau rechnen; ob das S25 es tut, zeigt der Selbsttest: `Motivsuche gut (… 0.0992 0.3005 0.4325)`.
 
 ## Stand
-Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. TESTS Auf dem Handy noch nicht geprüft.
+Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
 Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle 451 Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.
