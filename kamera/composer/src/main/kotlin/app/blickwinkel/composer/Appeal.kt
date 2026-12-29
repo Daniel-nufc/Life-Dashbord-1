@@ -57,14 +57,17 @@ object Appeal {
 
     fun ready(yes: Int, no: Int) = yes + no >= LEAST && yes >= LEAST_EACH && no >= LEAST_EACH
 
+    /** [all]: was je Fund zur Note dazukommt; [own]: Steckt schon etwas aus dem Durchsehen darin? */
+    data class Notes<K>(val all: Map<K, Float> = emptyMap(), val own: Boolean = false)
+
     /** Beides zusammen: was den meisten gefällt und was dieser eine mag. Im Schnitt aller Funde null, damit einer ohne Eindruck nicht verliert. */
-    fun <K> notes(crowd: Crowd, views: Map<K, View>, yes: Collection<K>, no: Collection<K>, worth: Map<K, Float>): Map<K, Float> {
+    fun <K> notes(crowd: Crowd, views: Map<K, View>, yes: Collection<K>, no: Collection<K>, worth: Map<K, Float>): Notes<K> {
         val all = worth.keys.mapNotNull { k -> views[k]?.let { k to crowd.of(it) } }.toMap()
-        if (all.isEmpty()) return emptyMap()
+        if (all.isEmpty()) return Notes()
         val middle = all.values.average().toFloat()
         val common = all.mapValues { it.value - middle }
         val own = learn(views, yes, no, worth.mapValues { (k, w) -> w + (common[k] ?: 0f) })
-        return common.mapValues { (k, c) -> c + (own[k] ?: 0f) }
+        return Notes(common.mapValues { (k, c) -> c + (own[k] ?: 0f) }, own.isNotEmpty())
     }
 
     /**

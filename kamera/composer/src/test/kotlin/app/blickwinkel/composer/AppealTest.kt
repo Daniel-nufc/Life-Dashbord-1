@@ -52,12 +52,12 @@ class AppealTest {
         repeat(512) { bytes.putFloat(if (it % 2 == 0) 0.05f else -0.05f) }
         bytes.putFloat(0.4f).flip()
         val crowd = Crowd(bytes)
-        val notes = Appeal.notes(crowd, views - 59, emptyList(), emptyList(), worth)
+        val notes = Appeal.notes(crowd, views - 59, emptyList(), emptyList(), worth).also { assertEquals(false, it.own) }.all
         assertEquals(worth.keys - 59, notes.keys)
         assertTrue(kotlin.math.abs(notes.values.average()) < 1e-4)
         assertTrue(notes.filter { kinds[it.key] == 0 }.values.min() > notes.filter { kinds[it.key] == 1 }.values.max())
         // Wer es andersherum mag, bekommt es andersherum
-        val own = Appeal.notes(crowd, views, (1 until 20 step 2).toList(), (0 until 20 step 2).toList(), worth)
+        val own = Appeal.notes(crowd, views, (1 until 20 step 2).toList(), (0 until 20 step 2).toList(), worth).also { assertTrue(it.own) }.all
         fun gap(m: Map<Int, Float>) = m.filter { kinds[it.key] == 0 }.values.average() - m.filter { kinds[it.key] == 1 }.values.average()
         assertTrue(gap(own) < gap(notes))
     }

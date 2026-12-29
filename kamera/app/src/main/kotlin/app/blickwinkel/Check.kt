@@ -46,9 +46,9 @@ data class Finding(val title: String, val text: String, val state: State = State
  * neues Android etwas, sieht man hier, woran es liegt.
  */
 object Check {
-    /** [ai]: die KI, null oder ein Fehler = sie startet nicht. */
-    suspend fun run(context: Context, ai: suspend () -> Composer?): List<Finding> = withContext(Dispatchers.Default) {
-        listOf(search(ai), camera(context), sensor(context), gallery(context), space(context))
+    /** [eye]: wie es der Kamera zuletzt ging; [ai]: die KI, null oder ein Fehler = sie startet nicht. */
+    suspend fun run(context: Context, eye: CameraEngine.Eye, ai: suspend () -> Composer?): List<Finding> = withContext(Dispatchers.Default) {
+        listOf(search(ai), camera(context, eye), sensor(context), gallery(context), space(context))
     }
 
     private suspend fun search(ai: suspend () -> Composer?): Finding {
@@ -76,7 +76,7 @@ object Check {
 
     private fun seconds(ms: Long) = String.format(Locale.GERMANY, "%.1f Sekunden", ms / 1000f)
 
-    private fun camera(context: Context): Finding {
+    private fun camera(context: Context, eye: CameraEngine.Eye): Finding {
         val title = "Kamera"
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             return Finding(title, "Nicht erlaubt. Handy-Einstellungen, Apps, Blickwinkel, Berechtigungen, Kamera.", Finding.State.BAD)
@@ -85,7 +85,15 @@ object Check {
             val back = manager.cameraIdList.map { manager.getCameraCharacteristics(it) }.filter { it.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
             val main = back.firstOrNull() ?: return Finding(title, "Android meldet keine Rückkamera. Starte das Handy neu.", Finding.State.BAD)
             val zoom = main.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-            Finding(title, "Bereit" + (zoom?.let { String.format(Locale.GERMANY, ", Zoom von %.1fx bis %.0fx.", it.lower, it.upper) } ?: "."), detail = "${back.size} hinten, ${main.physicalCameraIds.size} Linsen, Zoom $zoom")
+            val detail = "${eye.name}, ${back.size} hinten, ${main.physicalCameraIds.size} Linsen, Zoom $zoom"
+            val reach = zoom?.let { String.format(Locale.GERMANY, "Zoom von %.1fx bis %.0fx. ", it.lower, it.upper) }.orEmpty()
+            when (eye) {
+                CameraEngine.Eye.BUSY -> Finding(title, "Eine andere App hat sie gerade. Schließ andere Kamera-Apps und Videoanrufe.", Finding.State.BAD, detail)
+                CameraEngine.Eye.DEAD -> Finding(title, "Ging zuletzt nicht an. Schließ andere Kamera-Apps und öffne die Kamera noch mal, sonst starte das Handy neu.", Finding.State.BAD, detail)
+                CameraEngine.Eye.SIMPLE -> Finding(title, "Fotografieren geht, die Suche im Sucher gerade nicht. Schließ die App ganz und öffne sie neu.", Finding.State.HINT, detail)
+                // Ob Android sie in den Schnelleinstellungen gesperrt hat, sagt es keiner App
+                else -> Finding(title, "${reach}Bleibt der Sucher schwarz, schau in den Schnelleinstellungen nach „Kamerazugriff“.", detail = detail)
+            }
         } catch (e: Exception) {
             Finding(title, "Android gibt die Kamera gerade nicht her. Schließ andere Kamera-Apps oder starte das Handy neu.", Finding.State.BAD, "$e")
         }
@@ -100,7 +108,7 @@ object Check {
     private fun gallery(context: Context) = when (Gallery.access(context)) {
         Gallery.Access.ALL -> if (Gallery.version(context) != null) Finding("Galerie", "Alle Fotos sind freigegeben.")
         else Finding("Galerie", "Android antwortet gerade nicht. Starte das Handy neu.", Finding.State.BAD, "keine Version")
-        Gallery.Access.SOME -> Finding("Galerie", "Ich sehe nur einen Teil. Für „Schätze“ und „Aufräumen“ gib alle Fotos frei: Handy-Einstellungen, Apps, Blickwinkel.", Finding.State.HINT)
+        Gallery.Access.SOME -> Finding("Galerie", "Ich sehe nur einen Teil. Für „Schätze“ und „Aufräumen“ gib alle frei: Handy-Einstellungen, Apps, Blickwinkel, Berechtigungen, Fotos und Videos.", Finding.State.HINT)
         Gallery.Access.NONE -> Finding("Galerie", "Nicht freigegeben. „Schätze“ und „Aufräumen“ gehen erst, wenn du es dort erlaubst.", Finding.State.HINT)
     }
 
@@ -110,8 +118,10 @@ object Check {
         val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         val detail = "${free / 1_000_000} MB frei, $saved gerettet, ${memory.totalMem / 1_000_000} MB Arbeitsspeicher"
         val amount = String.format(Locale.GERMANY, "%.1f GB frei", free / 1e9)
+        val wait = if (saved == 1) "Ein Foto wartet" else "$saved Fotos warten"
         return when {
-            saved > 0 -> Finding("Speicherplatz", "$amount. ${if (saved == 1) "Ein Foto wartet" else "$saved Fotos warten"} noch auf Platz. Räum etwas weg und öffne dann die Kamera.", Finding.State.BAD, detail)
+            saved > 0 && free < TIGHT -> Finding("Speicherplatz", "$amount. $wait noch auf Platz. Räum etwas weg und öffne dann die Kamera.", Finding.State.BAD, detail)
+            saved > 0 -> Finding("Speicherplatz", "$amount. $wait noch in der App. Öffne sie neu, dann kommt alles in die Galerie.", Finding.State.HINT, detail)
             free < LITTLE -> Finding("Speicherplatz", "$amount, das reicht nicht mehr lange. Unter „Aufräumen“ wirst du schnell etwas los.", if (free < TIGHT) Finding.State.BAD else Finding.State.HINT, detail)
             else -> Finding("Speicherplatz", "$amount.", detail = detail)
         }

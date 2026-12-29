@@ -3,8 +3,13 @@ package app.blickwinkel
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.blickwinkel.composer.Format
+import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mood
+import app.blickwinkel.composer.Motif
+import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Suggestion
 import app.blickwinkel.composer.View
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -64,5 +69,25 @@ class LearnTest {
         // Ein Fund bringt seinen Filter mit, gemeint war der Ausschnitt
         assertEquals(false, e.copy(look = Look.KLAR, cropZoom = 2f).picksLook(e))
         assertEquals(false, e.copy(blur = 0.6f, flip = true).picksLook(e))
+    }
+
+    @Test
+    fun `fertige Versionen zaehlen, Funde und Ungewolltes nicht`() {
+        val kino = Proposal(Look.KINO, 0.8f, Format.CLASSIC, cropX = -1f, cropY = -1f, cropZoom = 1f)
+        val found = kino.copy(look = Look.KLAR, cropZoom = 2f, find = Suggestion(Frame.FULL, 0f, Motif.entries.first()))
+        val offers = listOf(kino, kino.copy(cropZoom = 1.4f, amount = 0.6f), found)
+        // So setzt die App den ersten Filter
+        val start = Edit(look = Look.GOLD, amount = 0.75f)
+        val a = start.with(kino)
+        val first = Likes.chose(emptySet(), start, a, offers)
+        assertTrue(a.filter in first)
+        // Enger und schwächer, aber derselbe gewählte Filter
+        val near = a.with(offers[1])
+        assertTrue(near.filter in Likes.chose(first, a, near, offers))
+        assertTrue(a.with(found).let { it.filter !in Likes.chose(first, a, it, offers) })
+        // Etwas anderes probiert und zurück: Die erste Wahl gilt noch, der Vorschlag der App nie
+        val tried = Likes.chose(first, a, a.use(Look.EIS), offers)
+        assertTrue(a.filter in tried)
+        assertTrue(start.filter !in Likes.chose(tried, start, start.copy(amount = 0.3f), offers))
     }
 }

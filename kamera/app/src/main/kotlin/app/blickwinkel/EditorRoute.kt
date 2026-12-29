@@ -56,11 +56,12 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     val scope = rememberCoroutineScope()
     var steps by remember(uri) { mutableStateOf(Steps(Library.edit(context, uri))) }
     val edit = steps.now
+    /** Die Filter, die sich hier jemand selbst ausgesucht hat, siehe [Likes.chose]. */
+    var picked by rememberSaveable(uri) { mutableStateOf(emptySet<String>()) }
+    var offers by remember(uri) { mutableStateOf(emptyList<Proposal>()) }
     /** Jede Änderung von Hand ist ein Schritt, den man zurücknehmen kann. */
-    /** Der Filter, den sich hier jemand selbst ausgesucht hat. */
-    var picked by rememberSaveable(uri) { mutableStateOf<Look?>(null) }
     fun change(e: Edit) {
-        if (e.picksLook(steps.now)) picked = e.look
+        picked = Likes.chose(picked, steps.now, e, offers)
         // Selbst gewähltes Original bleibt eins, auch in Collage und Beitrag, siehe [shared]
         if (e.look == Look.ORIGINAL && steps.now.look != Look.ORIGINAL) Library.chosen(context, uri)
         steps = steps.to(e, SystemClock.uptimeMillis())
@@ -144,6 +145,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         // Mit Vorbild fotografiert: Zuschnitt und Farben von dort stehen ganz vorn
         val model = Library.template(context, uri)?.let { (id, flip) -> withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { like(b, it, flip) } }
         val found = listOfNotNull(model) + propose(b, target)
+        offers = found
         // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
         if (isNew) {
             if (found.isNotEmpty()) {
@@ -273,8 +275,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 
     /** Fertig heißt: So gefällt es. Daraus lernt die App, welche Filter sie zuerst vorschlägt. */
     fun liked(e: Edit) {
-        // Nach „Rückgängig“ gilt die Wahl nicht mehr
-        if (picked == e.look) Likes.finished(context, uri, if (e.mood != null) e else e.copy(mood = ready?.firstNotNullOfOrNull { it.first.mood }))
+        if (e.filter in picked) Likes.finished(context, uri, if (e.mood != null) e else e.copy(mood = ready?.firstNotNullOfOrNull { it.first.mood }))
     }
 
     /** Speichern geht zu Ende, auch wenn man schon weiterfotografiert. */

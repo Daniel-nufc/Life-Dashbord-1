@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -127,10 +128,10 @@ private class TreasuresPage {
     var sifting by mutableStateOf<List<Treasure>?>(null)
     val decided = mutableStateListOf<Pair<Treasure, Boolean>>()
     val tints = mutableStateMapOf<Uri, Hue?>()
-    /** Was zur Note der Suche dazukommt, siehe [Appeal.notes]. */
-    var appeal by mutableStateOf<Map<Uri, Float>>(emptyMap())
-    /** Steckt darin schon etwas aus dem Durchsehen? */
-    var learned by mutableStateOf(false)
+    /** Was zur Note der Suche dazukommt, siehe [Appeal.notes]; null = noch nicht nachgesehen. */
+    var appeal by mutableStateOf<Appeal.Notes<Uri>?>(null)
+    /** So viele Funde von allen sind für die Reihenfolge schon angesehen. */
+    var sorting by mutableStateOf<Pair<Int, Int>?>(null)
     var busy by mutableStateOf<String?>(null)
 }
 
@@ -288,7 +289,9 @@ internal fun TreasuresRoute(
     // Während der Suche ändert sich dauernd etwas, und es sind Tausende Fotos: höchstens ein paarmal in der Sekunde neu rechnen
     val findings by produceState<Findings?>(null, here, trips) {
         val h = here ?: return@produceState
-        snapshotFlow { Triple(Treasures.Memory(known, glances, liked, floor, hidden), page.tints.toMap(), page.appeal) }.conflate().collect { (m, tints, appeal) ->
+        // Was schon gemerkt ist, gilt von Anfang an, sonst springt gleich alles um
+        if (page.appeal == null) page.appeal = Impressions.notes(context, known.values.filterNotNull().filter { it.uri in h }, Treasures.Memory(liked = liked, hidden = hidden))
+        snapshotFlow { Triple(Treasures.Memory(known, glances, liked, floor, hidden), page.tints.toMap(), page.appeal?.all.orEmpty()) }.conflate().collect { (m, tints, appeal) ->
             value = withContext(Dispatchers.Default) {
                 // Was inzwischen gelöscht wurde, zählt nicht mehr
                 val best = Treasures.best(m.found.values.filter { it != null && it.uri in h }, m.hidden) { h[it] == true }.let { Treasures.favored(it, appeal) }
@@ -316,13 +319,11 @@ internal fun TreasuresRoute(
         val power = context.getSystemService(PowerManager::class.java)
         // Beim ersten Mal sind es viele: nur, solange man zuschaut und das Handy nicht heiß ist. Was fertig ist, bleibt gemerkt
         val new = owner.lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.RESUMED) }.distinctUntilChanged().transformLatest { on ->
-            if (on) emit(Impressions.notes(context, finds, Treasures.Memory(liked = liked, hidden = hidden), { power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }, see))
-        }.first()
-        val uris = finds.mapTo(HashSet()) { it.uri }
-        page.learned = Appeal.ready(liked.count { it in uris }, hidden.count { it in uris })
+            if (on) emit(Impressions.notes(context, finds, Treasures.Memory(liked = liked, hidden = hidden), { power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }, { n, of -> page.sorting = n to of }, see))
+        }.onCompletion { page.sorting = null }.first()
         if (new == page.appeal) return@LaunchedEffect
         // Wer schon weiter unten blättert, dem soll nichts unter dem Finger wegspringen
-        snapshotFlow { page.grid.firstVisibleItemIndex }.first { it == 0 }
+        snapshotFlow { page.grid.run { firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0 && !isScrollInProgress } }.first { it }
         page.appeal = new
     }
     val sorted = remember(findings, page.order) { best?.let { b -> page.order.sort(b, page.tints.mapNotNull { (u, t) -> t?.let { u to it } }.toMap()) } }
@@ -412,7 +413,7 @@ internal fun TreasuresRoute(
     val f = findings
     TreasuresScreen(
         TreasuresUi(
-            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0, learned = page.learned,
+            access, sorted, f?.seen ?: 0, here?.size ?: 0, searching, f?.waiting ?: 0, f?.enough == true, f?.shelves.orEmpty(), today, page.order, f?.undecided ?: 0, learned = page.appeal?.own == true, sorting = page.sorting,
         ),
         TreasuresActions(
             open = ::open,

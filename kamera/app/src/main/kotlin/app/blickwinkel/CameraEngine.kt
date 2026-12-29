@@ -25,6 +25,7 @@ import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
@@ -402,9 +403,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Die KI. Ging sie vorhin nicht, etwa weil der Arbeitsspeicher voll war, bekommt sie der Sucher hiermit auch. */
+    suspend fun brain(): Composer = composer ?: Brain.load(files).also { composer = it }
+
     /** Die KI, sobald sie geladen ist: Wer gleich nach dem Start abdrückt, soll trotzdem Vorschläge bekommen. null = sie fehlt. */
     private suspend fun ai(): Composer? = composer ?: if (Starts.careful) null else try {
-        Brain.load(files)
+        brain()
     } catch (e: CancellationException) {
         currentCoroutineContext().ensureActive()
         null
@@ -466,6 +470,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             throw e
         } catch (e: Exception) { // Der Kameradienst antwortet nicht. Fotos ansehen und bearbeiten geht trotzdem
             log("Kameradienst", e)
+            eye = Eye.DEAD
             message = NO_CAMERA
         } finally {
             binding = false
@@ -474,6 +479,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Die Kamera läuft nur mit Vorschau und Foto. Dann gibt es keine Bilder für die Suche. */
     private var simple = false
+
+    /** Wie es der Kamera zuletzt ging, für den Selbsttest. */
+    var eye = Eye.NEW
+        private set
+
+    enum class Eye { NEW, GOOD, SIMPLE, BUSY, DEAD }
 
     private fun connect(owner: LifecycleOwner, pv: PreviewView, provider: ProcessCameraProvider) {
         val fourThree = AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO)
@@ -529,6 +540,15 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 steps = stepsOf(cam)
                 limits = limitsOf(cam, rawPossible)
                 zoomRange = 1f..1f
+                cam.cameraInfo.cameraState.observe(owner) { s ->
+                    val code = s?.error?.code
+                    // Beim Schließen verschwindet der Fehler, behoben ist er erst, wenn sie wirklich läuft
+                    if (camera === cam) when {
+                        code == CameraState.ERROR_CAMERA_IN_USE || code == CameraState.ERROR_MAX_CAMERAS_IN_USE -> eye = Eye.BUSY
+                        code != null -> eye = Eye.DEAD
+                        s?.type == CameraState.Type.OPEN -> eye = if (plain) Eye.SIMPLE else Eye.GOOD
+                    }
+                }
                 cam.cameraInfo.zoomState.observe(owner) { z ->
                     if (camera === cam && z != null && z.maxZoomRatio > z.minZoomRatio) zoomRange = z.minZoomRatio..z.maxZoomRatio
                 }
@@ -545,6 +565,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         camera = null
         capture = null
+        eye = Eye.DEAD
         message = NO_CAMERA
     }
 

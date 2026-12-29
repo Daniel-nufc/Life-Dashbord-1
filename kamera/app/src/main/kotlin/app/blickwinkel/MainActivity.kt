@@ -585,7 +585,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             var turn by remember { mutableIntStateOf(0) }
             val all by produceState<List<Finding>?>(null, turn) {
                 value = null
-                value = Check.run(context) { Brain.load(engine.files) }.also { journal.add("Selbsttest", Check.line(it)) }
+                value = Check.run(context, engine.eye) { engine.brain() }.also { journal.add("Selbsttest", Check.line(it)) }
             }
             CheckScreen(all, { turn++ }, { shareReport(context, journal) }) { page = Page.SETTINGS }
             return

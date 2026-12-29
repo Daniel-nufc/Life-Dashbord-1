@@ -17,7 +17,7 @@ import org.robolectric.Shadows.shadowOf
 class CheckTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val before = room
-    private fun run(ai: suspend () -> app.blickwinkel.composer.Composer? = { null }) = runBlocking { Check.run(context, ai) }.associateBy { it.title }
+    private fun run(eye: CameraEngine.Eye = CameraEngine.Eye.GOOD, ai: suspend () -> app.blickwinkel.composer.Composer? = { null }) = runBlocking { Check.run(context, eye, ai) }.associateBy { it.title }
 
     @After
     fun zurueck() {
@@ -31,7 +31,7 @@ class CheckTest {
         shadowOf(context).denyPermissions(Manifest.permission.CAMERA)
         room = { 150_000_000L }
         for (ai in listOf<suspend () -> app.blickwinkel.composer.Composer?>({ null }, { throw UnsatisfiedLinkError("weg") })) {
-            val all = run(ai)
+            val all = run(ai = ai)
             assertEquals(Finding.State.BAD, all.getValue("Motivsuche").state)
             assertEquals(Finding.State.BAD, all.getValue("Kamera").state)
             assertEquals(Finding.State.BAD, all.getValue("Speicherplatz").state)
@@ -47,6 +47,8 @@ class CheckTest {
         room = { 9_000_000_000L }
         assertEquals(Finding.State.GOOD, run().getValue("Speicherplatz").state)
         File(context.filesDir, "gerettet").apply { mkdirs() }.resolve("1.jpg").writeText("x")
-        assertTrue(run().getValue("Speicherplatz").text.contains("Ein Foto wartet"))
+        assertEquals("9,0 GB frei. Ein Foto wartet noch in der App. Öffne sie neu, dann kommt alles in die Galerie.", run().getValue("Speicherplatz").text)
+        room = { 100_000_000L }
+        assertTrue(run().getValue("Speicherplatz").text.contains("Räum etwas weg"))
     }
 }

@@ -134,9 +134,10 @@ object Treasures {
         val m = load(context)
         // Gelöschtes zählt nicht mehr, genau wie auf der Seite „Schätze“
         val here = Gallery.calm(context, MIN_SIDE).filter { !it.own }.associate { it.uri to it.dated }
-        val all = best(m.found.values.filter { it != null && it.uri in here }, m.hidden) { here[it] == true }.takeIf { it.size >= Shelf.LEAST } ?: return@withContext null
-        // Dieselbe Reihenfolge wie auf der Seite, soweit schon bekannt
-        today(context, favored(all, runCatching { Impressions.notes(context, all, m) }.getOrDefault(emptyMap())))?.let { Previews.of(context, it) }?.let { it.done to all.size }
+        val finds = m.found.values.filterNotNull().filter { it.uri in here }
+        val all = best(finds, m.hidden) { here[it] == true }.takeIf { it.size >= Shelf.LEAST } ?: return@withContext null
+        // Dieselbe Reihenfolge wie auf der Seite, soweit schon bekannt. Aus dem Weggewischten lernt sie auch
+        today(context, favored(all, runCatching { Impressions.notes(context, finds, m).all }.getOrDefault(emptyMap())))?.let { Previews.of(context, it) }?.let { it.done to all.size }
     }
 
     /** Dieselben Funde in der Reihenfolge des eigenen Geschmacks, siehe [app.blickwinkel.composer.Appeal]. */

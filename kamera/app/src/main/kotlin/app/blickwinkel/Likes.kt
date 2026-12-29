@@ -7,6 +7,7 @@ import app.blickwinkel.composer.Habit
 import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Pick
+import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Reach
 import app.blickwinkel.composer.Suggestion
 
@@ -34,6 +35,17 @@ object Likes {
         if (e.palette != null) return
         // Mit der Nummer der Bilderliste: Zählt Android neu oder kommt ein neues Handy, meint dieselbe Adresse ein anderes Foto
         keep(context, flair(context).with(Pick(Moving.name("${Gallery.version(context).orEmpty()} $uri"), mood, e.look, e.amount)))
+    }
+
+    /**
+     * Die Filter, die sich bei einem Foto jemand selbst ausgesucht hat, nach dem Schritt von [old] zu [new]. Alle, nicht nur der letzte: Nach
+     * „Rückgängig“ gilt wieder der davor, und was die App gesetzt hat, war nie eine Wahl. [offers]: die fertigen Versionen. Die bringen ihren
+     * Ausschnitt mit, gemeint ist trotzdem der Filter; bei Funden im Foto ist es andersherum.
+     */
+    fun chose(picked: Set<String>, old: Edit, new: Edit, offers: List<Proposal> = emptyList()): Set<String> {
+        val p = offers.firstOrNull { it.find == null && !it.model && old.with(it) == new }
+        val own = if (p != null) p.look != old.look || p.palette != old.palette || old.filter in picked else new.picksLook(old)
+        return if (own) picked + new.filter else picked
     }
 
     /** Aus einer Sicherung: kommt dazu, was hier gelernt wurde, gilt als neuer. */

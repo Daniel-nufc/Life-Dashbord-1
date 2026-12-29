@@ -629,8 +629,8 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var ui by remember(m) { mutableStateOf(ReviseUi(m, edit = Edit(straight = false), copies = copies)) }
-    /** Der Filter, den sich jemand selbst ausgesucht hat. */
-    var picked by remember(m) { mutableStateOf<Look?>(null) }
+    /** Die Filter, die sich jemand selbst ausgesucht hat, siehe [Likes.chose]. */
+    var picked by remember(m) { mutableStateOf(emptySet<String>()) }
     BackHandler { if (!ui.busy) onBack() }
     LaunchedEffect(m) {
         val raw = Gallery.picture(context, m)
@@ -662,7 +662,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
             back = { if (!ui.busy) onBack() },
             edit = {
                 if (!ui.busy) {
-                    if (it.picksLook(ui.edit)) picked = it.look
+                    picked = Likes.chose(picked, ui.edit, it)
                     ui = ui.copy(edit = it)
                 }
             },
@@ -691,7 +691,7 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
                 // Das neue Foto ist schon entschieden und kommt nicht noch mal zum Wischen
                 ui.saved?.let {
                     Gallery.keep(context, it.uri)
-                    if (picked == ui.edit.look) Likes.finished(context, it.uri, ui.edit)
+                    if (ui.edit.filter in picked) Likes.finished(context, it.uri, ui.edit)
                 }
                 onDone(replace)
             },

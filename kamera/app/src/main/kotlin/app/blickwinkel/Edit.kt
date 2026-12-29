@@ -107,11 +107,14 @@ data class Edit(
     /** Um wie viel Grad gerade aufgerichtet wird; [lean]: was zum Foto passen würde. */
     fun lifted(lean: Float?): Float = upright ?: if (straight) lean ?: 0f else 0f
 
-    /** Fertigen Filter wählen. War der alte ganz weggedreht, soll man den neuen trotzdem sehen. */
+    /** Woran sich ein Filter samt Stärke wiedererkennen lässt, siehe [chose]. */
+    val filter get() = "$look $amount ${palette?.hashCode()}"
+
     /** Hat sich von [o] hierher jemand einen Filter ausgesucht oder ihn anders eingestellt? Kam er mit einem neuen Ausschnitt, ging es wohl um den. */
     fun picksLook(o: Edit) = (look != o.look || amount != o.amount || palette != o.palette) &&
         format == o.format && cropX == o.cropX && cropY == o.cropY && cropZoom == o.cropZoom && tall == o.tall
 
+    /** Fertigen Filter wählen. War der alte ganz weggedreht, soll man den neuen trotzdem sehen. */
     fun use(l: Look, amount: Float = if (this.amount < 0.02f) 1f else this.amount) = copy(look = l, amount = amount, palette = null)
     fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
     /** Sieht das Foto genauso aus? Das Erkannte zählt nur bei „Auto“ mit. */

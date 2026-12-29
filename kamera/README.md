@@ -665,6 +665,7 @@ Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (b
   - Auf den Mittelwert je Szene kommt es an: Aus Unterschieden innerhalb der Szenen gelernt, bringt es fast nichts (0,340 statt 0,447). Mehr Szenen helfen noch (270: 0,435; 540: 0,443; 1071: 0,454).
   - Welche Fotos überhaupt Schätze werden und was die Kamera vorschlägt, ist unverändert.
 - **Selbsttest (`Check.kt`, Einstellungen):** prüft Motivsuche, Kamera, Lagesensor, Galerie und Speicher und sagt, was zu tun ist. Das Ergebnis steht auch im Bericht. Gedacht für die Zeit ohne Updates.
+- **Fehler aus der 5.0 behoben (gefunden von einem zweiten Prüfer):** Wer unter „Fertig“ einen Vorschlag antippte, wurde meist nicht als Wahl gezählt, weil jeder Vorschlag auch einen eigenen Ausschnitt mitbringt; jetzt zählt er (`Likes.chose`), auch über „Rückgängig“ hinweg. Der „Fund des Tages“ auf der Startseite kennt jetzt auch das Weggewischte. „Schätze“ steht schon beim Öffnen richtig sortiert statt kurz danach umzuspringen, und beim ersten Mal zeigt eine Zeile, wie weit das Sortieren ist.
 - **Rundung je nach Prozessor:** Die 8-Bit-Netze laufen auf Prozessoren ohne VNNI über. Von sechs Proben bei GitHub lief eine auf so einem (EPYC 7763), und nur dort nahm die Suche im gemalten Testbild einen weiteren Rahmen (Breite 0,78 statt 0,43). Handys mit ARM sollten genau rechnen; ob das S25 es tut, zeigt der Selbsttest: `Motivsuche gut (… 0.0992 0.3005 0.4325)`.
 
 ## Stand
