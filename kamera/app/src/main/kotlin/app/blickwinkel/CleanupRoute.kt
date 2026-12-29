@@ -629,6 +629,8 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var ui by remember(m) { mutableStateOf(ReviseUi(m, edit = Edit(straight = false), copies = copies)) }
+    /** Der Filter, den sich jemand selbst ausgesucht hat. */
+    var picked by remember(m) { mutableStateOf<Look?>(null) }
     BackHandler { if (!ui.busy) onBack() }
     LaunchedEffect(m) {
         val raw = Gallery.picture(context, m)
@@ -658,13 +660,17 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
         ui.copy(copies = copies),
         ReviseActions(
             back = { if (!ui.busy) onBack() },
-            edit = { if (!ui.busy) ui = ui.copy(edit = it) },
+            edit = {
+                if (!ui.busy) {
+                    if (it.picksLook(ui.edit)) picked = it.look
+                    ui = ui.copy(edit = it)
+                }
+            },
             save = {
                 ui = ui.copy(busy = true)
                 scope.launch {
                     val problem = try {
                         val new = Refresher.save(context, m, ui.edit)
-                        Likes.finished(context, m.uri, ui.edit, ui.fresh?.looks?.firstOrNull()?.first)
                         // Der Filter steckt schon im Bild: Unter „Fotos“ darf „Auto“ nicht noch einmal darüber
                         Library.saveEdit(context, new.uri, Edit(look = Look.ORIGINAL, straight = false))
                         Library.chosen(context, new.uri)
@@ -683,7 +689,10 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
             },
             decide = { replace ->
                 // Das neue Foto ist schon entschieden und kommt nicht noch mal zum Wischen
-                ui.saved?.let { Gallery.keep(context, it.uri) }
+                ui.saved?.let {
+                    Gallery.keep(context, it.uri)
+                    if (picked == ui.edit.look) Likes.finished(context, it.uri, ui.edit)
+                }
                 onDone(replace)
             },
             discardNew = {

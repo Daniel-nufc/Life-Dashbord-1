@@ -57,7 +57,10 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var steps by remember(uri) { mutableStateOf(Steps(Library.edit(context, uri))) }
     val edit = steps.now
     /** Jede Änderung von Hand ist ein Schritt, den man zurücknehmen kann. */
+    /** Der Filter, den sich hier jemand selbst ausgesucht hat. */
+    var picked by rememberSaveable(uri) { mutableStateOf<Look?>(null) }
     fun change(e: Edit) {
+        if (e.picksLook(steps.now)) picked = e.look
         // Selbst gewähltes Original bleibt eins, auch in Collage und Beitrag, siehe [shared]
         if (e.look == Look.ORIGINAL && steps.now.look != Look.ORIGINAL) Library.chosen(context, uri)
         steps = steps.to(e, SystemClock.uptimeMillis())
@@ -270,8 +273,8 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 
     /** Fertig heißt: So gefällt es. Daraus lernt die App, welche Filter sie zuerst vorschlägt. */
     fun liked(e: Edit) {
-        val offer = ready.orEmpty().map { it.first }.filter { !it.model && it.find == null }
-        Likes.finished(context, uri, if (e.mood != null) e else e.copy(mood = offer.firstNotNullOfOrNull { it.mood }), offer.firstOrNull()?.look)
+        // Nach „Rückgängig“ gilt die Wahl nicht mehr
+        if (picked == e.look) Likes.finished(context, uri, if (e.mood != null) e else e.copy(mood = ready?.firstNotNullOfOrNull { it.first.mood }))
     }
 
     /** Speichern geht zu Ende, auch wenn man schon weiterfotografiert. */
@@ -279,19 +282,19 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         if (doing != null) return
         doing = Doing.SAVE
         val e = steps.now
-        liked(e)
-        Errands.run(context, { doing = null }) { if (export(context, uri, e, insta = false, share = false) == uri) Errands.KNOWN else Errands.SAVED }
+        Errands.run(context, { doing = null }) { (if (export(context, uri, e, insta = false, share = false) == uri) Errands.KNOWN else Errands.SAVED).also { liked(e) } }
     }
 
     /** Teilen dagegen nur, solange man noch da ist: Sonst ginge später ungefragt ein Fenster auf. */
     fun share(to: Doing, app: String?) {
         if (doing != null) return
         doing = to
-        liked(steps.now)
         scope.launch {
             try {
                 Errands.attempt(Errands.NOT_SHARED) {
-                    sendPhoto(context, export(context, uri, steps.now, insta = app != null, share = true), app)
+                    val e = steps.now
+                    sendPhoto(context, export(context, uri, e, insta = app != null, share = true), app)
+                    liked(e)
                     null
                 }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
             } finally {
@@ -355,7 +358,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
         // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier
         busy = doing != null || shown == null || wiping || isNew,
-        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.takeIf { !told }?.let { Likes.reason(Brain.flair, it) } },
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.takeIf { !told }?.let { Likes.reason(Brain.flair, it, edit) } },
         onEdit = ::change,
         actions = ResultActions(
             back = { if (from == null) onBack() else leave() },

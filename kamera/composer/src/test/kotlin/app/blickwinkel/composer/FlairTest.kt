@@ -6,8 +6,8 @@ import kotlin.test.assertTrue
 
 class FlairTest {
     private var n = 0
-    private fun Flair.took(mood: Mood, look: Look, times: Int = 1, amount: Float = 0.8f, own: Boolean = true) =
-        (1..times).fold(this) { f, _ -> f.with(Pick("content://foto/${n++}", mood, look, amount, own)) }
+    private fun Flair.took(mood: Mood, look: Look, times: Int = 1, amount: Float = 0.8f) =
+        (1..times).fold(this) { f, _ -> f.with(Pick("content://foto/${n++}", mood, look, amount)) }
     private fun Flair.first(mood: Mood) = order(mood, looksFor(mood)).first().first
 
     @Test
@@ -47,11 +47,21 @@ class FlairTest {
     }
 
     @Test
-    fun `hingenommene Vorschläge verstellen den Weg nicht`() {
-        val second = looksFor(Mood.PEOPLE)[1].first
-        val f = Flair().took(Mood.PEOPLE, Look.AUTO, 30, own = false)
-        assertEquals(Look.AUTO, f.first(Mood.PEOPLE))
-        assertEquals(second, f.took(Mood.PEOPLE, second, 6).first(Mood.PEOPLE))
+    fun `andere Stimmungen drehen allein nichts um`() {
+        var f = Flair()
+        for (m in Mood.entries - Mood.FOOD) f = f.took(m, Look.KINO, 14)
+        assertEquals(looksFor(Mood.FOOD).first().first, f.first(Mood.FOOD))
+        assertEquals(looksFor(Mood.FOOD).map { it.second }, Flair().took(Mood.INDOOR, Look.LECKER, 9, 0.2f).order(Mood.FOOD, looksFor(Mood.FOOD)).map { it.second })
+    }
+
+    @Test
+    fun `eine Sicherung kommt dazu, das Neue gilt mehr`() {
+        val old = Flair().took(Mood.CITY, Look.DIA, 20)
+        val here = Flair().took(Mood.CITY, Look.KINO)
+        assertEquals(21, here.after(old).count)
+        assertEquals(Look.DIA, here.after(old).first(Mood.CITY))
+        assertEquals(old.toString(), old.after(old).toString())
+        assertTrue(here.after(old).toString().lines().last().contains("KINO"))
     }
 
     @Test
@@ -59,7 +69,7 @@ class FlairTest {
         val again = (1..9).fold(Flair()) { f, _ -> f.with(Pick("a", Mood.GOLDEN, Look.KLAR, 0.8f)) }
         assertEquals(1, again.count)
         assertEquals(Look.AUTO, again.first(Mood.GOLDEN))
-        assertEquals(0, Flair().took(Mood.GOLDEN, Look.ORIGINAL, 5).count)
+        assertEquals(0, Flair().took(Mood.GOLDEN, Look.ORIGINAL, 5).took(Mood.GOLDEN, Look.KINO, amount = 0f).count)
     }
 
     @Test
@@ -67,14 +77,14 @@ class FlairTest {
         val f = Flair().took(Mood.CITY, Look.KINO, 8, amount = 0.4f)
         val now = f.order(Mood.CITY, looksFor(Mood.CITY)).first { it.first == Look.KINO }.second
         assertTrue(now in 0.4f..0.5f, "$now")
-        assertEquals(0.9f, f.amount(Look.AUTO, 0.9f))
+        assertEquals(0.9f, f.amount(Mood.CITY, Look.AUTO, 0.9f))
     }
 
     @Test
     fun `merken und wieder lesen`() {
-        val f = Flair().took(Mood.GOLDEN, Look.KINO, 3, 0.55f).took(Mood.FOOD, Look.LECKER, own = false)
+        val f = Flair().took(Mood.GOLDEN, Look.KINO, 3, 0.55f).took(Mood.FOOD, Look.LECKER)
         assertEquals(f.toString(), Flair.of(f.toString()).toString())
         assertEquals(4, Flair.of(f.toString()).count)
-        assertEquals(0, Flair.of("Quatsch\nGOLDEN;WEG;0.5;1;x\nGOLDEN;KINO;NaN;1;x\n").count)
+        assertEquals(0, Flair.of("Quatsch\nGOLDEN;WEG;0.5;x\nGOLDEN;KINO;NaN;x\n").count)
     }
 }

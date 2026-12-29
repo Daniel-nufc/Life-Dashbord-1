@@ -21,17 +21,18 @@ class LearnTest {
     @Test
     fun `gespeicherte Filter bleiben gemerkt und lassen sich vergessen`() {
         val e = Edit(look = Look.KINO, amount = 0.6f, mood = Mood.GOLDEN)
-        repeat(4) { Likes.finished(context, uri(it), e, Look.AUTO) }
+        repeat(4) { Likes.finished(context, uri(it), e) }
         // Ohne Stimmung und im Original gibt es nichts zu lernen
-        Likes.finished(context, uri(8), e.copy(mood = null), Look.AUTO)
-        Likes.finished(context, uri(9), e.copy(look = Look.ORIGINAL), Look.AUTO)
+        Likes.finished(context, uri(8), e.copy(mood = null))
+        Likes.finished(context, uri(9), e.copy(look = Look.ORIGINAL))
         assertEquals(4, Brain.flair.count)
         Brain.flair = app.blickwinkel.composer.Flair()
         Likes.apply(context)
         assertEquals(4, Brain.flair.count)
         assertEquals("Gelernt: Kino für Abendlicht.", Likes.summary(Brain.flair))
-        assertEquals("Dein Filter für: Abendlicht", Likes.reason(Brain.flair, Mood.GOLDEN))
-        assertEquals("Filter passt zu: Essen", Likes.reason(Brain.flair, Mood.FOOD))
+        assertEquals("Dein Filter für: Abendlicht", Likes.reason(Brain.flair, Mood.GOLDEN, e))
+        assertEquals("Filter passt zu: Abendlicht", Likes.reason(Brain.flair, Mood.GOLDEN, e.copy(look = Look.ORIGINAL)))
+        assertEquals("Filter passt zu: Essen", Likes.reason(Brain.flair, Mood.FOOD, e))
         Likes.forgetFlair(context)
         assertEquals(0, Likes.flair(context).count + Brain.flair.count)
     }
@@ -53,5 +54,15 @@ class LearnTest {
         val found = (1..4).map { Treasure(uri(it), it * 1L, 1f - it / 10f, "", Edit()) }
         assertEquals(listOf(4, 1, 2, 3), Treasures.favored(found, mapOf(uri(4) to 0.5f)).map { it.uri.lastPathSegment!!.toInt() })
         assertEquals(found, Treasures.favored(found, emptyMap()))
+    }
+
+    @Test
+    fun `nur eine echte Wahl des Filters zählt`() {
+        val e = Edit(look = Look.AUTO, amount = 0.9f)
+        assertTrue(e.use(Look.KINO).picksLook(e))
+        assertTrue(e.copy(amount = 0.5f).picksLook(e))
+        // Ein Fund bringt seinen Filter mit, gemeint war der Ausschnitt
+        assertEquals(false, e.copy(look = Look.KLAR, cropZoom = 2f).picksLook(e))
+        assertEquals(false, e.copy(blur = 0.6f, flip = true).picksLook(e))
     }
 }

@@ -1,5 +1,6 @@
 package app.blickwinkel
 
+import app.blickwinkel.composer.Flair
 import android.content.Context
 import android.net.Uri
 import app.blickwinkel.Moving.any
@@ -23,6 +24,7 @@ object Backup {
     private const val NAMES = "namen.txt"
     private const val TREASURES = "schaetze.txt"
     private const val DECIDED = "entschieden.txt"
+    private const val FLAIR = "flair"
     private val stores = listOf("library", "tilt", "likes", "camera")
     /** Nur solche Namen werden ausgepackt; eine fremde Datei kann also nirgendwo sonst etwas ablegen. */
     private val known = Regex("""blickwinkel\.txt|namen\.txt|schaetze\.txt|entschieden\.txt|werte/(library|tilt|likes|camera)|geputzt/[0-9a-f]{24}/[a-z0-9]{1,20}|tiefe/[0-9a-f]{24}(-[a-z0-9]{1,20})?|vorbilder/[A-Za-z0-9_-]{1,60}\.(txt|webp)""")
@@ -112,7 +114,9 @@ object Backup {
         // Zu einem Foto, das hier schon bearbeitet ist, kommt auch sonst nichts dazu
         add("library", Library.moved(library) { u -> numbers.of(u)?.takeIf { it !in here } })
         add("tilt", tilts.mapNotNull { (k, v) -> numbers.of(k)?.let { it to v } }.toMap())
-        for (s in listOf("likes", "camera")) add(s, values(s))
+        for (s in listOf("likes", "camera")) add(s, values(s) - FLAIR)
+        // Was man sich hier schon ausgesucht hat, soll das Gelernte von früher nicht verdrängen
+        (values("likes")[FLAIR] as? String)?.let { Likes.join(context, Flair.of(it)) }
         val lines = folder.resolve(TREASURES).takeIf { it.exists() }?.readLines()?.drop(1).orEmpty().filter { Treasures.uriOf(it) !in skip }
         val finds = Treasures.add(context, lines, numbers::of)
         folder.resolve(DECIDED).takeIf { it.exists() }?.let { Memory.add(context, it.readLines(), numbers::of) }

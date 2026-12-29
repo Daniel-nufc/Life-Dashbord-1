@@ -35,12 +35,17 @@ import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.View
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -131,6 +136,7 @@ private class TreasuresPage {
  * Sucht in der ganzen Galerie nach Schätzen und macht etwas daraus. [glance]: ein Vorschaubild kurz ansehen, null = lohnt nicht; [dig]: ein Foto
  * gründlich durchsuchen, siehe [CameraEngine.treasure]; [see]: wie ein Ausschnitt wirkt; [fit] und [piece] wie bei [LibraryRoute].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun TreasuresRoute(
     glance: suspend (Bitmap) -> Float?, dig: suspend (Bitmap, Int) -> Pair<Proposal, Float>?, see: suspend (Bitmap, Frame) -> View?, fit: suspend (Bitmap, Float) -> Frame, piece: suspend (Bitmap) -> Piece, onOpen: (Uri) -> Unit, onBack: () -> Unit,
@@ -301,19 +307,25 @@ internal fun TreasuresRoute(
             page.tints.putAll(coroutineScope { some.map { t -> async { t.uri to Previews.tint(context, t.uri, t.edit) } }.awaitAll() })
         }
     }
-    // Beim Durchsehen bleibt die Reihenfolge stehen, danach zählt, was dabei behalten wurde. Während der Suche hat das Handy genug zu tun
-    val places = remember(best) { best.orEmpty().mapTo(HashSet()) { it.uri } }
-    LaunchedEffect(places, page.sifting == null, searching) {
-        if (page.sifting != null || searching) return@LaunchedEffect
-        val yes = liked.filter { known[it] != null }
-        val no = hidden.filter { known[it] != null }
-        if (!Appeal.ready(yes.size, no.size)) {
-            page.appeal = emptyMap()
-            return@LaunchedEffect
+    // Neu geordnet wird nur nach dem Durchsehen, nach der Suche und beim Betreten, nie beim Wegnehmen eines einzelnen Bildes
+    LaunchedEffect(findings == null, page.sifting == null, searching) {
+        if (findings == null || page.sifting != null || searching) return@LaunchedEffect
+        val finds = known.values.filterNotNull().filter { here?.containsKey(it.uri) == true }
+        val uris = finds.mapTo(HashSet()) { it.uri }
+        val yes = liked.filter { it in uris }
+        val no = hidden.filter { it in uris }
+        val new = if (!Appeal.ready(yes.size, no.size)) emptyMap() else {
+            val power = context.getSystemService(PowerManager::class.java)
+            // Beim ersten Mal sind es viele: nur, solange man zuschaut und das Handy nicht heiß ist. Was fertig ist, bleibt gemerkt
+            val views = owner.lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.RESUMED) }.distinctUntilChanged().transformLatest { on ->
+                if (on) emit(Impressions.of(context, finds, { power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }, see))
+            }.first()
+            withContext(Dispatchers.Default) { Appeal.learn(views, yes, no, finds.associate { it.uri to it.worth }) }
         }
-        val finds = (places + yes + no).mapNotNull { known[it] }
-        val views = Impressions.of(context, finds, see)
-        page.appeal = withContext(Dispatchers.Default) { Appeal.learn(views, yes, no, finds.filter { it.uri in places }.associate { it.uri to it.worth }) }
+        if (new == page.appeal) return@LaunchedEffect
+        // Wer schon weiter unten blättert, dem soll nichts unter dem Finger wegspringen
+        snapshotFlow { page.grid.firstVisibleItemIndex }.first { it == 0 }
+        page.appeal = new
     }
     val sorted = remember(findings, page.order) { best?.let { b -> page.order.sort(b, page.tints.mapNotNull { (u, t) -> t?.let { u to it } }.toMap()) } }
     val today = remember(best) { best?.takeIf { it.size >= Shelf.LEAST }?.let { Treasures.today(context, it) } }

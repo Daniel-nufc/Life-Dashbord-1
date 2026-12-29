@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -41,16 +42,19 @@ internal object Impressions {
         }
     }
 
-    /** Der Eindruck aller [finds], soweit lesbar. [see] sieht einen Ausschnitt an, null = geht gerade nicht. */
-    suspend fun of(context: Context, finds: Collection<Treasure>, see: suspend (Bitmap, Frame) -> View?): Map<Uri, View> = withContext(Dispatchers.IO) {
+    /** Der Eindruck aller [finds], soweit lesbar. [see] sieht einen Ausschnitt an, null = geht gerade nicht; ist es dem Handy zu [hot], wartet es. */
+    suspend fun of(context: Context, finds: Collection<Treasure>, hot: () -> Boolean = { false }, see: suspend (Bitmap, Frame) -> View?): Map<Uri, View> = withContext(Dispatchers.IO) {
         val version = Gallery.version(context).orEmpty()
         val file = file(context)
         val known = runCatching { read(file) }.getOrDefault(emptyMap())
         val out = HashMap<Uri, View>()
         val fresh = finds.map { it to keyOf(version, it) }.filter { (t, key) -> known[name(key)]?.also { out[t.uri] = it } == null }
         for (some in fresh.chunked(8)) {
+            while (hot()) delay(10_000)
             val seen = coroutineScope { some.map { (t, key) -> async { Triple(t.uri, key, one(context, t, see)) } }.awaitAll() }
             val new = seen.filter { it.third != null }
+            // Gar nichts zu sehen: Dann fehlt die KI, und die übrigen Vorschaubilder zu laden wäre umsonst
+            if (new.isEmpty() && some.size == 8) break
             new.forEach { (uri, _, v) -> out[uri] = v!! }
             // Ein Schwung in einem Zug, damit kein halber Eintrag stehen bleibt
             if (new.isNotEmpty()) runCatching { file.appendBytes(new.fold(ByteArray(0)) { a, (_, key, v) -> a + key + v!!.bytes() }) }

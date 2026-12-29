@@ -1816,7 +1816,7 @@ class ScreenshotTest {
         var onward by mutableStateOf(false)
         rule.show {
             when (page) {
-                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, false, {}, {}, { page = 1 }, {}, { page = 2 }, {}, flair = app.blickwinkel.composer.Flair.of("GOLDEN;KINO;0.7;1;a\n".repeat(5) + "FOOD;SW;0.7;1;b\n".repeat(5)))
+                0 -> SettingsScreen(auto, { auto = it }, Grid.GOLDEN, {}, onward, { onward = it }, "1.3", "12 Suchen, im Mittel 1,8 Sekunden. 5 von 7 Fotos nach einem Vorschlag.", app.blickwinkel.composer.Reach.LEARN, {}, app.blickwinkel.composer.Habit.of(List(12) { "0.10;0.400" }.joinToString(" ")), {}, false, {}, {}, { page = 1 }, {}, { page = 2 }, {}, flair = app.blickwinkel.composer.Flair.of("GOLDEN;KINO;0.7;a\n".repeat(5) + "FOOD;SW;0.7;b\n".repeat(5)))
                 1 -> IntroScreen("Verstanden") { page = 0 }
                 else -> TextScreen("Lizenzen", rule.activity.assets.open("lizenzen.txt").bufferedReader().readText().take(3000)) { page = 0 }
             }

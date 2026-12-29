@@ -212,7 +212,13 @@ class SafetyTest {
         Treasures.note(context, uri(1), Treasure(uri(1), 5, 0.9f, "Lampe", Edit()))
         val prefs = context.getSharedPreferences("camera", 0)
         prefs.edit().putBoolean("onward", true).putInt("timer", 3).putString("grid", "THIRDS").commit()
+        val kino = Edit(look = Look.KINO, amount = 0.7f, mood = app.blickwinkel.composer.Mood.GOLDEN)
+        Likes.forgetFlair(context)
+        repeat(5) { Likes.finished(context, uri(it.toLong()), kino) }
         val out = ByteArrayOutputStream().also { runBlocking { Backup.write(context, it) } }.toByteArray()
+        Likes.forgetFlair(context)
+        gallery.version = "9:neu"
+        Likes.finished(context, uri(1), kino.copy(look = Look.KLAR))
 
         // Neues Handy: leer, andere Nummern, ein Foto fehlt, eines ist schon anders bearbeitet
         Library.clear(context)
@@ -235,10 +241,12 @@ class SafetyTest {
         assertEquals("Lampe", Treasures.load(context).found[uri(71)]?.title)
         assertTrue(prefs.getBoolean("onward", false))
         assertEquals("Was hier schon eingestellt ist, bleibt", 10, prefs.getInt("timer", 0))
+        assertEquals("Gelerntes von früher kommt zu dem von hier dazu", 6, Likes.flair(context).count)
         // Zweimal einlesen verdoppelt nichts
         val again = runBlocking { Backup.read(context, ByteArrayInputStream(out)) }!!
         assertEquals(listOf(0, 0), listOf(again.edits, again.finds))
         assertEquals(1, Library.filters(context).size)
+        assertEquals(6, Likes.flair(context).count)
     }
 
     @Test

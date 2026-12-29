@@ -25,12 +25,23 @@ object Likes {
 
     fun flair(context: Context) = Flair.of(prefs(context).getString("flair", null).orEmpty())
 
-    /** Dieses Foto wurde so gespeichert oder geteilt. [offered]: der Filter, den die App vorschlug. Farben eines anderen Fotos sind kein Filter, den man wieder vorschlagen kann. */
-    fun finished(context: Context, uri: Uri, e: Edit, offered: Look?) {
+    /**
+     * Dieses Foto wurde so gespeichert oder geteilt, und den Filter hat jemand selbst ausgesucht. Farben eines anderen Fotos sind kein Filter,
+     * den man wieder vorschlagen kann.
+     */
+    fun finished(context: Context, uri: Uri, e: Edit) {
         val mood = e.mood ?: return
         if (e.palette != null) return
-        prefs(context).edit().putString("flair", flair(context).with(Pick(uri.toString(), mood, e.look, e.amount, e.look != offered)).toString()).apply()
-        Brain.flair = flair(context)
+        // Mit der Nummer der Bilderliste: Zählt Android neu oder kommt ein neues Handy, meint dieselbe Adresse ein anderes Foto
+        keep(context, flair(context).with(Pick(Moving.name("${Gallery.version(context).orEmpty()} $uri"), mood, e.look, e.amount)))
+    }
+
+    /** Aus einer Sicherung: kommt dazu, was hier gelernt wurde, gilt als neuer. */
+    fun join(context: Context, older: Flair) = keep(context, flair(context).after(older))
+
+    private fun keep(context: Context, all: Flair) {
+        prefs(context).edit().putString("flair", all.toString()).apply()
+        Brain.flair = all
     }
 
     fun forgetFlair(context: Context) {
@@ -41,12 +52,12 @@ object Likes {
     /** Welche Filter sie gelernt hat, in einem Satz. */
     fun summary(flair: Flair): String {
         val all = flair.habits()
-        return if (all.isEmpty()) "Merkt sich, welchen Filter du speicherst oder teilst, und schlägt ihn bei ähnlichen Fotos zuerst vor."
+        return if (all.isEmpty()) "Merkt sich, welchen Filter du dir aussuchst und speicherst oder teilst, und schlägt ihn bei ähnlichen Fotos zuerst vor."
         else "Gelernt: " + all.take(3).joinToString(", ") { (mood, look) -> "${look.title} für ${mood.title}" } + if (all.size > 3) " und mehr." else "."
     }
 
-    /** Was über dem Foto steht, wenn der Filter gewählt ist. */
-    fun reason(flair: Flair, mood: Mood) = if (flair.habits().any { it.first == mood }) "Dein Filter für: ${mood.title}" else "Filter passt zu: ${mood.title}"
+    /** Was über dem Foto steht. */
+    fun reason(flair: Flair, mood: Mood, e: Edit) = if (e.palette == null && (mood to e.look) in flair.habits()) "Dein Filter für: ${mood.title}" else "Filter passt zu: ${mood.title}"
 
     fun set(context: Context, reach: Reach) {
         prefs(context).edit().putString("reach", reach.name).apply()

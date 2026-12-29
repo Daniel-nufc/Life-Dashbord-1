@@ -633,7 +633,7 @@ Daniels Wunsch: jedes vorhandene Feature prüfen und besser machen oder als gut 
 ### 5.0: Die App lernt weiter, auch ohne Updates
 Nach dem 6.1.2027 kann niemand mehr den Algorithmus verbessern. Darum lernt die App jetzt selbst dazu, nur auf dem Handy und nur aus dem, was man ohnehin tut.
 
-- **Filter** (`composer/Flair.kt`): Gezählt wird, womit ein Foto gespeichert oder geteilt wird, je Foto einmal, getrennt nach Stimmung. Zweimal den zweiten Vorschlag selbst genommen, und er steht vorn; ein ganz anderer Filter braucht vier Fotos. So gelassene Vorschläge zählen nur zu 30 %, andere Stimmungen zu 12 %, sonst sähen bald alle Fotos gleich aus. Auch die Stärke wandert mit. „Auto“ bleibt immer dabei. Anzeige und „Filter vergessen“ in den Einstellungen, gesichert wird es mit „Jetzt sichern“.
+- **Filter** (`composer/Flair.kt`): Gezählt wird nur ein Filter, den man selbst antippt oder anders einstellt (`Edit.picksLook`) und mit dem man das Foto dann speichert oder teilt, je Foto einmal, getrennt nach Stimmung. Zweimal den zweiten Vorschlag genommen, und er steht vorn; ein ganz anderer Filter braucht vier Fotos. Andere Stimmungen geben nur einen kleinen Schubs und drehen allein nichts um, sonst sähen bald alle Fotos gleich aus. Auch die Stärke wandert je Stimmung mit. „Auto“ bleibt immer dabei. Anzeige und „Filter vergessen“ in den Einstellungen, gesichert wird es mit „Jetzt sichern“.
 - **Schätze** (`composer/Appeal.kt`, `Impressions.kt`): Ab 10 Entscheidungen beim Durchsehen (mindestens 3 von jeder Sorte) rückt nach vorn, was Behaltenem ähnlich wirkt. Grundlage sind die 512 Zahlen, die das Geschmacks-Netz ohnehin je Ausschnitt rechnet.
 
 Gemessen an FLICKR-AES (24 echte Leute mit eigenen Noten 1 bis 5, 5400 Fotos; nur zum Messen, nichts daraus steckt in der App). Zahl = wie gut die Reihenfolge zu den eigenen Noten passt (Rangkorrelation), gerechnet in der besseren Hälfte der Fotos, denn nur solche werden Schätze:
@@ -645,6 +645,8 @@ Gemessen an FLICKR-AES (24 echte Leute mit eigenen Noten 1 bis 5, 5400 Fotos; nu
 | 40 | 0,34 | 0,45 | 22 / 2 |
 
 Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (bei 20: +0,05 statt +0,08). Gut ein Drittel ist also wirklich eigener Geschmack.
+
+**Vom Prüfer gefunden und behoben (10):** Zuerst zählten auch bloß stehen gelassene Vorschläge und Filter, die ein Fund mitbrachte; nach sechs trüben Himmeln hätte „Auto“ auch bei klarem vorn gestanden. Die gelernte Reihenfolge der Schätze ging bei jedem Betreten kurz verloren und sprang. Umgeordnet wird jetzt nur nach dem Durchsehen und nach der Suche, und erst, wenn man oben steht. Das Ansehen der Funde pausiert im Hintergrund und bei Hitze.
 
 **Was nichts brachte:** das „Auge“ zusätzlich in die Schätze-Note zu mischen (0,452 → höchstens 0,455). Der Geschmacks-Anteil von 0,12 in der Note war schon genau der beste (0: 0,416; 0,06: 0,444; **0,12: 0,452**; 0,2: 0,442). In der Kamera lernt die App weiterhin nur „Wie nah ran“; Inhalte ließen sich dort auch aus 160 Fotos nicht lernen (siehe 4.3).
 
