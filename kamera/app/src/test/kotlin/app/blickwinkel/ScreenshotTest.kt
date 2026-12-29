@@ -339,7 +339,7 @@ class ScreenshotTest {
         }
         rule.waitUntil(30_000) { rule.onAllNodesWithText("Mit einem Finger", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("73_doppelbelichtung")
-        // Der Knopf ist nach jeder Änderung und jedem Speichern einen Moment gesperrt
+        // Der Knopf ist während des Speicherns gesperrt
         fun save() {
             until { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Speichern").performClick()
@@ -359,11 +359,12 @@ class ScreenshotTest {
         assertEquals(1, saved.size)
         rule.onNodeWithText("Weiß").performClick()
         save()
-        until { saved.size == 2 }
-        // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen
+        until { saved.size == 2 && "gespeichert" in said }
+        // Kein klares Motiv: sagen und zurück, statt eine leere Seite zu zeigen.
+        // Hier `until`: Den Wechsel von [none] bemerkt Compose erst, wenn die Warteschlange von Android läuft
         said = ""
         none = true
-        rule.waitUntil(30_000) { left == 1 }
+        until { left == 1 }
         assertTrue(said, "kein Motiv" in said)
     }
 
