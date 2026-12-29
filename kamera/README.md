@@ -352,6 +352,12 @@ Seit 4.3 liegen die großen Gewichte von zwölf Netzen als float16 in der Datei,
 
 Vor jedem Update `versionCode` in `app/build.gradle.kts` erhöhen.
 
+### Ohne eigenen Rechner bauen (GitHub)
+`.github/workflows/kamera.yml` testet bei jeder Änderung in `kamera/` und baut die fertige, richtig signierte APK. So kommt auch ohne Claude Code eine neue Version zustande, egal wer den Code ändert.
+1. Einmalig auf github.com im Repository: Settings → Secrets and variables → Actions → „New repository secret“. `BLICKWINKEL_KEYSTORE_BASE64` = Inhalt der Datei `BLICKWINKEL_SCHLUESSEL_BASE64.txt`, `BLICKWINKEL_KEYSTORE_PASSWORD` = Inhalt der Datei `BLICKWINKEL_PASSWORT.txt`. Beide hat Daniel; sie gehören nie in den Code oder in einen Chat.
+2. Code ändern und `versionCode` um eins erhöhen, sonst installiert das Handy sie nicht als Update.
+3. Unter „Actions“ den Lauf „Blickwinkel-Build“ öffnen und ganz unten das Artefakt „Blickwinkel“ laden (Anmeldung nötig, nach 14 Tagen weg). In der Zip-Datei steckt die APK.
+
 ## Umfang (seit 0.3, Vorbild: Funktionsliste der iPhone-App „Framed“ 2.0.1)
 Alles selbst nachgebaut, **kein fremder Code, keine fremden Namen, Vorlagen oder Grafiken**. Kein Abo, alles frei.
 - Kamera: Formate 3:4, 4:5, 1:1, 9:16 (aufgenommen wird immer 3:4, der Rest ist ein änderbarer Zuschnitt; die Suche bewertet schon das Format), Rahmen verschieben und mit zwei Fingern vergrößern, Selfie-Kamera, Profi-Regler (Helligkeit, ISO, Zeit), RAW als zweite Datei, falls das Handy es anbietet.

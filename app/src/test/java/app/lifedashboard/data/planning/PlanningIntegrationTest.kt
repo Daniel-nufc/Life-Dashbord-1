@@ -153,8 +153,9 @@ class PlanningIntegrationTest {
         engine.planDays(tomorrow, 1)
         val school = blocks(tomorrow, 1).filter { it.type == DemandType.STUDY || it.type == DemandType.HOMEWORK || it.type == DemandType.REVIEW }
             .sumOf { it.endMinute - it.startMinute }
-        // Schul-Pensum: höchstens 2 Std (Sonntag mit Klausur in 1–2 Tagen: 1 Std)
-        assertTrue("$school Min Schule geplant – Limit 120", school <= 120)
+        // Schul-Pensum: werktags 2 Std, in den Ferien 2,5 Std, Sonntag mit Klausur in 1–2 Tagen 1 Std
+        val limit = agenda.observe(tomorrow, 1).first().days.first().schoolCapMinutes(examSoon = true)
+        assertTrue("$school Min Schule geplant – Limit $limit", school <= limit)
     }
 
     private fun nextSchoolDay(from: LocalDate): Pair<LocalDate, app.lifedashboard.data.repository.DayAgenda> = runBlocking {

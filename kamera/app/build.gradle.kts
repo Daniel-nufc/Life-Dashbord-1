@@ -66,7 +66,8 @@ android {
             all {
                 it.maxHeapSize = "3g"
                 it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
-                providers.gradleProperty("photo").orNull?.let { p -> it.systemProperty("photo", p) }
+                // Ein gemeinfreies Foto (CC0, aus PD12M), damit die Tests überall laufen; -Pphoto=… nimmt ein anderes
+                it.systemProperty("photo", providers.gradleProperty("photo").getOrElse(file("src/test/probe/probe.jpg").path))
                 it.dependsOn(copyRobolectricJars)
                 it.systemProperty("robolectric.offline", "true")
                 it.systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)

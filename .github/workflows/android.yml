@@ -2,6 +2,8 @@ name: Android-Build
 
 on:
   push:
+    # Die Kamera-App hat ihren eigenen Build, siehe kamera.yml
+    paths-ignore: ["kamera/**", "**.md", ".github/workflows/kamera.yml"]
   workflow_dispatch:
 
 permissions:
