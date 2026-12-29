@@ -52,7 +52,7 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     var shots by remember { mutableStateOf<List<Shot>?>(null) }
     suspend fun list(): List<Shot> = runCatching {
         // Nach einem Umzug hat Android vielleicht gerade wieder Fotos gefunden: erst ihre Bearbeitung zurückholen
-        withContext(Dispatchers.IO) { Moving.settle(context) }
+        withContext(Dispatchers.IO) { Moving.settleNow(context) }
         Library.all(context)
     }.getOrElse {
         if (it is CancellationException) throw it

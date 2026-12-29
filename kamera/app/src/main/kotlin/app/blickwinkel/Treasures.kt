@@ -37,6 +37,8 @@ object Treasures {
         // Weiß Android es gerade nicht, bleibt alles, wie es ist. Die erste Zeile gehört aber immer der Version
         val version = Gallery.version(context) ?: return if (lines.isEmpty()) Memory().also { write { f.writeText("\n") } } else parse(lines.drop(1))
         if (lines.firstOrNull()?.substringAfterLast(':') != version) {
+            // Der Umzug steht noch aus und braucht die alte Liste
+            if (lines.isNotEmpty() && !Moving.settled(context)) return Memory()
             // Android hat seine Bilderliste neu aufgebaut, die alten Nummern zeigen jetzt auf andere Fotos
             write { f.writeText(version + "\n") }
             return Memory()

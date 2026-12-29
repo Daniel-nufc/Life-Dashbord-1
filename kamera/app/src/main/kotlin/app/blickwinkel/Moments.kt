@@ -87,12 +87,15 @@ class MomentHunt(
     var saving by mutableStateOf<String?>(null)
         private set
     private var video: Uri? = null
+    /** Die Seite wurde verlassen, und das Gefilmte darf weg. */
+    private var left = false
     private var job: Job? = null
     /** Was aus welchem Video schon gespeichert ist, auch wenn man es später noch einmal aussucht. */
     private val kept = HashSet<Pair<Uri, Float>>()
 
     fun start(uri: Uri) {
         stop()
+        left = false
         video = uri
         progress = 0f
         job = scope.launch {
@@ -143,7 +146,7 @@ class MomentHunt(
         saving = "Speichert"
         reading = uri
         // Läuft zu Ende, auch wenn man inzwischen weitergeht
-        Errands.run(context, { saving = null; reading = null; if (video == null) PhotoStore.dropMomentFile(context, uri) }, say) {
+        Errands.run(context, { saving = null; reading = null; if (left) PhotoStore.dropMomentFile(context, uri) }, say) {
             var last: Uri? = null
             val again = try {
                 withContext(Dispatchers.IO) { read(context, uri) }
@@ -189,6 +192,7 @@ class MomentHunt(
     /** Die Seite ist zu: Auch das eben Gefilmte kann weg. Läuft noch das Speichern, erst danach. */
     fun leave() {
         stop()
+        left = true
         PhotoStore.dropMomentFiles(context, keep = reading)
     }
 }
@@ -269,10 +273,10 @@ fun MomentsScreen(
             Text("Ich gehe das ganze Video durch und nehme die Augenblicke, in denen es scharf ist, die Augen offen sind und das Bild gut aufgebaut ist. Zuschnitt und Filter sind gleich dabei.")
             Text("Am besten in 4K filmen und langsam bewegen. Videos aus der Galerie bleiben, wie sie sind.", style = Small)
         }
-        Text("Frisch gefilmt braucht keinen Speicher: Das Video wird gelöscht, sobald du diese Seite verlässt.", Modifier.padding(horizontal = 16.dp), style = Small)
+        Text("Frisch gefilmt braucht keinen Speicher: Beim Verlassen der Seite frage ich, ob das Video weg kann.", Modifier.padding(horizontal = 16.dp), style = Small)
         Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp)) {
-            ActionButton("Jetzt filmen", Modifier.weight(1f), onClick = onFilm)
-            ActionButton("Video wählen", Modifier.weight(1f), strong = true, onClick = onPick)
+            ActionButton("Jetzt filmen", Modifier.weight(1f), enabled = saving == null, onClick = onFilm)
+            ActionButton("Video wählen", Modifier.weight(1f), enabled = saving == null, strong = true, onClick = onPick)
         }
         return@Column
     }

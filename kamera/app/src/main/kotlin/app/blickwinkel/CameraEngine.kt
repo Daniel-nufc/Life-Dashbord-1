@@ -486,7 +486,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 provider.unbindAll()
                 val cam = if (plain) provider.bindToLifecycle(owner, side, preview, cap) else provider.bindToLifecycle(owner, side, preview, cap, analysis)
                 simple = plain
-                if (plain) message = "Die Suche geht mit dieser Kamera gerade nicht. Fotografieren kannst du trotzdem."
+                if (plain) message = "Die Suche geht hier gerade nicht, fotografieren schon."
                 camera = cam
                 capture = cap
                 if (output != ImageCapture.OUTPUT_FORMAT_RAW_JPEG && pro.raw) {
@@ -1007,7 +1007,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Eine Sitzung, die Android mittendrin beendet hat, kommt beim nächsten Start doch noch zur Auswahl. */
     fun recover() {
-        if (Starts.careful) message = CAREFUL else if (context.filesDir.usableSpace < LITTLE_SPACE) message = "Auf deinem Handy ist kaum noch Platz. Unter „Fotos“, „Aufräumen“ schaffst du welchen."
+        if (Starts.careful) message = CAREFUL else if (context.filesDir.usableSpace < LITTLE_SPACE) message = "Kaum noch Platz auf dem Handy. Mach unter „Fotos“, „Aufräumen“ welchen."
         if (session != null || picks != null || sorting?.isActive == true) return
         sorting = scope.launch(Dispatchers.Main) {
             // Jetzt schon anlegen: Bei ganz vollem Speicher ginge es nicht mehr
@@ -1061,7 +1061,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 if (context.filesDir.usableSpace < LITTLE_SPACE) break else continue
             }
             there++
-            lastPhoto = uri
             if (!Starts.careful) try {
                 PhotoStore.place(context, uri, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }?.copy(room = t.room), t.format)
             } catch (e: Throwable) {
@@ -1069,7 +1068,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 log("Nachgereichtes Foto", e)
             }
         }
-        if (there > 0) message = if (there == 1) "Ein Foto von vorhin liegt jetzt unter „Fotos“." else "$there Fotos von vorhin liegen jetzt unter „Fotos“."
+        if (there == 0) return
+        // Das neueste, nicht das nachgereichte
+        Library.last(context)?.let { lastPhoto = it }
+        message = if (there == 1) "Ein Foto von vorhin liegt jetzt unter „Fotos“." else "$there Fotos von vorhin liegen jetzt unter „Fotos“."
     }
 
     /** Das schärfste Bild mit der besten Haltung nach vorn. */
@@ -1458,7 +1460,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         guide.requestSearch(now)
         message = when {
             Starts.careful -> CAREFUL
-            simple -> "Die Suche geht mit dieser Kamera gerade nicht. Fotografieren kannst du trotzdem."
+            simple -> "Die Suche geht hier gerade nicht, fotografieren schon."
             composer == null -> "Einen Moment, die Bilderkennung lädt noch."
             else -> return
         }
@@ -1780,7 +1782,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Halbe RAW-Dateien blieben in der Galerie liegen
         if (pro.raw && context.filesDir.usableSpace < LITTLE_SPACE) {
             pro = pro.copy(raw = false)
-            message = "Für RAW ist kein Platz mehr. Ich habe es ausgeschaltet, drück noch mal ab."
+            message = "Für RAW fehlt der Platz, es ist jetzt aus. Drück noch mal ab."
             again()
             return false
         }
@@ -1815,7 +1817,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             capturing = false
             gathering = false
             restart()
-            message = "Die Kamera hat nicht geantwortet. Ich starte sie neu, drück gleich noch mal ab."
+            message = "Die Kamera hing und startet neu. Drück gleich noch mal ab."
             again()
         }
         val name = "Blickwinkel_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
@@ -1893,7 +1895,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     landed = true
                     finish()
                     restart()
-                    message = (if (context.filesDir.usableSpace < LITTLE_SPACE) "Dein Handy ist voll. Das Foto ist sicher" else "Die Galerie nimmt gerade nichts an. Das Foto ist sicher") + " und kommt in die Galerie, sobald es wieder geht."
+                    message = if (context.filesDir.usableSpace < LITTLE_SPACE) "Handy voll. Das Foto ist sicher und kommt in die Galerie, sobald Platz ist." else "Das Foto ist sicher und kommt gleich in die Galerie."
                     return@launch
                 }
                 landed = true
@@ -2166,9 +2168,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val JPEG_LATE_MS = 3000L
         /** Darunter wird es eng: Ein Foto braucht mit seiner Reihe und der Kopie in der Galerie bis zu 100 MB. */
         const val LITTLE_SPACE = 200_000_000L
-        const val FULL = "Dein Handy ist voll. Mach unter „Fotos“, „Aufräumen“ Platz, dann drück noch mal ab."
-        const val NO_CAMERA = "Die Kamera ließ sich nicht starten. Schließe andere Kamera-Apps und drück auf den Auslöser, dann versuche ich es noch mal."
-        const val CAREFUL = "Die App ist zuletzt beim Start abgestürzt. Diesmal läuft sie ohne Suche. Schließ sie danach ganz und öffne sie neu."
+        const val FULL = "Dein Handy ist voll. Mach unter „Fotos“, „Aufräumen“ Platz."
+        const val NO_CAMERA = "Die Kamera startet nicht. Schließ andere Kamera-Apps und drück dann ab."
+        const val CAREFUL = "Nach dem Absturz diesmal ohne Suche. Schließ die App ganz und öffne sie neu."
         const val PICK_SIDE = 1100
 
         /** So lange darf die Serie nach dem ersten Bild höchstens dauern. */

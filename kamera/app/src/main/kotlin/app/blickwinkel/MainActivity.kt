@@ -375,7 +375,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             trips = false
             tasks = false
             filming = false
-            hunt.leave()
+            hunt.stop()
             if (s.door.place == Place.CAMERA && ghost != null) changeGhost(null)
             go(s.door.place)
             if (engine.front != (s.door == Door.SELFIE) && s.door.place == Place.CAMERA && engine.flipCamera()) rebind++
@@ -401,7 +401,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             trips = false
             tasks = false
             filming = false
-            hunt.leave()
+            hunt.stop()
             place = Place.PHOTOS
             val all = s.images.mapNotNull { uri ->
                 try {
@@ -422,7 +422,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             digging = false
             trips = false
             tasks = false
-            hunt.leave()
+            hunt.stop()
             long = false
             moves = false
             living = false
@@ -536,7 +536,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             var reading by rememberSaveable { mutableStateOf(false) }
             val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                 if (Gallery.access(context) == Gallery.Access.ALL) choose(reading)
-                else Errands.toast(context, "Dafür brauche ich alle Fotos, sonst finde ich nicht, was zu welchem gehört. Handy-Einstellungen, Apps, Blickwinkel, Berechtigungen: „Immer alle zulassen“.")
+                else Errands.toast(context, "Erlaube erst alle Fotos: Handy-Einstellungen, Apps, Blickwinkel.")
             }
             /** Ohne Zugriff auf alle Fotos zeigt Android alte Aufnahmen nach einer Neuinstallation nicht, und nichts fände sein Foto. */
             fun secure(read: Boolean) {

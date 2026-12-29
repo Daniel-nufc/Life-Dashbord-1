@@ -607,7 +607,7 @@ Anlass: Bei Daniel waren 5500 Fotos angesehen, 1557 warteten noch auf die gründ
 - Am Suchen durch die Kamera ändert sich nichts. Angeschnittene Motive am Rand sind weiter die häufigste Schwäche; ein erster Versuch mit dem Wissen aus Kästen und Karten (46 Szenen) zeigte keinen klaren Gewinn.
 
 ### 4.8: Hält auch ohne Updates
-Anlass: Daniels Abo endet am 6. Januar 2027, danach gibt es vorerst keine Updates. Zwei Prüfer haben gesucht, was dann nicht mehr zu beheben wäre; ein dritter hat den Umbau gegengelesen. Test: `SafetyTest`.
+Anlass: Daniels Abo endet am 6. Januar 2027, danach gibt es vorerst keine Updates. Zwei Prüfer haben gesucht, was dann nicht mehr zu beheben wäre; ein dritter hat den Umbau zweimal gegengelesen (zwölf Funde, alle behoben oder bewusst gelassen). Test: `SafetyTest`.
 
 - **Voller Speicher:** Ein Foto, das nicht mehr in die Galerie passt, bleibt in `filesDir/gerettet` und kommt beim nächsten Öffnen nach (`CameraEngine.rescue`). Die Meldungen nennen jetzt den Grund. RAW schaltet sich unter 200 MB aus, halbe Dateien verschwinden wieder.
 - **Kamera hängt oder startet nicht:** kein Absturz mehr, sondern ein Neustart der Kamera (`again`). Lehnt das Handy Vorschau, höchste Auflösung und Bildanalyse zusammen ab, geht wenigstens das Fotografieren ohne Suche.
@@ -618,7 +618,7 @@ Anlass: Daniels Abo endet am 6. Januar 2027, danach gibt es vorerst keine Update
 - „Beste Momente“ fragt, bevor ein frisch gefilmtes Video verworfen wird.
 
 ## Stand
-Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle @@ Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.
+Version 4.8: App für lange Zeit ohne Updates abgesichert, Sicherung für ein neues Handy. Die Suche ist unverändert. Alle 451 Tests grün. Auf dem Handy noch nicht geprüft; voller Speicher, Neunummerierung und Startabsturz nur in Tests nachgestellt.
 Version 4.7: „Schätze“ sucht schneller, findet mehr und hört auf, wenn es sich nicht mehr lohnt; aus den Funden werden fertige Reihen für Karussell, Video, Collage und Feed, dazu Durchsehen per Wischen und ein Fund des Tages. Auswahl der Ausschnitte in der Kamera wie in 4.5. Alle 440 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: das Tempo der Schätze-Suche und ob das Handy dabei warm wird.
 Version 4.5: neues Auge für Auswahl, Fernblick und Feinschliff, geübt an neuen Fotos. Alle 406 Tests grün, auch `RepeatTest`. Der war bei 4.4 sehr wahrscheinlich nur rot, weil er bei voll ausgelastetem Rechner zu kurz wartete (5 statt jetzt 15 Sekunden). Auf dem Handy noch nicht geprüft.
 Version 4.4: „Kurzfilm“ aus mehreren Videos, Vorschläge als kleine Bilder zum Antippen, Nachtfoto, Einstiege vom App-Symbol. 405 Tests, im vollen Lauf einer rot (`RepeatTest.aussortiertesAnsehen`), bei der ersten Wiederholung ein anderer (`schonBehaltenesInSerien`), beide mit „noch 2“ fehlt; danach sieben Durchgänge der Klasse grün. Ursache offen, der Code dahinter ist seit 4.1 unverändert. Auf dem Handy noch nicht geprüft.

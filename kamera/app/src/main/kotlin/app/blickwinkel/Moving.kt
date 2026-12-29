@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import java.io.File
@@ -124,6 +125,16 @@ object Moving {
         check(done) { "kein Platz" }
         for (folder in listOf("geputzt", "tiefe")) context.filesDir.resolve(folder).deleteRecursively()
         clearing.delete()
+    }
+
+    private var looked = 0L
+
+    /** Wie [settle], aber nur alle paar Minuten: Bei Tausenden Fotos dauert das Nachsehen. */
+    fun settleNow(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (looked != 0L && now - looked < 5 * 60_000L) return
+        looked = now
+        settle(context)
     }
 
     /** Holt zurück, was noch auf seine Fotos wartet. */
