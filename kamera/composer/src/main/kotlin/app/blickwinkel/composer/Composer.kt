@@ -153,7 +153,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val first = places(all)
         val some = all.indices.sortedByDescending { first[it] }.take(FAR_TASTED).map(all::get)
         fun worth(frames: List<Frame>): FloatArray {
-            val eye = models.eye(img, frames.map(format::crop))
+            val eye = models.eyeTwice(img, frames.map(format::crop))
             val place = places(frames)
             return FloatArray(frames.size) { RANK_EYE * eye[it] + RANK_PLACE * place[it] }
         }
@@ -306,6 +306,8 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val last = if (brief) BRIEF_FINALISTS else FINALISTS
         val order = (varied.take(last / 2) + ranked).distinct().take(last)
         val finalists = order.map(field::get)
+        // Wer es bis hierher schafft, wird noch einmal gespiegelt angesehen
+        if (!brief) models.eye(img, finalists.map { format.crop(it.frame) }, mirrored = true).forEachIndexed { i, mark -> finalists[i].eye = (finalists[i].eye!! + mark) / 2 }
         finalists.filter { it.impression == null }.let { some -> models.impressions(img, some.map { format.crop(it.frame) }).forEachIndexed { i, s -> some[i].impression = s } }
         // Steht etwas Schönes da, zählt ein gefälliger Ausschnitt vom Drumherum weniger. Nur für [Suggestion.score]: In der Endrunde machte so ein Abzug die Wahl schlechter
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
@@ -534,7 +536,7 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         fun sum(i: Int, weights: FloatArray): Float = weights.indices.fold(0f) { s, k -> s + weights[k] * traits[i][k] }
         // Das Auge braucht am längsten, es sieht nur die besten
         val top = all.indices.sortedByDescending { sum(it, FIT_FIRST) }.take(FIT_TASTED)
-        val eye = models.eye(img, top.map(cuts::get))
+        val eye = models.eyeTwice(img, top.map(cuts::get))
         return all[top[top.indices.maxBy { sum(top[it], FIT_LAST) + FIT_EYE * eye[it] }]]
     }
 
@@ -581,8 +583,10 @@ class Composer(private val models: Models, private val near: () -> Float = { 0f 
         val symmetry = Symmetry(img)
         fun centered(c: Cut) = symmetry.moved(c.frame)?.let { Cut(((it.left / (1 - it.width)) * 2 - 1).coerceIn(-1f, 1f), c.y, c.zoom) }?.takeIf { it.broken <= c.broken + 0.05f } ?: c
         val both = centered(wide) to centered(close)
-        return withAuto(looksFor(mood, traits)).mapIndexed { i, (look, amount) ->
-            val c = if (i % 2 == 0) both.first else both.second
+        var i = 0
+        return withAuto(looksFor(mood, traits)).map { (look, amount) ->
+            // „Auto“ steht ganz vorn und ist schnell angetippt: Das bleibt immer weit. Die anderen wechseln sich ab
+            val c = if (look == Look.AUTO || i++ % 2 == 0) both.first else both.second
             Proposal(look, amount, format, c.x, c.y, c.zoom, mood)
         }
     }

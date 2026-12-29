@@ -79,6 +79,18 @@ class ShelvesTest {
     }
 
     @Test
+    fun `vorgewaehlt sind hoechstens zwei vom selben Tag, solange es andere gibt`() {
+        val d = LocalDate.of(2025, 7, 1)
+        val evening = (0..5).map { find(it, d) }
+        val later = (10..12).map { find(it, d.plusDays(it.toLong())) }
+        fun picked(finds: List<Treasure>, kind: Shelf.Kind) = Shelf("x", "x", finds, kind).suggested
+        assertEquals("der Rest füllt auf", evening.take(2) + later + evening[2], picked(evening + later, Shelf.Kind.THEME))
+        assertEquals(evening, picked(evening, Shelf.Kind.COLOR))
+        assertEquals("im Ausflug ist ein Tag in Ordnung", evening, picked(evening + later, Shelf.Kind.TRIP))
+        assertEquals(evening + later, picked(evening + later, Shelf.Kind.MINE))
+    }
+
+    @Test
     fun `der Fund des Tages bleibt einen Tag und wechselt dann`() {
         val found = (0 until 30).map { find(it, LocalDate.of(2025, 1, 1).plusDays(it.toLong())) }
         var last: Pair<Long, Uri>? = null

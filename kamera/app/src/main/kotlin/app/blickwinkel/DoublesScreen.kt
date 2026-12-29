@@ -116,13 +116,13 @@ fun ColumnScope.SeriesBody(ui: SeriesUi, picture: @Composable (Media) -> Bitmap?
 
 /** Genau gleiche Dateien aus der ganzen Galerie. Von jedem Bild bleibt eins übrig. */
 @Composable
-fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, onSpare: (Gallery.Double) -> Unit, onTrash: (List<Gallery.Double>) -> Unit) {
+fun ColumnScope.DoublesBody(ui: DoublesUi, picture: suspend (Media) -> Bitmap?, onSpare: (Gallery.Double) -> Unit, onTrash: (List<Gallery.Double>) -> Unit, onClose: () -> Unit = {}) {
     val all = ui.all
     if (all == null) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
         CircularProgressIndicator(color = Yellow)
         Text(if (ui.of == 0) "Ich schaue deine Galerie durch …" else "${ui.done} von ${ui.of} Dateien verglichen", Modifier.padding(top = 16.dp), color = Soft)
     }
-    else if (all.isEmpty()) Box(Modifier.weight(1f), Alignment.Center) { Notice("Nichts doppelt", "Jedes Foto und Video gibt es genau einmal.") }
+    else if (all.isEmpty()) Box(Modifier.weight(1f), Alignment.Center) { Notice("Nichts doppelt", "Jedes Foto und Video gibt es genau einmal. Fast gleiche, kurz hintereinander aufgenommen, gibt es vielleicht trotzdem.") { ActionButton("Fast gleiche suchen", strong = true, onClick = onClose) } }
     else {
         val chosen = all.filter { it.id !in ui.spared }
         val extra = chosen.flatMap { it.extra }

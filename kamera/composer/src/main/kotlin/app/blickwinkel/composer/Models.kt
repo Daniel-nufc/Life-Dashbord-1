@@ -458,14 +458,20 @@ class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
      * Welchen dieser Ausschnitte würde man in DIESEM Bild nehmen? Höher ist besser, vergleichbar nur innerhalb eines Bildes.
      * Im Netz stecken über 10.000 benotete Muster: Je ähnlicher ein Ausschnitt einem guten ist, desto höher die Note, bei einem schlechten umgekehrt.
      */
-    fun eye(img: RgbImage, frames: List<Frame>): FloatArray = each(frames) { look(viewer, img, it)[0] }
+    fun eye(img: RgbImage, frames: List<Frame>, mirrored: Boolean = false): FloatArray = each(frames) { look(viewer, img, it, mirrored)[0] }
+
+    /**
+     * Wie [eye], aber jeder Ausschnitt einmal richtig herum und einmal gespiegelt angesehen und gemittelt: Gut bleibt gut, egal wie herum.
+     * An 1355 benoteten Szenen wählt es damit öfter besser als schlechter (111 zu 78). Doppelt so teuer, darum nur für die letzten.
+     */
+    fun eyeTwice(img: RgbImage, frames: List<Frame>): FloatArray = eye(img, frames).let { a -> eye(img, frames, true).let { b -> FloatArray(a.size) { (a[it] + b[it]) / 2 } } }
 
     /** Ein Ausschnitt durch eines der beiden CLIP-Netze: [taster] gibt 512 Werte (Länge 1), [viewer] die fertige Note. */
-    private fun look(net: OrtSession, img: RgbImage, frame: Frame): FloatArray {
+    private fun look(net: OrtSession, img: RgbImage, frame: Frame, mirrored: Boolean = false): FloatArray {
         val size = TASTE_W * TASTE_H
         val data = FloatArray(3 * size)
         val small = img.resample(frame, TASTE_W, TASTE_H)
-        for (i in 0 until size) for (c in 0..2) data[c * size + i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
+        for (i in 0 until size) for (c in 0..2) data[c * size + if (mirrored) i - i % TASTE_W + TASTE_W - 1 - i % TASTE_W else i] = ((small.pixels[i] shr (16 - 8 * c) and 255) / 255f - SPOT_MEAN[c]) / SPOT_STD[c]
         return run(net, data, longArrayOf(1, 3, TASTE_H.toLong(), TASTE_W.toLong()))
     }
 

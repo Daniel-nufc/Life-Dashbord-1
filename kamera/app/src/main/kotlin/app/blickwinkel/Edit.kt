@@ -52,6 +52,8 @@ data class Edit(
     val tilt: Float = 0f,
     /** Eigene Regler nur für Motiv, Hintergrund oder Himmel. */
     val zones: Map<Zone, Tune> = emptyMap(),
+    /** Hochkant aus einem Querfoto geschnitten. Bei Hochkant-Fotos ohne Wirkung. */
+    val tall: Boolean = false,
 ) {
     /** Nur die Lage des ganzen Fotos, noch ohne Zuschnitt und Farben. */
     val placed get() = Edit(straight = straight, upright = upright, tilt = tilt, turns = turns, flip = flip)
@@ -68,15 +70,32 @@ data class Edit(
     /** Spiegeln, mit demselben Ausschnitt. */
     fun mirrored() = copy(flip = !flip, tilt = -tilt, cropX = -cropX)
 
+    /** Liegt das Foto quer, so wie es gerade gedreht ist? [width] × [height]: das unbearbeitete, auch bei den nächsten. */
+    fun wide(width: Int, height: Int) = if (turns % 2 == 1) height > width else width > height
+
+    /** Welcher Teil des gedrehten Fotos zu sehen ist. */
+    fun window(width: Int, height: Int): Frame = (turns % 2 == 1).let { side -> PhotoStore.frameOf(if (side) height else width, if (side) width else height, this) } ?: Frame.FULL
+
+    /** Format wählen, null = ganzes Foto. Ein Querfoto ([wide]) wird für 9:16 gleich hochkant geschnitten, denn Storys und Reels gibt es nur so. */
+    fun shaped(f: Format?, wide: Boolean) = when (f) {
+        null -> copy(format = null, cropX = 0f, cropY = 0f, cropZoom = 1f, tall = false)
+        format -> this
+        else -> copy(format = f, tall = wide && (tall || f == Format.STORY))
+    }
+
     /**
-     * Den Ausschnitt verschieben ([x], [y] in seiner Lage von -1 bis 1) und zoomen, das unbearbeitete Foto ist [width] × [height] groß.
+     * Den Ausschnitt mit den Fingern verschieben und zoomen: Was unter ihnen liegt, bleibt unter ihnen. [x], [y]: wo sie auf dem gezeigten Foto
+     * waren, [byX], [byY]: wie weit sie gewandert sind, alles in Anteilen davon.
      * Wo kein Platz zum Verschieben ist, bleibt auch die Lage stehen: Sonst gäbe es Schritte und neue Fassungen, die man nicht sieht.
      */
-    fun moved(x: Float, y: Float, zoom: Float, width: Int, height: Int): Edit {
+    fun dragged(x: Float, y: Float, byX: Float, byY: Float, zoom: Float, width: Int, height: Int): Edit {
         val e = copy(cropZoom = (cropZoom * zoom).coerceIn(1f, MAX_CROP_ZOOM))
-        val side = turns % 2 == 1
-        val f = PhotoStore.frameOf(if (side) height else width, if (side) width else height, e) ?: return if (zoom > 1f) e else copy(cropX = 0f, cropY = 0f, cropZoom = 1f)
-        return e.copy(cropX = if (f.width < 0.999f) (cropX + x).coerceIn(-1f, 1f) else cropX, cropY = if (f.height < 0.999f) (cropY + y).coerceIn(-1f, 1f) else cropY)
+        if (format == null && e.cropZoom <= 1.001f) return if (zoom > 1f) e else copy(cropX = 0f, cropY = 0f, cropZoom = 1f)
+        val old = window(width, height)
+        val new = e.window(width, height)
+        fun at(now: Float, start: Float, size: Float, next: Float, finger: Float, by: Float) =
+            if (next > 0.999f) now else (2 * (start + finger * size - (finger + by) * next) / (1 - next) - 1).coerceIn(-1f, 1f)
+        return e.copy(cropX = at(cropX, old.left, old.width, new.width, x, byX), cropY = at(cropY, old.top, old.height, new.height, y, byY))
     }
 
     /** Braucht diese Bearbeitung die Karte, was im Foto nah, fern, Motiv und Himmel ist? */
@@ -98,10 +117,14 @@ data class Edit(
     val plain get() = look == Look.ORIGINAL && palette == null
 
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
-    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, blur = p.blur, palette = p.palette, mood = p.mood ?: mood)
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, tall = false, blur = p.blur, palette = p.palette, mood = p.mood ?: mood)
 
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
     fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette, mood = p.mood ?: mood)
+
+    /** Dieselben Farben, aber der engere Ausschnitt von [p]; null, wenn der gar nicht deutlich enger ist als das, was man schon hat. */
+    fun nearer(p: Proposal, width: Int, height: Int): Edit? =
+        copy(format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, tall = false).takeIf { p.close && it.window(width, height).area < 0.8f * window(width, height).area }
 
     /** Farben wie auf einem anderen Foto: Filter und Regler, auch die für einzelne Bereiche. Zuschnitt, Lage und Geputztes bleiben. */
     fun colorsOf(o: Edit) = copy(
@@ -114,9 +137,7 @@ data class Edit(
 
     /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? [tilt]: wie das Handy lag. Alles 0..1. */
     fun original(x: Float, y: Float, width: Int, height: Int, tilt: Tilt? = null): Pair<Float, Float> {
-        val side = turns % 2 == 1
-        val f = format?.cut(if (side) height else width, if (side) width else height, cropX, cropY, cropZoom)
-            ?: (1 / cropZoom).let { Frame((1 - it) * (cropX + 1) / 2, (1 - it) * (cropY + 1) / 2, it, it) }
+        val f = window(width, height)
         var u = f.left + x * f.width
         var v = f.top + y * f.height
         if (flip) u = 1 - u
@@ -132,7 +153,9 @@ data class Edit(
         .put("blur", blur.toDouble()).put("focusX", focusX?.toDouble()).put("focusY", focusY?.toDouble()).put("palette", palette?.encode())
         .put("air", air?.name).put("airAmount", airAmount.toDouble()).put("splash", splash.toDouble()).put("mood", mood?.name).put("upright", upright?.toDouble())
         .put("tilt", tilt.toDouble()).put("zones", JSONObject().also { o -> zones.forEach { (z, t) -> o.put(z.name, t.encode()) } })
-        .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null }).toString()
+        .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null })
+        // Nur wenn es an ist: So bleibt alles andere Buchstabe für Buchstabe wie bisher gespeichert
+        .put("tall", if (tall) true else null).toString()
 
     companion object {
         /** Fehlende oder unbekannte Werte fallen auf den Standard zurück. */
@@ -153,6 +176,7 @@ data class Edit(
                 o.optDouble("upright").takeIf { !it.isNaN() }?.toFloat()?.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH),
                 num("tilt", 0f).coerceIn(-MAX_TILT, MAX_TILT),
                 o.optJSONObject("zones")?.let { m -> Zone.entries.associateWith { Tune.decode(m.optString(it.name)) }.filterValues { !it.neutral } }.orEmpty(),
+                o.optBoolean("tall"),
             )
         }
 
@@ -165,3 +189,6 @@ data class Edit(
         const val OWN_AMOUNT = 0.85f
     }
 }
+
+/** Deutlich näher dran als das ganze Bild? Das muss dabeistehen, damit kein Foto unbemerkt kleiner wird. Funde und Vorbilder heißen schon anders. */
+internal val Proposal.close get() = cropZoom > 1.3f && find == null && !model

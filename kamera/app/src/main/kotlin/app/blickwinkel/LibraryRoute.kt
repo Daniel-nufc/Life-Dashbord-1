@@ -31,10 +31,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Fertige Vorschaubilder der Bibliothek, je knapp 1 MB. */
 internal val thumbs = LruCache<String, Bitmap>(60)
+
+/** Nie alle sichtbaren zugleich: Für einen engen Ausschnitt wird das Foto groß geladen. */
+private val hands = Semaphore(3)
 
 /** Was auf der Seite „Fotos“ noch läuft. Bleibt bestehen, wenn man sie verlässt: Sonst zeigte sie danach weder den Fortschritt noch die neuen Fotos. */
 private object LibraryWork {
@@ -114,17 +119,18 @@ internal fun LibraryRoute(piece: suspend (Bitmap) -> Piece, fit: suspend (Bitmap
     }
     // Neue Fotos schon hier ansehen, aber erst nach den Vorschaubildern
     missions.WhileOpen(pause = 1500)
+    val find by produceState<Pair<Bitmap, Int>?>(null) { value = Treasures.findOfDay(context) }
     LibraryScreen(
         shots,
         thumb = { s ->
             val e = Library.edit(context, s.uri)
             val key = "${s.uri} ${e.encode()}"
-            thumbs[key] ?: runCatching { Darkroom.open(context, s.uri, 420).render(e, border = false) }.getOrNull()?.also { thumbs.put(key, it) }
+            thumbs[key] ?: runCatching { hands.withPermit { Darkroom.open(context, s.uri, e.side(480, 2400)).render(e, border = false) } }.getOrNull()?.also { thumbs.put(key, it) }
         },
         picked, { picked = it }, work.busy ?: "Holt deine Bilder".takeIf { arriving },
         onOpen = { if (work.busy == null) onOpen(it.uri) },
         onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onTogether = ::make, onTreasures = onTreasures, onMoments = onMoments, onOutings = onOutings, go = go, version = work.version, missions = missionText(missions.week), onMissions = onMissions, onMoves = onMoves, onLiving = onLiving, onShort = onShort,
+        onTogether = ::make, onTreasures = onTreasures, onMoments = onMoments, onOutings = onOutings, go = go, version = work.version, missions = missionText(missions.week), onMissions = onMissions, onMoves = onMoves, onLiving = onLiving, onShort = onShort, find = find?.first, finds = find?.second ?: 0,
     )
     making?.let { (what, all) ->
         when (what) {
@@ -172,11 +178,13 @@ internal fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, o
     val scope = rememberCoroutineScope()
     var format by remember { mutableStateOf(Format.STORY) }
     var paper by remember { mutableStateOf(Paperstock.WHITE) }
-    val out = rememberDelivery(listOf("Collage", shots.map { it.uri to Library.edit(context, it.uri).encode() }))
+    val edits = remember { shots.map { shared(context, it.uri).copy(stamp = false) } }
+    val out = rememberDelivery(listOf("Collage", shots.indices.map { shots[it].uri to edits[it].encode() }))
     val pieces by produceState<List<Piece>?>(null) {
-        val all = shots.mapNotNull { s ->
+        val all = shots.indices.mapNotNull { i ->
             try {
-                piece(Darkroom.open(context, s.uri, 1800).render(Library.edit(context, s.uri).copy(stamp = false), border = false))
+                // Das größte Feld ist rund 1500 Punkte breit
+                piece(Darkroom.open(context, shots[i].uri, edits[i].side(PIECE)).render(edits[i], border = false).within(PIECE))
             } catch (e: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 null
@@ -209,6 +217,7 @@ internal fun CollageRoute(shots: List<Shot>, piece: suspend (Bitmap) -> Piece, o
 
 /** Eine Collage, so breit in Bildpunkten: genug für Instagram und zum Ausdrucken in klein. */
 private const val COLLAGE_WIDTH = 1620
+private const val PIECE = 2100
 
 /** Alle fertig bearbeitet und in voller Größe, eins nach dem anderen. null = ging nicht, etwa weil das Foto gelöscht ist; die anderen kommen trotzdem. */
 private suspend fun each(context: Context, all: List<Shot>, what: String, share: Boolean, step: (String) -> Unit): List<Uri?> = all.mapIndexed { i, s ->

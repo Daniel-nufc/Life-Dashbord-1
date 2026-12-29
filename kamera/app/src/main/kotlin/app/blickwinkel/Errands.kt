@@ -98,7 +98,7 @@ class Delivery(
                     fresh++
                 }
             }
-            if (fresh == 0) Errands.KNOWN else if (all.size == 1) Errands.SAVED else "${all.size} $noun in der Galerie gespeichert"
+            if (fresh == 0) Errands.KNOWN else if (fresh == 1) Errands.SAVED else "$fresh $noun in der Galerie gespeichert"
         }
     }
 

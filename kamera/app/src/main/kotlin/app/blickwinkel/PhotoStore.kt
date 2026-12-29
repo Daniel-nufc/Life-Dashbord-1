@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorSpace
@@ -11,6 +12,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.ExifInterface
 import android.net.Uri
@@ -184,7 +186,7 @@ object PhotoStore {
     /** Welcher Teil des gedrehten Fotos übrig bleibt; null = alles. Ohne Format bleibt das Seitenverhältnis, nur der Zoom zählt. */
     fun frameOf(width: Int, height: Int, e: Edit): Frame? =
         if (e.format == null && e.cropZoom <= 1.001f) null
-        else e.format?.cut(width, height, e.cropX, e.cropY, e.cropZoom) ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
+        else e.format?.cut(width, height, e.cropX, e.cropY, e.cropZoom, e.tall) ?: (1 / e.cropZoom).let { Frame((1 - it) * (e.cropX + 1) / 2, (1 - it) * (e.cropY + 1) / 2, it, it) }
 
     /** Nur den Teil [f], höchstens [width] Punkte breit. */
     fun cutOut(src: Bitmap, f: Frame, width: Int = Int.MAX_VALUE): Bitmap {
@@ -213,14 +215,16 @@ object PhotoStore {
     /**
      * Instagram zeigt Fotos höchstens 1080 Punkte breit und rechnet größere selbst klein, oft matschig.
      * Darum hier sauber verkleinern und leicht nachschärfen. Kleinere Fotos bleiben, wie sie sind.
+     * [crisp] = false: nur verkleinern, etwa mit Rahmen, wenn das Foto darin schon geschärft ist. Zweimal gibt helle Säume.
      */
-    suspend fun forInstagram(src: Bitmap, width: Int = INSTA_WIDTH): Bitmap = withContext(Dispatchers.Default) {
+    suspend fun forInstagram(src: Bitmap, width: Int = INSTA_WIDTH, crisp: Boolean = true): Bitmap = withContext(Dispatchers.Default) {
         if (src.width <= width) return@withContext src
         val h = max(1, (src.height * width.toFloat() / src.width).roundToInt())
         var b = src
         // In Halbschritten, damit kein Bildpunkt übersprungen wird
         while (b.width >= 2 * width) b = Bitmap.createScaledBitmap(b, b.width / 2, max(1, b.height / 2), true)
         b = Bitmap.createScaledBitmap(b, width, h, true)
+        if (!crisp) return@withContext b
         val sharp = sharpen(rgb(b), 0.6f)
         Bitmap.createBitmap(sharp.pixels, sharp.width, sharp.height, Bitmap.Config.ARGB_8888)
     }
@@ -363,15 +367,16 @@ object PhotoStore {
 
     fun addBorder(photo: Bitmap, border: Border, device: String, details: String): Bitmap = when (border) {
         Border.NONE -> photo
-        Border.WHITE -> mat(photo, 5f, 5f, Color.WHITE)
-        Border.BLACK -> mat(photo, 5f, 5f, Color.rgb(10, 10, 11))
-        Border.PAPER -> mat(photo, 6f, 20f, Color.rgb(245, 239, 226)).also { b ->
+        Border.WHITE -> mat(photo, 5f, 5f, 5f, Color.WHITE)
+        Border.BLACK -> mat(photo, 5f, 5f, 5f, Color.rgb(10, 10, 11))
+        Border.PAPER -> mat(photo, sideMargin(photo.width, photo.height, 6f, 26f), 6f, 20f, Color.rgb(245, 239, 226)).also { b ->
             // Feine Papierfasern und eine dünne Schattenkante um das Bild
             val u = min(photo.width, photo.height) / 100f
             val c = Canvas(b)
             val rnd = java.util.Random(3)
             val fibre = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 0.12f * u }
-            val keep = RectF(6 * u, 6 * u, 6 * u + photo.width, 6 * u + photo.height)
+            val side = sideMargin(photo.width, photo.height, 6f, 26f) * u
+            val keep = RectF(side, 6 * u, side + photo.width, 6 * u + photo.height)
             repeat(2600) {
                 val x = rnd.nextFloat() * b.width
                 val y = rnd.nextFloat() * b.height
@@ -386,10 +391,11 @@ object PhotoStore {
         Border.NEGATIVE -> negative(photo)
         Border.SHOT_ON -> {
             val u = min(photo.width, photo.height) / 100f
-            val out = Bitmap.createBitmap((photo.width + 5 * u).roundToInt(), (photo.height + 16 * u).roundToInt(), Bitmap.Config.ARGB_8888)
+            val side = sideMargin(photo.width, photo.height, 2.5f, 16f) * u
+            val out = Bitmap.createBitmap((photo.width + 2 * side).roundToInt(), (photo.height + 16 * u).roundToInt(), Bitmap.Config.ARGB_8888)
             Canvas(out).apply {
                 drawColor(Color.WHITE)
-                drawBitmap(photo, 2.5f * u, 2.5f * u, null)
+                drawBitmap(photo, side, 2.5f * u, null)
                 caption(this, out.width / 2f, photo.height + 8.4f * u, u, device, details, Color.BLACK)
             }
             out
@@ -399,7 +405,7 @@ object PhotoStore {
             val h = 1920
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             Canvas(out).apply {
-                drawColor(Color.rgb(11, 11, 12))
+                backdrop(this, photo, w, h)
                 val s = min((w - 96f) / photo.width, 1400f / photo.height)
                 val pw = photo.width * s
                 val ph = photo.height * s
@@ -410,6 +416,55 @@ object PhotoStore {
             }
             out
         }
+    }
+
+    /**
+     * Seitenrand in Hundertsteln der kurzen Seite, mindestens [least]. Unten ist Platz für Papier oder Schrift ([upDown]: oben und unten zusammen).
+     * Damit wäre das Bild schmaler als 3:4, und Instagram schnitte oben und unten etwas ab: Darum werden dann die Seiten breiter.
+     * Fotos in 9:16 sind für Storys gedacht und bleiben schmal.
+     */
+    internal fun sideMargin(width: Int, height: Int, least: Float, upDown: Float): Float {
+        if (width < 0.7f * height) return least
+        val u = min(width, height) / 100f
+        // Ein Hauch mehr als 3:4, damit das Runden nichts kostet
+        return max(least, (0.751f * (height + upDown * u) - width) / (2 * u))
+    }
+
+    /** Hintergrund für die Story: das Foto selbst, ganz unscharf und so dunkel, dass es nicht ablenkt und die Schrift lesbar bleibt. */
+    private fun backdrop(c: Canvas, photo: Bitmap, w: Int, h: Int) {
+        val sw = 90
+        val sh = 160
+        val small = photo.within(480)
+        val s = max(sw / small.width.toFloat(), sh / small.height.toFloat())
+        val left = (sw - small.width * s) / 2
+        val top = (sh - small.height * s) / 2
+        val b = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        Canvas(b).drawBitmap(small, null, RectF(left, top, left + small.width * s, top + small.height * s), Paint(Paint.FILTER_BITMAP_FLAG))
+        val px = IntArray(sw * sh).also { b.getPixels(it, 0, sw, 0, 0, sw, sh) }
+        val rgb = List(3) { k ->
+            var v = FloatArray(px.size) { (px[it] shr (16 - 8 * k) and 255).toFloat() }
+            // Dreimal gemittelt ist so weich wie eine echte Unschärfe, ohne Kästen
+            repeat(3) {
+                for (across in listOf(true, false)) {
+                    val from = v
+                    v = FloatArray(from.size) { i ->
+                        val x = i % sw
+                        val y = i / sw
+                        var sum = 0f
+                        for (d in -9..9) sum += if (across) from[y * sw + (x + d).coerceIn(0, sw - 1)] else from[(y + d).coerceIn(0, sh - 1) * sw + x]
+                        sum / 19
+                    }
+                }
+            }
+            v
+        }
+        val soft = Bitmap.createBitmap(IntArray(px.size) { i -> Color.rgb((0.3f * rgb[0][i]).roundToInt(), (0.3f * rgb[1][i]).roundToInt(), (0.3f * rgb[2][i]).roundToInt()) }, sw, sh, Bitmap.Config.ARGB_8888)
+        val whole = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        c.drawBitmap(soft, null, whole, Paint(Paint.FILTER_BITMAP_FLAG))
+        // Ein Hauch Korn, sonst sieht man in so dunklen Verläufen Streifen
+        val rnd = java.util.Random(5)
+        val grain = Bitmap.createBitmap(IntArray(128 * 128) { Color.argb(rnd.nextInt(5), 255, 255, 255) }, 128, 128, Bitmap.Config.ARGB_8888)
+        c.drawRect(whole, Paint().apply { shader = BitmapShader(grain, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) })
     }
 
     /** Wo nach [addBorder] das Foto im Bild liegt; [width] × [height] ist seine Größe vorher. */
@@ -423,9 +478,9 @@ object PhotoStore {
         return when (border) {
             Border.NONE -> Frame.FULL
             Border.WHITE, Border.BLACK -> at(5f, 5f, 5f, 5f)
-            Border.PAPER -> at(6f, 6f, 6f, 20f)
+            Border.PAPER -> sideMargin(width, height, 6f, 26f).let { at(it, 6f, it, 20f) }
             Border.NEGATIVE -> if (width < height) at(17f, 3f, 17f, 3f) else at(3f, 17f, 3f, 17f)
-            Border.SHOT_ON -> at(2.5f, 2.5f, 2.5f, 13.5f)
+            Border.SHOT_ON -> sideMargin(width, height, 2.5f, 16f).let { at(it, 2.5f, it, 13.5f) }
             Border.STORY -> {
                 val s = min((1080 - 96f) / width, 1400f / height)
                 Frame((1080 - width * s) / 2 / 1080, ((1920 - height * s) / 2 - 40) / 1920, width * s / 1080, height * s / 1920)
@@ -433,12 +488,12 @@ object PhotoStore {
         }
     }
 
-    private fun mat(photo: Bitmap, side: Float, bottom: Float, color: Int): Bitmap {
+    private fun mat(photo: Bitmap, side: Float, top: Float, bottom: Float, color: Int): Bitmap {
         val u = min(photo.width, photo.height) / 100f
-        val out = Bitmap.createBitmap((photo.width + 2 * side * u).roundToInt(), (photo.height + (side + bottom) * u).roundToInt(), Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap((photo.width + 2 * side * u).roundToInt(), (photo.height + (top + bottom) * u).roundToInt(), Bitmap.Config.ARGB_8888)
         Canvas(out).apply {
             drawColor(color)
-            drawBitmap(photo, side * u, side * u, null)
+            drawBitmap(photo, side * u, top * u, null)
         }
         return out
     }

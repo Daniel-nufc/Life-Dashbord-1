@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -286,13 +288,24 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         if (timer == 0 || engine.capturing) return take()
         engine.hold(true)
         counting = scope.launch {
-            for (n in timer downTo 1) {
-                count = n
-                androidView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                delay(1000)
+            // Aus ein paar Metern hört man besser, als man liest. Ist der Medienton leise, bleibt es still
+            val tones = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull()
+            try {
+                for (n in timer downTo 1) {
+                    count = n
+                    androidView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    tones?.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+                    delay(1000)
+                }
+                // Der hohe Ton heißt: jetzt
+                tones?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+                take()
+                counting = null
+                stopCounting()
+                delay(400)
+            } finally {
+                tones?.release()
             }
-            take()
-            stopCounting()
         }
     }
     fun go(to: Place) {
@@ -443,7 +456,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     LaunchedEffect(engine) { engine.showLast(Library.last(context)) }
     val opened = open
     if (opened != null) {
-        ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), engine::propose, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück") {
+        ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), { photo, format -> engine.propose(photo, format, opened.uri) }, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück") {
             open = null
             Errands.run(context, say = { c, t -> Errands.toast(c, t) }) { if (Library.settled(context)) null else "Dein Handy ist voll. Die letzte Bearbeitung ließ sich nicht merken." }
             // Vielleicht wurde das Foto gerade gelöscht
@@ -626,7 +639,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         value = engine.lastPhoto?.let { runCatching { Darkroom.open(context, it, 256).render(Library.edit(context, it), border = false).asImageBitmap() }.getOrNull() }
     }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
@@ -635,6 +648,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 zoom = engine::zoomTo,
                 flash = engine::toggleFlash,
                 focus = { x, y -> engine.tapFocus(x, y) },
+                bright = engine::brighten,
                 ownFrame = engine::lockOwn,
                 adjust = engine::adjust,
                 format = engine::changeFormat,

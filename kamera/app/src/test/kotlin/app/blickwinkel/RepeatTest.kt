@@ -470,6 +470,7 @@ class RepeatTest {
         gallery.favorites += 4L
         open()
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Fast gleich").performClick()
         wait("4 fast gleiche")
         wait("letzte Serie")
         // Vorgeschlagen ist Bild 3, der Favorit bleibt von selbst
@@ -496,7 +497,64 @@ class RepeatTest {
         // Bild 6 ist genau dasselbe wie das behaltene Bild 2
         wait("noch 1")
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Fast gleich").performClick()
         wait("Keine Serien mehr")
+    }
+
+    @Test
+    fun rasterMachtWirklichPlatz() {
+        val c = rule.activity
+        val usual = room
+        room = { 1_200_000_000L }
+        try {
+            for (i in 1L..3L) add(i, shaken(i.toInt()), time = 1_760_000_000_000 + i * 200_000)
+            open()
+            wait("noch 3")
+            rule.onNodeWithText("1,2 GB frei").assertExists()
+            rule.onNodeWithText("Raster").performClick()
+            rule.onNodeWithContentDescription("${gallery.items[0].file.name}, ", substring = true).performClick()
+            rule.onNodeWithContentDescription("${gallery.items[2].file.name}, ", substring = true).performClick()
+            shot("47b_raster")
+            rule.onNodeWithText("2 in den Papierkorb", substring = true).performClick()
+            wait("Platz jetzt frei machen?")
+            assertEquals(setOf(1L, 3L), gallery.asked.single().toSet())
+            // Im Papierkorb ist noch nichts gewonnen: Die App fragt gleich weiter
+            wait("Platz jetzt frei machen?")
+            shot("47c_platz")
+            assertEquals(2, Gallery.trash(c).size)
+            rule.onNodeWithText("Noch 30 Tage aufheben").performClick()
+            rule.onNodeWithText("Wischen").performClick()
+            wait("noch 1")
+            // Dieselben Bilder noch einmal auf dem Handy: Das Gedächtnis kennt sie
+            add(8, shaken(3), "Pictures/Kopie/")
+            again()
+            wait("noch 1")
+        } finally {
+            room = usual
+        }
+    }
+
+    /** Zweimal dasselbe Bild, eins angekreuzt: Das andere bleibt, auch später beim Wischen, und niemand sortiert es von selbst aus. */
+    @Test
+    fun rasterLaesstDieZweiteKopie() {
+        val c = rule.activity
+        add(1, shaken(1), time = 1_760_000_000_000)
+        add(2, shaken(1), "Pictures/Kopie/", time = 1_760_000_500_000)
+        add(3, shaken(3), time = 1_760_001_000_000)
+        open()
+        wait("noch 2")
+        rule.onNodeWithText("Raster").performClick()
+        // Beim Wischen lagen beide auf einer Karte, hier hat jedes seine eigene
+        rule.waitUntil(8000) { rule.onAllNodesWithText("3 Dateien", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("${gallery.items[0].file.name}, ", substring = true).performClick()
+        rule.onNodeWithText("1 in den Papierkorb", substring = true).performClick()
+        wait("Papierkorb leeren macht")
+        rule.waitForIdle()
+        assertEquals(listOf(1L), gallery.asked.single())
+        runCatching { rule.onNodeWithText("Noch 30 Tage aufheben").performClick() }
+        rule.onNodeWithText("Wischen").performClick()
+        wait("noch 2")
+        assertEquals(emptyList<Any>(), Gallery.queue(c))
     }
 
     @Test
@@ -505,6 +563,7 @@ class RepeatTest {
         for (i in 1L..3L) add(i, shaken(i.toInt()), time = 1_760_000_000_000 + i * 2_000)
         open()
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Fast gleich").performClick()
         wait("2 weg")
         rule.onNodeWithText("2 weg", substring = true).performClick()
         wait("2 in den Papierkorb")
@@ -533,6 +592,7 @@ class RepeatTest {
         // Von selbst vorgemerkt, während die Serie schon angezeigt wird
         open()
         rule.onNodeWithText("Doppelte").performClick()
+        rule.onNodeWithText("Fast gleich").performClick()
         wait("letzte Serie")
         wait("1 weg")
         Gallery.discard(c, uri(3), 5)

@@ -4,9 +4,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Ein Foto als mehrere Seiten zum Wischen auf Instagram. Alle Seiten sind 4:5 und gleich groß. */
+/** Ein Foto als mehrere Seiten zum Wischen auf Instagram. Alle Seiten sind 3:4 und gleich groß: So hoch zeigt Instagram sie ganz, und so nimmt die Kamera auf. */
 object Carousel {
-    const val PAGE = 4f / 5
+    const val PAGE = 3f / 4
     const val MOST = 4
 
     /** Wie viele Seiten ein [w] × [h] großes Foto hergibt, ohne dass zu viel wegfällt. */

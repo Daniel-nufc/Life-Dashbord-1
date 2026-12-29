@@ -20,11 +20,16 @@ import kotlinx.coroutines.withContext
 
 /** Fertige Bilder der Schätze in klein. Sie zu entwickeln dauert, darum liegen sie auch im Zwischenspeicher der App; Android darf den jederzeit leeren. */
 object Previews {
-    private val memory = LruCache<String, TreasureView>(40)
+    /** Gezählt in Kilobyte: Ein Bild für „Durchsehen“ füllt den ganzen Schirm und braucht rund 3 MB. */
+    private val memory = object : LruCache<String, TreasureView>(60_000) {
+        override fun sizeOf(key: String, value: TreasureView) = (value.done.byteCount + value.whole.byteCount) / 1024 + 1
+    }
     /** Nie alle sichtbaren zugleich entwickeln: Das nähme der Suche die Kerne und dem Handy den Speicher. */
     private val hands = Semaphore(2)
-    private const val SIDE = 640
-    private const val MOST_BYTES = 24_000_000L
+    private const val SIDE = 1000
+    private const val MOST_BYTES = 60_000_000L
+    /** Hochzählen, wenn die Bilder anders entstehen: Dann gelten die alten nicht mehr. */
+    private const val EDITION = 2
 
     private fun folder(context: Context) = File(context.cacheDir, "schaetze").apply { mkdirs() }
 
@@ -36,15 +41,15 @@ object Previews {
     /** Null, wenn es das Foto nicht mehr gibt. Hat man es im Editor inzwischen geändert, zeigt das Bild den neuen Stand. */
     suspend fun of(context: Context, t: Treasure): TreasureView? {
         val e = if (Library.isImported(context, t.uri) && !Library.isPlain(context, t.uri)) Library.edit(context, t.uri) else t.edit
-        val key = MessageDigest.getInstance("SHA-1").digest("${numbers(context)} ${t.uri} ${e.encode()}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val key = MessageDigest.getInstance("SHA-1").digest("$EDITION ${numbers(context)} ${t.uri} ${e.encode()}".toByteArray()).joinToString("") { "%02x".format(it) }
         memory[key]?.let { return it }
         return hands.withPermit {
             val file = File(folder(context), key)
             memory[key] ?: (withContext(Dispatchers.IO) { runCatching { read(file) }.getOrNull() } ?: try {
-                val room = Darkroom.open(context, t.uri, 1000)
+                val room = Darkroom.open(context, t.uri, e.side(SIDE, 3000))
                 val (whole, crop) = room.whole(e)
-                val done = withContext(Dispatchers.Default) { shrink(room.render(e, border = false), SIDE) }
-                TreasureView(done, withContext(Dispatchers.Default) { shrink(whole, 240) }, crop).also { v -> withContext(Dispatchers.IO) { runCatching { write(file, v) } } }
+                val done = withContext(Dispatchers.Default) { room.render(e, border = false).within(SIDE) }
+                TreasureView(done, withContext(Dispatchers.Default) { whole.within(240) }, crop).also { v -> withContext(Dispatchers.IO) { runCatching { write(file, v) } } }
             } catch (x: CancellationException) {
                 throw x
             } catch (x: Exception) {
@@ -53,11 +58,6 @@ object Previews {
                 null
             })?.also { memory.put(key, it) }
         }
-    }
-
-    private fun shrink(b: Bitmap, side: Int): Bitmap {
-        val k = side.toFloat() / maxOf(b.width, b.height)
-        return if (k >= 1) b else Bitmap.createScaledBitmap(b, (k * b.width).toInt().coerceAtLeast(1), (k * b.height).toInt().coerceAtLeast(1), true)
     }
 
     internal fun write(file: File, v: TreasureView) {

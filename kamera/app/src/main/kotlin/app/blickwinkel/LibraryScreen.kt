@@ -33,6 +33,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -89,9 +94,6 @@ private fun RowScope.Way(title: String, text: String, mark: DrawScope.() -> Unit
 
 /** Dasselbe in einer schmalen Zeile. */
 @Composable
-private fun FlatWay(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = FlatWay(title, text, mark, Modifier.fillMaxWidth().padding(horizontal = 12.dp), onClick)
-
-@Composable
 private fun FlatWay(title: String, text: String?, mark: DrawScope.() -> Unit, modifier: Modifier, onClick: () -> Unit) = Row(
     modifier.padding(bottom = 6.dp).clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
@@ -100,6 +102,54 @@ private fun FlatWay(title: String, text: String?, mark: DrawScope.() -> Unit, mo
     Text(title, style = Label, fontSize = 16.sp, maxLines = 1)
     if (text != null) Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
+
+/** Was sich hier entdecken lässt: groß, was am häufigsten zu einem Beitrag führt. */
+@Composable
+private fun Ways(find: Bitmap?, finds: Int, missions: String, onTreasures: () -> Unit, onOutings: () -> Unit, onMissions: () -> Unit, onVideo: () -> Unit) = Column(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+        // Mit Funden zeigt die Kachel gleich den von heute, sonst das Zeichen der App, denn genau das passiert dort
+        if (find == null) Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
+        else Row(Modifier.weight(1f).fillMaxHeight().clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onTreasures), verticalAlignment = Alignment.CenterVertically) {
+            Image(find.asImageBitmap(), null, Modifier.width(66.dp).fillMaxHeight(), contentScale = ContentScale.Crop)
+            Column(Modifier.padding(10.dp)) {
+                Text("Schätze", style = Label, fontSize = 16.sp)
+                Text("Dein Fund heute", Modifier.padding(top = 4.dp), style = Small, color = Yellow)
+                Text(if (finds == 1) "1 Fund" else "$finds Funde", style = Small, color = Soft)
+            }
+        }
+        Way("Ausflüge", "Aus einem Tag wird ein Beitrag", { stackMark() }, onOutings)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+        FlatWay("Aus Videos", null, { filmMark() }, Modifier.weight(1f), onVideo)
+        FlatWay("Aufträge", missions, { tickMark() }, Modifier.weight(1f), onMissions)
+    }
+}
+
+/** Alles, was mit einem Video beginnt, an einer Stelle und mit je einem Satz dazu. */
+@Composable
+private fun VideoDialog(onClose: () -> Unit, onMoments: () -> Unit, onShort: () -> Unit, onLiving: () -> Unit, onMoves: () -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = { QuietButton("Schließen", onClick = onClose) },
+    title = { Text("Was soll daraus werden?") },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            @Composable fun way(title: String, text: String, mark: DrawScope.() -> Unit, onClick: () -> Unit) = Row(
+                Modifier.fillMaxWidth().clip(Corner).clickable(role = Role.Button) { onClose(); onClick() }.padding(vertical = 11.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+            ) {
+                Canvas(Modifier.size(30.dp), mark)
+                Column {
+                    Text(title, style = Label, fontSize = 16.sp)
+                    Text(text, style = Small, color = Soft)
+                }
+            }
+            way("Beste Momente", "Die stärksten Fotos aus einem Video", { filmMark() }, onMoments)
+            way("Kurzfilm", "Mehrere Videos zu einem kurzen", { cutMark() }, onShort)
+            way("Lebendes Foto", "Ein Foto, in dem sich nur eine Stelle bewegt", { waveMark() }, onLiving)
+            way("Bewegungsbild", "Ein Sprung oder Lauf in einem Bild", { leapMark() }, onMoves)
+        }
+    },
+    containerColor = Panel, shape = Corner,
+)
 
 /** Ein Stapel Abzüge, der oberste gelb. */
 private fun DrawScope.stackMark() {
@@ -137,13 +187,6 @@ private fun DrawScope.waveMark() {
 private fun DrawScope.cutMark() {
     val s = size.width
     for (i in 0 until 3) drawRect(if (i == 1) Yellow else Soft, Offset(s * (0.02f + 0.34f * i), s * if (i == 1) 0.08f else 0.2f), Size(s * 0.28f, s * if (i == 1) 0.84f else 0.6f))
-}
-
-/** Drei mal drei Felder, eins davon gelb. */
-private fun DrawScope.gridMark() {
-    val gap = size.width * 0.08f
-    val w = (size.width - 2 * gap) / 3
-    for (i in 0 until 9) drawRect(if (i == 4) Yellow else Soft, Offset((i % 3) * (w + gap), (i / 3) * (w + gap)), Size(w, w))
 }
 
 /** Ein Streifen Film, das mittlere Bild gelb. */
@@ -208,8 +251,13 @@ fun LibraryScreen(
     onMoves: () -> Unit = {},
     onLiving: () -> Unit = {},
     onShort: () -> Unit = {},
+    /** Der Fund des Tages aus den Schätzen, und wie viele es gibt. */
+    find: Bitmap? = null,
+    finds: Int = 0,
 ) {
     BackHandler(picked != null) { if (busy == null) onPicked(null) }
+    var video by remember { mutableStateOf(false) }
+    if (video) VideoDialog({ video = false }, onMoments, onShort, onLiving, onMoves)
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         PageHead(if (picked == null) "Fotos" else if (picked.isEmpty()) "Auswählen" else "${picked.size} gewählt") {
             if (picked != null) QuietButton("Abbrechen") { if (busy == null) onPicked(null) }
@@ -218,42 +266,22 @@ fun LibraryScreen(
                 WordButton(Icons.Rounded.AddPhotoAlternate, "Galerie", onClick = onImport)
             }
         }
-        if (picked == null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
-            // Der Weg zu den Schätzen: das Zeichen der App, denn genau das passiert dort
-            Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
-            Way("Beste Momente", "Die stärksten Bilder aus einem Video", { filmMark() }, onMoments)
-        }
-        // Flach gehalten, damit darunter noch viele Fotos Platz haben
-        if (picked == null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-                FlatWay("Ausflüge", null, { stackMark() }, Modifier.weight(1f), onOutings)
-                FlatWay("Aufträge", missions, { tickMark() }, Modifier.weight(1f), onMissions)
-            }
-            // Beide Wörter müssen auch auf schmalen Handys und bei großer Schrift ganz zu lesen sein
-            Tight {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-                    FlatWay("Bewegungsbild", null, { leapMark() }, Modifier.weight(1f), onMoves)
-                    FlatWay("Lebendes Foto", null, { waveMark() }, Modifier.weight(1f), onLiving)
-                }
-            }
-            Tight {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-                    val several = (shots?.size ?: 0) > 1
-                    FlatWay("Kurzfilm", if (several) null else "Aus deinen Videos", { cutMark() }, Modifier.weight(1f), onShort)
-                    if (several) FlatWay("Mehrere Fotos", null, { gridMark() }, Modifier.weight(1f)) { onPicked(emptyList()) }
-                }
-            }
-        }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
-        if (shots != null && shots.isEmpty()) Notice(
+        val ways = @Composable { Ways(find, finds, missions, onTreasures, onOutings, onMissions) { video = true } }
+        if (shots != null && shots.isEmpty()) {
+            ways()
+            Notice(
             "Noch ist hier nichts", "Mach dein erstes Foto, oder hol eins aus der Galerie und bearbeite es hier. Das Original bleibt dabei, wie es ist.", Modifier.weight(1f),
         ) {
             ActionButton("Zur Kamera", Modifier.fillMaxWidth(), strong = true) { go(Place.CAMERA) }
             ActionButton("Aus der Galerie holen", Modifier.fillMaxWidth().padding(top = 8.dp), onClick = onImport)
+            }
         }
         else LazyVerticalGrid(
             GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
+            // Rollt mit weg: So gehört der ganze Schirm den Fotos
+            if (picked == null) item("wege", { GridItemSpan(maxLineSpan) }) { ways() }
             days.forEach { (day, all) ->
                 item(day, { GridItemSpan(maxLineSpan) }) {
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -177,10 +177,13 @@ fun NavBar(now: Place, go: (Place) -> Unit) = Row(Modifier.fillMaxWidth().height
 
 /** Kopf einer Seite: großer Titel links, höchstens eine Aktion rechts. */
 @Composable
-fun PageHead(title: String, end: @Composable RowScope.() -> Unit = {}) = Row(
+fun PageHead(title: String, note: String? = null, end: @Composable RowScope.() -> Unit = {}) = Row(
     Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(title, Modifier.weight(1f), style = Title)
+    Column(Modifier.weight(1f)) {
+        Text(title, style = Title)
+        if (note != null) Text(note, style = Small, color = Soft)
+    }
     end()
 }
 

@@ -1,7 +1,10 @@
 package app.blickwinkel
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.util.Log
 import java.io.File
 import java.time.LocalDate
@@ -124,6 +127,16 @@ object Treasures {
     private const val HIDDEN = "x"
     private const val SHOWN = "o"
     private const val FLOOR = "!"
+
+    /** Der Fund des Tages als fertiges Bild und wie viele Funde es gibt, für die Seite „Fotos“. Null, solange es zu wenige sind. */
+    suspend fun findOfDay(context: Context): Pair<Bitmap, Int>? = withContext(Dispatchers.IO) {
+        if (!file(context).exists()) return@withContext null
+        val m = load(context)
+        // Gelöschtes zählt nicht mehr, genau wie auf der Seite „Schätze“
+        val here = Gallery.calm(context, MIN_SIDE).filter { !it.own }.associate { it.uri to it.dated }
+        val all = best(m.found.values.filter { it != null && it.uri in here }, m.hidden) { here[it] == true }.takeIf { it.size >= Shelf.LEAST } ?: return@withContext null
+        today(context, all)?.let { Previews.of(context, it) }?.let { it.done to all.size }
+    }
 
     /** Die schönsten zuerst; von mehreren Fotos desselben Augenblicks nur das beste. Ohne Aufnahmezeit ([dated]) lässt sich das nicht sagen. Für [hidden] rückt kein ähnliches nach. */
     fun best(all: Collection<Treasure?>, hidden: Set<Uri> = emptySet(), dated: (Uri) -> Boolean = { true }): List<Treasure> {

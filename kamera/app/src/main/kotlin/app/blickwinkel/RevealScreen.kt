@@ -95,17 +95,22 @@ class RevealActions(
 
 /**
  * Was zur Wahl steht. „Auto“ und „Original“ immer vorn, dann die Empfehlung, wenn sie nicht selbst „Auto“ ist, dann der Rest.
- * [applied]: so ist das Foto gerade fertig geworden. „Auto“ und die Empfehlung behalten seinen Ausschnitt, denn den hat man beim Fotografieren gewählt.
+ * [applied]: so ist das Foto gerade fertig geworden. Alle behalten seinen Ausschnitt, denn den hat man beim Fotografieren gewählt.
+ * Enger ist nur eine, und die heißt auch so: „Näher“. Dazu, direkt hinter „Original“, der Rahmen aus dem Sucher, wenn beim Abdrücken noch
+ * auf ihn gezielt wurde. In [ready] ist er der einzige Fund.
  */
 internal suspend fun versionsOf(applied: Edit, ready: List<Pair<Proposal, Bitmap>>, whole: Bitmap, sample: suspend (Edit) -> Bitmap): List<Version> {
-    val auto = ready.firstOrNull { (p, _) -> p.look == Look.AUTO && p.palette == null }?.first
+    val auto = ready.firstOrNull { (p, _) -> p.look == Look.AUTO && p.palette == null && p.find == null }?.first
     val own = applied.look == Look.AUTO && applied.palette == null
     val first = if (own) applied else if (auto != null) applied.lookOf(auto) else applied.use(Look.AUTO, 1f)
+    val (aimed, usual) = ready.partition { it.first.find != null }
     return buildList {
         add(Version("Auto", sample(first), first))
         add(Version("Original", whole, Edit(look = Look.ORIGINAL, straight = false, mood = applied.mood), plain = true))
+        aimed.firstOrNull()?.first?.let { p -> applied.copy(format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom) }?.let { add(Version("Rahmen", sample(it), it)) }
         if (!own) add(Version(if (applied.palette != null) "Vorbild" else applied.look.title, sample(applied), applied))
-        for ((p, image) in ready) if (p != auto && !(p.look == applied.look && p.palette == applied.palette)) add(Version(if (p.model) "Vorbild" else p.look.title, image, applied.with(p)))
+        for ((p, _) in usual) if (p != auto && !(p.look == applied.look && p.palette == applied.palette)) applied.lookOf(p).let { add(Version(if (p.model) "Vorbild" else p.look.title, sample(it), it)) }
+        usual.firstNotNullOfOrNull { (p, _) -> applied.nearer(p, whole.width, whole.height) }?.let { add(Version("Näher", sample(it), it)) }
     }
 }
 

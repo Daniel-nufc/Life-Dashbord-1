@@ -14,8 +14,15 @@ import kotlin.math.abs
 data class Shelf(val id: String, val title: String, val finds: List<Treasure>, private val kind: Kind) {
     enum class Kind { MINE, SEASON, THEME, TRIP, COLOR }
 
-    /** So viele sind beim Öffnen schon angetippt. */
-    val suggested get() = finds.take(if (kind == Kind.MINE) MOST else SOME)
+    /** Beim Öffnen schon angetippt: die stärksten, aber nicht sechsmal derselbe Sonnenuntergang. Bei einem Ausflug und der eigenen Auswahl darf es ein Tag sein. */
+    val suggested: List<Treasure> by lazy {
+        if (kind == Kind.MINE) return@lazy finds.take(MOST)
+        if (kind == Kind.TRIP) return@lazy finds.take(SOME)
+        val days = HashMap<LocalDate, Int>()
+        // Nach Mitternacht ist es noch derselbe Abend
+        val some = finds.asSequence().filter { t -> days.merge(Instant.ofEpochMilli(t.time).atZone(ZoneId.systemDefault()).minusHours(4).toLocalDate(), 1, Int::plus)!! <= A_DAY }.take(SOME).toList()
+        some + (finds - some.toSet()).take(SOME - some.size)
+    }
 
     /** Die Reihenfolge im Beitrag: das stärkste vorn, dann wie die Zeit verging. */
     fun order(chosen: Collection<Treasure>): List<Treasure> {
@@ -27,6 +34,8 @@ data class Shelf(val id: String, val title: String, val finds: List<Treasure>, p
         /** Mehr nimmt Instagram in der App nicht bequem auf, und länger wischt auch keiner. */
         const val MOST = 10
         const val SOME = 6
+        /** So viele vom selben Tag, solange es andere gibt. */
+        private const val A_DAY = 2
         /** Darunter ist es keine Reihe. */
         const val LEAST = 4
     }

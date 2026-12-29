@@ -94,11 +94,13 @@ import app.blickwinkel.composer.Tip
 import app.blickwinkel.composer.Tour
 import app.blickwinkel.composer.Wish
 import app.blickwinkel.composer.align
+import app.blickwinkel.composer.balanced
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.coach
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.nightly
 import app.blickwinkel.composer.rank
+import app.blickwinkel.composer.sightedCrop
 import app.blickwinkel.composer.tipFor
 import app.blickwinkel.composer.turnBetween
 import app.blickwinkel.composer.varied
@@ -107,9 +109,11 @@ import java.io.File
 import java.io.FileInputStream
 import java.nio.channels.FileChannel
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -240,6 +244,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var heart by mutableStateOf<Pair<Float, Float>?>(null)
         private set
 
+    /** Wohin gerade getippt wurde; null = nirgends oder schon eine Weile her. Solange sucht die App nicht von selbst, sonst nähme sie die Schärfe gleich wieder weg. */
+    var spot by mutableStateOf<Tapped?>(null)
+        private set
+    private var spotAt = 0L
+    /** Lage des Handys beim Antippen. */
+    private var spotPose: FloatArray? = null
+
+    /** Fotos, bei denen beim Abdrücken noch auf den Rahmen gezielt wurde, und wo er liegt. */
+    private val sights = LinkedHashMap<Uri, Proposal>()
+
     /** Kleiner Rat zum aktuellen Vorschlag. */
     var tip by mutableStateOf<Tip?>(null)
         private set
@@ -249,6 +263,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private var autoIso = 100
     @Volatile
     private var autoTime = 10_000_000L
+    /** ISO und Zeit, mit denen aufgenommen wird. */
+    private val exposed get() = balanced(pro.iso, pro.time, autoIso, autoTime, limits.iso, limits.time)
     /** Zoom, mit dem die Kamera gerade wirklich aufnimmt. */
     @Volatile
     private var realZoom = 0f
@@ -304,7 +320,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     fun changeNight(on: Boolean) {
         wantsNight = on
+        // Der Tipp hat seinen Zweck erfüllt, ruhig halten bleibt wichtig
+        if (on && tip == Tip.NIGHT) tip = Tip.HOLD
     }
+
+    /** Das Nachtfoto sammelt sekundenlang Licht: Wer sich bewegt, würde verwischen. Beim Selfie hält man selbst still. */
+    private val still get() = !moving() && (front || motif != Motif.PERSON)
+
     private var sorting: Job? = null
 
     /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht oder herangezoomt. */
@@ -318,7 +340,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         searchId++
         wantFrame.set(false)
         early = -1
-        if (guide.phase == Phase.SEARCHING || guide.phase == Phase.STEADY) restart()
+        val s = spot
+        val searching = guide.phase == Phase.SEARCHING || guide.phase == Phase.STEADY
+        if (s == null) {
+            if (searching) restart()
+            return
+        }
+        // Was angetippt ist, muss bis zum Foto scharf bleiben, auch bei zehn Sekunden. Danach lässt es [frame] los
+        val (x, y) = if (searching) stopSearch(s.x, s.y) else s.x to s.y
+        startFocus(x, y, ON_SPOT, null)
+        if (searching) keepSpot(x, y, s.ev)
     }
 
     /** Nur solange die Kamera zu sehen ist, wird die Haltung verfolgt. */
@@ -541,7 +572,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
      * Ein Foto mit dem Nachtmodus des Handys. Der lässt keine Bildersuche nebenher zu, darum wird die Kamera nur zum Auslösen umgeschaltet
      * und danach wieder zurück. null = hat nicht geklappt, die Kamera läuft dann wieder wie vorher.
      */
-    private suspend fun nightShot(turned: Int, meta: ImageCapture.Metadata, zoom: Float, spot: Pair<Float, Float>?): Take? {
+    private suspend fun nightShot(turned: Int, meta: ImageCapture.Metadata, zoom: Float, spot: Pair<Float, Float>?, tapped: Tapped?): Take? {
         val owner = owner ?: return null
         val manager = extensions ?: return null
         val side = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -566,7 +597,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 nightReach[front] = reach
                 if (!reaches(reach, zoom)) return@withTimeoutOrNull null
                 cam.cameraControl.setZoomRatio(zoom.coerceIn(reach))
-                spot?.let { sharpen(cam, it) }
+                spot?.let { sharpen(cam, it, tapped != null) }
+                // Nicht jeder Nachtmodus lässt sich heller oder dunkler stellen; dann gilt eben seine eigene Helligkeit
+                tapped?.ev?.takeIf { it != 0f }?.let { ev -> runCatching { evIndex(cam, ev)?.let { cam.cameraControl.setExposureCompensationIndex(it) } } }
                 delay(NIGHT_SETTLE_MS)
                 take(cap, file, meta)
             }
@@ -588,11 +621,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun reaches(reach: ClosedFloatingPointRange<Float>, zoom: Float) = zoom <= reach.endInclusive * 1.02f && zoom >= reach.start * 0.98f
 
-    /** Scharf auf eine Stelle (Anteile des Bilds), auch wenn die Vorschau nach dem Umschalten noch nicht steht. */
-    private fun sharpen(cam: Camera, spot: Pair<Float, Float>) {
+    /** Scharf auf eine Stelle (Anteile des Bilds), auch wenn die Vorschau nach dem Umschalten noch nicht steht. [tapped]: dort auch richtig hell. */
+    private fun sharpen(cam: Camera, spot: Pair<Float, Float>, tapped: Boolean) {
         val display = previewView?.display ?: return
         val point = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(spot.first, spot.second)
-        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).disableAutoCancel().build())
+        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point, if (tapped) ON_SPOT else FocusMeteringAction.FLAG_AF).disableAutoCancel().build())
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -617,6 +650,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Ein Neustart mitten in der Aufnahme würde das Foto verlieren
         if (restart && capturing) return false
         pro = p
+        // Die Schärfe bleibt an der angetippten Stelle, aber die Sonne gibt es nur, solange die App über die Helligkeit wacht
+        spot = spot?.copy(ev = if (p.manual || p.ev != null) null else 0f)
         applyManual()
         exposure(0f)
         return restart
@@ -628,8 +663,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val options = CaptureRequestOptions.Builder().apply {
             if (pro.manual) {
                 setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, pro.iso ?: autoIso)
-                setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, pro.time ?: autoTime)
+                val (iso, time) = exposed
+                setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, time)
             }
         }.build()
         control.setCaptureRequestOptions(options)
@@ -701,11 +737,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Während das Foto entsteht, darf sich nichts mehr bewegen – vor allem nicht der Zoom
         if (capturing) return
         guardLight(now)
-        if (!holding && composer != null && !simple && camera != null && session == null && guide.wantsSearch(now)) search(now)
+        if (!holding && composer != null && !simple && camera != null && session == null && (spot == null || insisted || tour != null) && guide.wantsSearch(now)) search(now)
         // Nicht aus dem letzten Bild: Ein Knopf kann dazwischen alles auf Anfang gestellt haben, das ist kein verlorenes Ziel
         val before = guide.phase
         view = guide.update(r, now)
-        if (distant && !holding && !wantFrame.get() && guide.settled(now)) {
+        // Gezoomt oder weggeschwenkt: Dort liegt jetzt etwas anderes. Zählt der Timer, läuft wenigstens die Zeit nicht ab
+        if (spot != null && (view.zoom != sentZoom || !holding && now - spotAt > SPOT_MS || spotPose?.let { turnBetween(it, r) > SPOT_DEGREES } == true)) letGo()
+        if (distant && spot == null && !holding && !wantFrame.get() && guide.settled(now)) {
             distant = false
             if (wish != Wish.WIDE) {
                 closer = true
@@ -713,7 +751,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             }
         }
         // Nach der Zoomfahrt schaut eine andere Linse: auf das Motiv (nicht auf ein Blatt davor) neu scharfstellen
-        if (view.phase == Phase.READY && before != Phase.READY) heart.let { h -> focus(h?.first ?: 0.5f, h?.second ?: 0.5f) }
+        if (view.phase == Phase.READY && before != Phase.READY && spot == null) heart.let { h -> focus(h?.first ?: 0.5f, h?.second ?: 0.5f) }
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
             if (widened) guide.reset(now, home)
             clearTarget()
@@ -1005,9 +1043,20 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Bevor das Handy voll ist, höchstens einmal am Tag. Reicht es kaum noch für Fotos, bei jedem Start. */
+    private fun warnOfSpace() {
+        val free = context.filesDir.usableSpace
+        if (free >= FEW_SPACE) return
+        val prefs = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
+        val today = LocalDate.now().toEpochDay()
+        if (free >= LITTLE_SPACE && prefs.getLong("spaceDay", 0) == today) return
+        prefs.edit().putLong("spaceDay", today).apply()
+        message = "Nur noch ${sizeText(free)} frei. Unter „Aufräumen“ schaffst du Platz."
+    }
+
     /** Eine Sitzung, die Android mittendrin beendet hat, kommt beim nächsten Start doch noch zur Auswahl. */
     fun recover() {
-        if (Starts.careful) message = CAREFUL else if (context.filesDir.usableSpace < LITTLE_SPACE) message = "Kaum noch Platz auf dem Handy. Mach unter „Fotos“, „Aufräumen“ welchen."
+        if (Starts.careful) message = CAREFUL else warnOfSpace()
         if (session != null || picks != null || sorting?.isActive == true) return
         sorting = scope.launch(Dispatchers.Main) {
             // Jetzt schon anlegen: Bei ganz vollem Speicher ginge es nicht mehr
@@ -1391,7 +1440,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         lines = s.lines
         heart = s.heart
         val pitch = Math.toDegrees(asin((-r[8]).coerceIn(-1f, 1f)).toDouble()).toFloat()
-        tip = tipFor(s, s.frame.zoom * zoom, pitch, (pro.time ?: autoTime) / 1e9f).let { if ((it == null || it == Tip.HOLD) && night == false && nightly(autoIso, autoTime)) Tip.NIGHT else it }
+        tip = tipFor(s, s.frame.zoom * zoom, pitch, exposed.second / 1e9f).let { if ((it == null || it == Tip.HOLD) && night == false && still && nightly(autoIso, autoTime)) Tip.NIGHT else it }
         guide.lock(s.frame, r, zoom, zoomRange.endInclusive, SystemClock.uptimeMillis())
         // Ist das Motiv schon klar, wäre ein zweiter Blick nur dasselbe Foto von näher dran
         distant = s.frame.zoom > DISTANT && s.open && !front
@@ -1530,9 +1579,29 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         motif = null
         motifName = null
         tip = null
+        spot = null
         forgetShown()
         exposure(0f)
         camera?.cameraControl?.cancelFocusAndMetering()
+    }
+
+    /** Fertige Versionen für ein eigenes Foto. Wurde beim Abdrücken noch auf den Rahmen gezielt, steht am Ende auch der. */
+    suspend fun propose(photo: Bitmap, format: Format, uri: Uri): List<Proposal> {
+        val found = propose(photo, format)
+        // Nur einmal: Danach kann das Foto gedreht oder gespiegelt sein, und der Rahmen läge falsch
+        val sight = sights.remove(uri) ?: return found
+        val auto = found.firstOrNull { it.look == Look.AUTO && it.palette == null }
+        return found + if (auto == null) sight else sight.copy(amount = auto.amount, mood = auto.mood)
+    }
+
+    /** Den Rahmen, der beim Abdrücken zu sehen war, für das fertige Foto merken. [seen]: wo er in dem Bild liegt, das die Kamera aufgenommen hat. */
+    private fun keepSight(uri: Uri, seen: Frame, turns: Int, format: Format, motif: Motif?) {
+        val edit = Library.edit(context, uri)
+        // So wird das Foto gleich gezeigt, mit genau diesem Geradestellen
+        val lie = PhotoStore.lying(if (turns % 2 == 1) 4 else 3, if (turns % 2 == 1) 3 else 4, PhotoStore.tiltOf(context, uri), edit)
+        val c = sightedCrop(seen, turns, lie, format) ?: return
+        if (sights.size >= SIGHTS) sights.remove(sights.keys.first())
+        sights[uri] = Proposal(Look.AUTO, 1f, format, c.x, c.y, c.zoom, find = Suggestion(c.frame, 0f, motif ?: Motif.OBJECT, name = "Rahmen"))
     }
 
     /** Vier fertige Versionen für ein Foto; leer, wenn die KI fehlt. */
@@ -1695,9 +1764,57 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Auf eine Stelle getippt: dort scharf und dort richtig hell. */
     fun tapFocus(x: Float, y: Float) {
-        startFocus(x, y, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, keep = false)
-        guard.aim(pro.ev ?: 0f, SystemClock.uptimeMillis(), byHand = true)
-        sendExposure(pro.ev ?: 0f)
+        if (capturing) return
+        // Eine Suche, die von selbst läuft, würde die Schärfe gleich wieder woandershin legen. Eine angetippte bleibt
+        val searching = (guide.phase == Phase.SEARCHING || guide.phase == Phase.STEADY) && !insisted && tour == null
+        val (atX, atY) = if (searching) stopSearch(x, y) else x to y
+        startFocus(atX, atY, ON_SPOT, SPOT_MS)
+        // Selbst eingestellte Werte gehen vor, dann gibt es keine Sonne zum Ziehen
+        keepSpot(atX, atY, if (pro.manual || pro.ev != null) null else 0f)
+    }
+
+    /** Diese Stelle gilt ab jetzt, mit [ev] von Hand. */
+    private fun keepSpot(x: Float, y: Float, ev: Float?) {
+        spot = Tapped(x, y, ev)
+        spotAt = SystemClock.uptimeMillis()
+        spotPose = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
+        val wanted = pro.ev ?: ev ?: 0f
+        guard.aim(wanted, spotAt, byHand = true)
+        sendExposure(wanted)
+    }
+
+    /** Die angetippte Stelle gilt nicht mehr, und mit ihr weder ihre Schärfe noch ihre Helligkeit: Von Hand darf nur gelten, was auch zu sehen ist. */
+    private fun letGo() {
+        if (spot == null) return
+        spot = null
+        camera?.cameraControl?.cancelFocusAndMetering()
+        if (pro.manual || pro.ev != null) return
+        guard.release(SystemClock.uptimeMillis())
+        sendExposure(guard.ev)
+    }
+
+    /** Laufende Suche abbrechen, ohne die Stelle zu verlieren: Vom Ultraweit geht es dabei zurück auf den normalen Blick. Liefert, wo sie dort liegt. */
+    private fun stopSearch(x: Float, y: Float): Pair<Float, Float> {
+        wantFrame.set(false)
+        val old = sentZoom
+        restart()
+        val zoom = guide.zoom
+        if (old <= 0f || zoom == old) return x to y
+        // Sofort, sonst hielte [frame] es für einen neuen Zoom
+        camera?.cameraControl?.setZoomRatio(zoom.coerceIn(zoomRange))
+        sentZoom = zoom
+        sentAt = SystemClock.uptimeMillis()
+        fun at(v: Float) = (0.5f + (v - 0.5f) * zoom / old).coerceIn(0f, 1f)
+        return at(x) to at(y)
+    }
+
+    /** An der Sonne neben der angetippten Stelle gezogen. Überwacht wird das Licht weiter: Brennt viel aus, geht es wieder herunter. */
+    fun brighten(ev: Float) {
+        val s = spot?.takeIf { it.ev != null } ?: return
+        spot = s.copy(ev = ev)
+        spotAt = SystemClock.uptimeMillis()
+        guard.aim(ev, spotAt, byHand = true)
+        sendExposure(ev)
     }
 
     /** Scharf auf das Motiv im Vorschlag, nicht auf die Mitte: Dort hängt vielleicht gerade ein Zweig davor. */
@@ -1705,15 +1822,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /**
      * Nur die Schärfe. Die Helligkeit kommt immer vom ganzen Bild: Auf ein dunkles Motiv
-     * gemessen, würde alles andere ausbrennen.
+     * gemessen, würde alles andere ausbrennen. Menschen und Tiere bleiben nicht stehen: Da stellt die Kamera nach zwei Sekunden wieder laufend scharf.
      */
-    private fun focus(x: Float, y: Float) = startFocus(x, y, FocusMeteringAction.FLAG_AF, keep = true)
+    private fun focus(x: Float, y: Float) {
+        letGo()
+        startFocus(x, y, FocusMeteringAction.FLAG_AF, if (moving() || motif == Motif.PERSON) ALIVE_MS else null)
+    }
 
-    private fun startFocus(x: Float, y: Float, flags: Int, keep: Boolean) {
+    /** [keep]: so lange (ms) bleibt die Schärfe dort, null = bis zum nächsten Mal. */
+    private fun startFocus(x: Float, y: Float, flags: Int, keep: Long?) {
         val pv = previewView ?: return
         if (pv.width == 0) return
         val point = pv.meteringPointFactory.createPoint(x * pv.width, y * pv.height)
-        val action = FocusMeteringAction.Builder(point, flags).apply { if (keep) disableAutoCancel() }.build()
+        val action = FocusMeteringAction.Builder(point, flags).apply { if (keep == null) disableAutoCancel() else setAutoCancelDuration(keep, TimeUnit.MILLISECONDS) }.build()
         camera?.cameraControl?.startFocusAndMetering(action)
     }
 
@@ -1727,13 +1848,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private fun sendExposure(ev: Float) {
         val cam = camera ?: return
-        val state = cam.cameraInfo.exposureState
-        if (!state.isExposureCompensationSupported) return
-        val index = (ev / state.exposureCompensationStep.toFloat()).roundToInt()
-            .coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
+        val index = evIndex(cam, ev) ?: return
         if (index == sentEv) return
         sentEv = index
         cam.cameraControl.setExposureCompensationIndex(index)
+    }
+
+    /** Die Stufe dieser Kamera für [ev] Blenden; null, wenn sie das nicht kann. */
+    private fun evIndex(cam: Camera, ev: Float): Int? {
+        val state = cam.cameraInfo.exposureState
+        if (!state.isExposureCompensationSupported) return null
+        return (ev / state.exposureCompensationStep.toFloat()).roundToInt().coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
     }
 
     /** Jede Messung nur einmal verwenden, den letzten Wert aber behalten. */
@@ -1742,7 +1867,10 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (pro.manual || pro.ev != null) return
         if (l === usedLight) return
         usedLight = l
-        sendExposure(guard.update(l, now))
+        val ev = guard.update(l, now)
+        // Die Sonne zeigt, was wirklich gilt
+        spot?.let { if (it.ev != null && it.ev != ev) spot = it.copy(ev = ev) }
+        sendExposure(ev)
     }
 
     /** Springt die Helligkeit gerade noch (Linsenwechsel, aus dem Schatten ins Licht)? Dann ganz kurz warten. */
@@ -1787,6 +1915,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return false
         }
         capturing = true
+        val pressed = SystemClock.uptimeMillis()
         // Eine laufende Suche darf Schärfe und Belichtung jetzt nicht mehr verstellen
         searchId++
         wantFrame.set(false)
@@ -1796,12 +1925,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
         val turns = turnTo(cap, r)
         val shot = ++shotId
-        val dark = night == true && !(flash && !front) && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
+        val dark = night == true && still && !(flash && !front) && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
         gathering = dark
         /** Das Foto liegt in der Galerie. Was danach noch hakt, ist kein misslungenes Foto mehr. */
         var landed = false
-        // Am Ziel füllt der Vorschlag das Bild, dann liegt das Motiv genau hier
-        val spot = heart?.takeIf { view.phase == Phase.READY }
+        val tapped = spot
+        // Selbst angetippt geht vor. Sonst füllt der Vorschlag am Ziel das Bild, dann liegt das Motiv genau hier
+        val sharp = tapped?.let { it.x to it.y } ?: heart?.takeIf { view.phase == Phase.READY }
         // Fürs Geraderücken ein kleines Stück weiter aufnehmen, als der Sucher zeigt. Dann geht dabei nichts verloren
         val wider = if (dark || moving()) zoom else r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { stepBack(zoom, it.cost, steps, zoomRange.start) } ?: zoom
         fun finish() {
@@ -1828,6 +1958,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val subject = motif
         val taken = shown?.let { variant ?: it }?.takeIf { view.phase == Phase.READY }
         val seen = viewed.toList()
+        // Zu früh abgedrückt ist kein Fehler: Der Rahmen wird unter dem Foto als Fassung angeboten
+        val aiming = template == null && (view.phase == Phase.GUIDING || view.phase == Phase.ZOOMING)
         val how = when {
             template != null -> "mit Vorbild"
             view.phase != Phase.READY && view.phase != Phase.GUIDING -> "frei, Zoom %.1f".format(Locale.GERMANY, zoom)
@@ -1837,15 +1969,19 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
         suspend fun done(uri: Uri, pose: FloatArray?) {
             fun lie(p: FloatArray?) = p?.let { Tilt.of(it, lens, wider, turns) }
+            // Wo der Rahmen im aufgenommenen Bild liegt, auch wenn die Hand seit dem Drücken gewandert ist
+            val aimed = if (aiming && shot == shotId) (pose ?: r)?.let { guide.sighted(it, wider) } else null
             // Solange das Bild noch im Sucher steht, richtet es die App schon auf
             // Ohne Lage bliebe der Rand stehen, der nur als Reserve gedacht war
             PhotoStore.place(context, uri, (lie(pose) ?: if (wider != zoom) lie(r) else null)?.copy(room = wider / zoom), format)
+            aimed?.let { keepSight(uri, it, turns, format, subject) }
             val current = shot == shotId
             finish()
+            val free = SystemClock.uptimeMillis() - pressed
             template?.let { Library.saveTemplate(context, uri, it.id, flipped) }
             taken?.let { Likes.learn(context, it, seen) }
             pose?.let { guide.remember(it, zoom, subject, SystemClock.uptimeMillis()) }
-            journal.add(Journal.SHOT, how)
+            journal.add(Journal.SHOT, "$how, nach $free ms wieder frei")
             lastPhoto = uri
             // Kommt das Foto erst nach dem Zeitlimit, soll es nicht plötzlich aufspringen
             if (current) onSaved(uri)
@@ -1870,11 +2006,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 return@launch
             }
             try {
-                val quiet = if (dark) nightShot(cap.targetRotation, meta, zoom, spot) else null
+                val quiet = if (dark) nightShot(cap.targetRotation, meta, zoom, sharp, tapped) else null
                 // Die Kamera ist neu gestartet: Fürs normale Foto muss sie erst wieder dorthin
                 val now = if (dark && quiet == null) checkNotNull(capture) { "Kamera weg" }.also {
                     it.targetRotation = cap.targetRotation
-                    camera?.let { cam -> cam.cameraControl.setZoomRatio(zoom); spot?.let { sharpen(cam, it) } }
+                    camera?.let { cam -> cam.cameraControl.setZoomRatio(zoom); sharp?.let { sharpen(cam, it, tapped != null) } }
                     delay(NIGHT_SETTLE_MS)
                 } else cap
                 if (dark) journal.add("Nachtfoto", if (quiet != null) "geklappt" else "ging nicht, normal fotografiert")
@@ -1895,7 +2031,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                     landed = true
                     finish()
                     restart()
-                    message = if (context.filesDir.usableSpace < LITTLE_SPACE) "Handy voll. Das Foto ist sicher und kommt in die Galerie, sobald Platz ist." else "Das Foto ist sicher und kommt gleich in die Galerie."
+                    message = if (context.filesDir.usableSpace < LITTLE_SPACE) "Handy voll. Dein Foto ist sicher. Schaff unter „Aufräumen“ Platz." else "Das Foto ist sicher und kommt gleich in die Galerie."
                     return@launch
                 }
                 landed = true
@@ -1972,7 +2108,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         val takes = mutableListOf(take(cap, File(folder, "${shotId}_0.jpg"), meta))
         // Mit Blitz oder langer Belichtung würde eine Serie stören
-        val single = (flash && !front) || (pro.time ?: autoTime) > 70_000_000L
+        val single = (flash && !front) || exposed.second > 70_000_000L
         val end = SystemClock.uptimeMillis() + SERIES_MS
         while (!single && takes.size < SERIES) {
             val left = end - SystemClock.uptimeMillis()
@@ -2168,7 +2304,21 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         const val JPEG_LATE_MS = 3000L
         /** Darunter wird es eng: Ein Foto braucht mit seiner Reihe und der Kopie in der Galerie bis zu 100 MB. */
         const val LITTLE_SPACE = 200_000_000L
-        const val FULL = "Dein Handy ist voll. Mach unter „Fotos“, „Aufräumen“ Platz."
+        const val FEW_SPACE = 2_000_000_000L
+
+        /** So lange gilt eine angetippte Stelle, bevor die App wieder von selbst sucht. */
+        const val SPOT_MS = 6000L
+        /** So weit darf sich das Handy dabei drehen. */
+        const val SPOT_DEGREES = 15f
+        /** Beim Antippen zählt dort beides, Schärfe und Helligkeit. */
+        const val ON_SPOT = FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+
+        /** So lange hält die Schärfe auf Menschen und Tieren, bevor sie ihnen wieder folgt. */
+        const val ALIVE_MS = 2000L
+
+        /** Mit „Weiter fotografieren“ kommen mehrere Fotos zusammen, bevor man sie ansieht. */
+        const val SIGHTS = 20
+        const val FULL = "Dein Handy ist voll. Unter „Aufräumen“ schaffst du Platz."
         const val NO_CAMERA = "Die Kamera startet nicht. Schließ andere Kamera-Apps und drück dann ab."
         const val CAREFUL = "Nach dem Absturz diesmal ohne Suche. Schließ die App ganz und öffne sie neu."
         const val PICK_SIDE = 1100

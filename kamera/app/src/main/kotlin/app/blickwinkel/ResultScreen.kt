@@ -101,6 +101,7 @@ import app.blickwinkel.composer.Look
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Stroke
 import app.blickwinkel.composer.Zone
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private enum class Tab(val title: String, val icon: ImageVector) {
@@ -153,6 +154,8 @@ class ResultActions(
     val caption: () -> Unit = {},
     val carousel: () -> Unit = {},
     val double: () -> Unit = {},
+    /** Der Hinweis zum Filter war lange genug zu lesen. */
+    val told: () -> Unit = {},
 )
 
 /** Fertiges Foto: Filter, eigene Regler, Zuschnitt und Rahmen. Das Original liegt schon in der Galerie und bleibt, wie es ist. */
@@ -189,17 +192,20 @@ fun ResultScreen(
             WordButton(Icons.Rounded.Dashboard, "Mehr daraus", menu = true) { if (done) more = true }
             if (actions.delete != null) IconButton(Icons.Rounded.DeleteOutline, "Löschen") { asked = true }
         }
+        // Quer geschnitten passt es ohnehin in keine Story, dann liegt auch nichts darüber
+        val story = tab == Tab.CROP && edit.format == Format.STORY && edit.border == Border.NONE && photo != null && photo.height > photo.width
         val hint = when {
-            tab == Tab.CROP && edit.format == Format.STORY && edit.border == Border.NONE -> "Oben und unten liegt bei Instagram Text darüber"
+            story -> "Oben und unten liegt bei Instagram Text darüber"
             tab == Tab.CROP -> if (edit.format == null && edit.cropZoom == 1f) "Mit zwei Fingern näher ran" else "Ziehen und zoomen"
             tab == Tab.CLEAN -> "Mit zwei Fingern näher ran"
             focusing -> "Tipp an, was scharf sein soll"
-            else -> note
+            // Wofür der Filter passt, will man nur bei den Filtern wissen; dass noch gesucht wird, überall
+            else -> note?.takeIf { tab == Tab.READY || tab == Tab.LOOK || it.endsWith("…") }
         }
         Box(Modifier.weight(1f)) {
             if (tab == Tab.CLEAN) WipeArea(actions.wiping, brushSize(brush), Modifier.fillMaxSize())
-            else PhotoArea(photo, before, actions.wiping.photo, wiper, edit, tab == Tab.CROP, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
-            Hint(hint, Modifier.align(Alignment.BottomCenter))
+            else PhotoArea(photo, before, actions.wiping.photo, wiper, edit, tab == Tab.CROP, story, actions.focus.takeIf { focusing }, onEdit, Modifier.fillMaxSize())
+            Hint(hint, Modifier.align(Alignment.BottomCenter)) { if (hint == note && hint?.endsWith("…") == false) actions.told() }
         }
         Column(Modifier.fillMaxWidth().height(176.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.15f)), Arrangement.Center) {
             when (tab) {
@@ -207,7 +213,7 @@ fun ResultScreen(
                 Tab.LOOK -> Looks(previews, actions.own, edit, onEdit)
                 Tab.TUNE -> Knobs(actions.zones, edit, onEdit)
                 Tab.EFFECT -> Effects(actions.focus != null, actions.splash, lens, { lens = it }, edit, onEdit)
-                Tab.CROP -> Crop(edit, canStraighten, actions.lean, onEdit)
+                Tab.CROP -> Crop(edit, canStraighten, actions.lean, actions.wiping.photo?.let { edit.wide(it.width, it.height) } == true, onEdit)
                 Tab.CLEAN -> Clean(actions.wiping, brush) { brush = it }
                 Tab.BORDER -> Borders(edit, onEdit)
             }
@@ -244,13 +250,17 @@ private fun StepButton(icon: ImageVector, label: String, act: (() -> Unit)?) =
 
 /** Kurzer Satz unten auf dem Foto; nach ein paar Sekunden ist er gelesen und gibt das Bild frei. */
 @Composable
-private fun Hint(text: String?, modifier: Modifier) {
+private fun Hint(text: String?, modifier: Modifier, onSeen: () -> Unit) {
+    // Beim Ausblenden steht noch der alte Satz da, kein leerer Kasten
+    val last = remember { arrayOf("") }
+    if (text != null) last[0] = text
     var seen by remember(text) { mutableStateOf(false) }
     LaunchedEffect(text) {
         delay(HINT_MS)
         seen = true
+        onSeen()
     }
-    AnimatedVisibility(text != null && (!seen || text.endsWith("…")), modifier, fadeIn(), fadeOut()) { OnPhoto(text.orEmpty(), Modifier.padding(16.dp)) }
+    AnimatedVisibility(text != null && (!seen || text.endsWith("…")), modifier, fadeIn(), fadeOut()) { OnPhoto(last[0], Modifier.padding(16.dp)) }
 }
 
 private const val HINT_MS = 3500L
@@ -288,13 +298,27 @@ private class Wiper {
 
 /** [whole]: das unbearbeitete Foto, noch nicht zugeschnitten. Nur daran ist zu sehen, wohin sich der Ausschnitt schieben lässt. */
 @Composable
-private fun PhotoArea(photo: Bitmap?, before: Bitmap?, whole: Bitmap?, wiper: Wiper, edit: Edit, cropping: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
+private fun PhotoArea(photo: Bitmap?, before: Bitmap?, whole: Bitmap?, wiper: Wiper, edit: Edit, cropping: Boolean, story: Boolean, focus: ((Float, Float) -> Unit)?, onEdit: (Edit) -> Unit, modifier: Modifier) {
     val now by rememberUpdatedState(edit)
+    val seen by rememberUpdatedState(photo)
+    val wide = whole?.width ?: 3
+    val high = whole?.height ?: 4
+    // Beim Drehen und Aufrichten ein feines Gitter, an dem man sieht, ob es gerade ist; gleich danach ist es wieder weg
+    val grid = remember { Animatable(0f) }
+    val lying = edit.tilt to edit.upright
+    var known by remember { mutableStateOf(lying) }
+    LaunchedEffect(lying) {
+        if (lying == known) return@LaunchedEffect
+        known = lying
+        grid.snapTo(1f)
+        grid.animateTo(0f, tween(400, delayMillis = 900))
+    }
     val change by rememberUpdatedState(onEdit)
     Box(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(cropping) {
-            if (cropping) detectTransformGestures { _, pan, zoom, _ ->
-                change(now.moved(-2.5f * pan.x / size.width, -2.5f * pan.y / size.height, zoom, whole?.width ?: 3, whole?.height ?: 4))
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(cropping, wide, high) {
+            if (cropping) detectTransformGestures { center, pan, zoom, _ ->
+                val at = seen?.let { spot(Size(size.width.toFloat(), size.height.toFloat()), it, now, wide, high) } ?: return@detectTransformGestures
+                change(now.dragged((center.x - at.left) / at.width, (center.y - at.top) / at.height, pan.x / at.width, pan.y / at.height, zoom, wide, high))
             }
         },
         contentAlignment = Alignment.Center,
@@ -314,7 +338,41 @@ private fun PhotoArea(photo: Bitmap?, before: Bitmap?, whole: Bitmap?, wiper: Wi
         if (photo == null) CircularProgressIndicator(color = Yellow)
         else if (focus != null) FocusPicker(photo, focus)
         else if (before != null && changed && !cropping) Compare(before, photo, wiper.split) { wiper.split = it }
-        else Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize().then(if (cropping && edit.format == Format.STORY && edit.border == Border.NONE) Modifier.storyEdges(photo) else Modifier), contentScale = ContentScale.Fit)
+        else Image(photo.asImageBitmap(), "Dein Foto", Modifier.fillMaxSize().then(if (story) Modifier.storyEdges(photo) else Modifier).then(if (cropping) Modifier.levelGrid({ grid.value }) { spot(it, photo, edit, wide, high) } else Modifier), contentScale = ContentScale.Fit)
+    }
+}
+
+/** Wo auf dem Bildschirm das Foto selbst liegt, ohne seinen Rahmen. [photo]: wie gezeigt, [width] × [height]: das unbearbeitete. */
+private fun spot(area: Size, photo: Bitmap, edit: Edit, width: Int, height: Int): Rect {
+    val s = minOf(area.width / photo.width, area.height / photo.height)
+    val f = edit.window(width, height)
+    val shape = f.width / f.height * if (edit.turns % 2 == 1) height / width.toFloat() else width / height.toFloat()
+    // Beim Rahmen zählt nur das Seitenverhältnis
+    val i = PhotoStore.inside(edit.border, (1000 * shape).roundToInt(), 1000)
+    val left = (area.width - photo.width * s) / 2
+    val top = (area.height - photo.height * s) / 2
+    return Rect(Offset(left + i.left * photo.width * s, top + i.top * photo.height * s), Size(i.width * photo.width * s, i.height * photo.height * s))
+}
+
+/** Waagerechte und senkrechte Linien, dunkel unterlegt, damit man sie auch vor hellem Himmel sieht. */
+private fun Modifier.levelGrid(strength: () -> Float, place: (Size) -> Rect) = drawWithContent {
+    drawContent()
+    val v = strength()
+    if (v <= 0f) return@drawWithContent
+    val r = place(size)
+    val step = minOf(r.width, r.height) / 6
+    fun line(a: Offset, b: Offset) {
+        drawLine(Ink.copy(alpha = 0.3f * v), a, b, 2.5.dp.toPx())
+        drawLine(Paper.copy(alpha = 0.6f * v), a, b, 1.dp.toPx())
+    }
+    // Von der Mitte aus, dann liegt eine Linie genau dort, wo man hinschaut
+    var d = 0f
+    while (d < maxOf(r.width, r.height) / 2) {
+        for (sign in if (d == 0f) listOf(1) else listOf(-1, 1)) {
+            if (d < r.width / 2) line(Offset(r.center.x + sign * d, r.top), Offset(r.center.x + sign * d, r.bottom))
+            if (d < r.height / 2) line(Offset(r.left, r.center.y + sign * d), Offset(r.right, r.center.y + sign * d))
+        }
+        d += step
     }
 }
 

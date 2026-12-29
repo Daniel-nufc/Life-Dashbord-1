@@ -57,7 +57,11 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var steps by remember(uri) { mutableStateOf(Steps(Library.edit(context, uri))) }
     val edit = steps.now
     /** Jede Änderung von Hand ist ein Schritt, den man zurücknehmen kann. */
-    fun change(e: Edit) { steps = steps.to(e, SystemClock.uptimeMillis()) }
+    fun change(e: Edit) {
+        // Selbst gewähltes Original bleibt eins, auch in Collage und Beitrag, siehe [shared]
+        if (e.look == Look.ORIGINAL && steps.now.look != Look.ORIGINAL) Library.chosen(context, uri)
+        steps = steps.to(e, SystemClock.uptimeMillis())
+    }
     var doing by remember { mutableStateOf<Doing?>(null) }
     val imported = remember(uri) { Library.isImported(context, uri) }
     var editing by rememberSaveable(uri) { mutableStateOf(from == null) }
@@ -95,17 +99,17 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         // Karten von vor 2.3 wissen noch nicht, was das Motiv ist, die von vor 3.8 nichts vom Himmel
         value = known?.takeIf { it.subject != null && it.sky != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
     }
-    val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.mood) {
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.tall, edit.mood) {
         val r = pic ?: return@produceState
-        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom))
+        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom, tall = edit.tall))
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood))
     }
     var own by remember { mutableStateOf(Library.filters(context)) }
-    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, placed, edit.format) {
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, placed, edit.format, edit.tall) {
         val r = pic ?: return@produceState
         if (own.isEmpty()) return@produceState
-        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom))
+        val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom, tall = edit.tall))
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
         for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette))
     }
@@ -126,8 +130,9 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             }
         }
     }
-    // 4:5 füllt im Feed am meisten Platz; wer beim Fotografieren etwas anderes gewählt hat, bekommt das
-    val target = remember(uri) { edit.format.takeIf { it != Format.CLASSIC } ?: Format.POST }
+    // So, wie fotografiert wurde. Instagram zeigt 3:4 inzwischen ganz, dafür muss nichts mehr weg
+    // Hochkant aus einem Querfoto kennen die Vorschläge nicht, sie kämen als schmaler Querstreifen
+    val target = remember(uri) { edit.format.takeUnless { edit.tall } ?: Format.CLASSIC }
     val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, placed) {
         value = null
         val r = pic ?: return@produceState
@@ -183,7 +188,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         value = null
         val l = layers?.takeIf { it.clear } ?: return@produceState
         val r = pic ?: return@produceState
-        val p = ready?.firstOrNull { !it.first.model }?.first?.copy(blur = 0.6f) ?: return@produceState
+        val p = ready?.firstOrNull { (p, _) -> !p.model && p.find == null }?.first?.copy(blur = 0.6f) ?: return@produceState
         val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
         value = p to Darkroom(small, tilt, PhotoStore.Info("", Date()), layers = l).render(placed.with(p))
     }
@@ -288,6 +293,8 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     }
 
     var making by remember(uri) { mutableStateOf<Extra?>(null) }
+    /** „Filter passt zu …“ war zu lesen, einmal reicht. */
+    var told by rememberSaveable(uri) { mutableStateOf(false) }
     fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
 
     // Der Abzug: Was zur Wahl steht, bleibt dort liegen, auch wenn der Editor danach neu rechnet
@@ -313,7 +320,14 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         }
         LaunchedEffect(reel, deep) {
             val first = reel?.first()?.edit ?: return@LaunchedEffect
-            if (soft == null && placed == first.placed) soft = deep?.let { (p, image) -> Version("Tiefe", image, first.with(p)) }
+            val p = deep?.first ?: return@LaunchedEffect
+            val l = layers ?: return@LaunchedEffect
+            val r = pic ?: return@LaunchedEffect
+            if (soft != null || placed != first.placed) return@LaunchedEffect
+            // Nur weicher, nicht enger: Auch hier bleibt der Ausschnitt vom Fotografieren
+            val e = first.lookOf(p).copy(blur = p.blur)
+            val third = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
+            soft = Version("Tiefe", Darkroom(third, tilt, PhotoStore.Info("", Date()), layers = l).render(e), e)
         }
         LaunchedEffect(isNew, reel, shownAs, editing) {
             if (reel == null || isNew || shownAs != steps.now) return@LaunchedEffect
@@ -333,7 +347,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
         // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier
         busy = doing != null || shown == null || wiping || isNew,
-        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.let { "Filter passt zu: ${it.title}" } },
+        note = ready.let { r -> if (isNew && r == null) "Ich suche den passenden Filter …" else r?.firstNotNullOfOrNull { it.first.mood }?.takeIf { !told }?.let { "Filter passt zu: ${it.title}" } },
         onEdit = ::change,
         actions = ResultActions(
             back = { if (from == null) onBack() else leave() },
@@ -372,6 +386,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             instagram = { share(Doing.INSTAGRAM, "com.instagram.android") },
             // Erst, wenn alles feststeht, sonst zeigen sie noch den alten Stand
             video = { extra(Extra.VIDEO) }, caption = { extra(Extra.CAPTION) }, carousel = { extra(Extra.CAROUSEL) }, double = { extra(Extra.DOUBLE) },
+            told = { told = true },
         ),
     )
     // Liegt darüber, damit man danach im selben Werkzeug weitermacht

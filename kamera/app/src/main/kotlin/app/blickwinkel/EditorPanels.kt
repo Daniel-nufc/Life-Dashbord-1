@@ -162,7 +162,7 @@ internal fun Ready(ready: List<Pair<Proposal, Bitmap>>?, hunt: Hunt, plain: Bitm
             // Funde stehen direkt hinter Auto, sonst sieht man sie nicht
             ready.sortedByDescending { (p, _) -> if (p.find != null) 1 else if (p.look == Look.AUTO && !p.model) 2 else 0 }.forEachIndexed { i, (p, image) ->
                 if (i == 1) search()
-                Picture(image, p.find?.let { it.name ?: motifText(it.motif) } ?: if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), if (p.find != null) "Fund" else "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
+                Picture(image, p.find?.let { it.name ?: motifText(it.motif) } ?: if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else if (p.close) "${p.look.title}, näher" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), if (p.find != null) "Fund" else "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
             // Ganz am Ende der Weg zurück zum unberührten Foto
             val untouched = Edit(look = Look.ORIGINAL, straight = false, mood = edit.mood)
@@ -379,11 +379,14 @@ private fun Split(t: Tune, back: @Composable () -> Unit, set: (Tune) -> Unit) {
     KnobSlider("Stärke", t[strength], false) { set(t.with(strength, it)) }
 }
 
+/** [wide]: Das Foto liegt quer. */
 @Composable
-internal fun Crop(edit: Edit, canStraighten: Boolean, lean: Float?, onEdit: (Edit) -> Unit) {
+internal fun Crop(edit: Edit, canStraighten: Boolean, lean: Float?, wide: Boolean, onEdit: (Edit) -> Unit) {
     Chips {
-        Option("Ganz", edit.format == null) { onEdit(edit.copy(format = null, cropX = 0f, cropY = 0f, cropZoom = 1f)) }
-        Format.entries.forEach { f -> Option(f.title, f == edit.format) { onEdit(edit.copy(format = f)) } }
+        Option("Ganz", edit.format == null) { onEdit(edit.shaped(null, wide)) }
+        Format.entries.forEach { f -> Option(f.title, f == edit.format) { onEdit(edit.shaped(f, wide)) } }
+        // Beim Quadrat gäbe es nichts zu sehen; aus dem ganzen Foto wird das übliche 3:4
+        if (wide && edit.format != Format.SQUARE) Switch("Hochkant", edit.tall) { onEdit(edit.copy(format = edit.format ?: Format.CLASSIC, tall = !edit.tall)) }
     }
     Chips {
         if (canStraighten) Switch("Gerade", edit.straight) { onEdit(edit.copy(straight = !edit.straight)) }

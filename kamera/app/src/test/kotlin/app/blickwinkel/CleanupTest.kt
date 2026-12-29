@@ -67,7 +67,7 @@ class CleanupTest {
             SortScreen(ui, { photo }, { false }, SortActions(keep = { next("behalten", it) }, discard = { next("weg", it); ui = ui.copy(queued = 1, queuedSize = it.size) }, revise = { log += "neu ${it.name}" }))
         }
         val card = rule.onNodeWithContentDescription("Wischkarte")
-        card.performTouchInput { swipe(center, center.copy(x = center.x - width * 0.12f), 300) }
+        card.performTouchInput { swipe(center, center.copy(x = center.x - width * 0.12f), 900) }
         rule.waitForIdle()
         assertEquals("Kurz angestupst entscheidet nichts", emptyList<String>(), log)
         rule.mainClock.autoAdvance = false
@@ -89,6 +89,15 @@ class CleanupTest {
         rule.onNodeWithText("Papierkorb leeren macht 1,3 GB frei").assertExists()
         ui = ui.copy(access = Gallery.Access.NONE)
         rule.onNodeWithText("Galerie erlauben").assertExists()
+    }
+
+    @Test
+    fun schnipsen() {
+        assertTrue("weit gezogen", flung(-0.3f, 0f))
+        assertTrue("kurz, aber schnell", flung(0.1f, 2f))
+        assertFalse("nur angestupst", flung(0.05f, 3f))
+        assertFalse("langsam", flung(0.15f, 0.5f))
+        assertFalse("zurückgeschnipst", flung(0.1f, -2f))
     }
 
     @Test

@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +39,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -79,7 +84,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import app.blickwinkel.composer.Fresh
 import app.blickwinkel.composer.Look
 import java.text.SimpleDateFormat
@@ -113,6 +122,14 @@ data class SortUi(
     val doubles: DoublesUi? = null,
     /** Unter „Doppelte“ die fast gleichen statt der genau gleichen. */
     val series: SeriesUi? = null,
+    /** Alle auf einmal statt eins nach dem anderen. */
+    val grid: Boolean = false,
+    /** Was im Raster steht; null = wird noch geladen. */
+    val all: List<Media>? = null,
+    /** So viel Platz hat das Handy noch. */
+    val free: Long? = null,
+    /** Das Angekreuzte wird gerade vorbereitet oder Android fragt nach: Daran lässt sich jetzt nichts ändern. */
+    val busy: Boolean = false,
 )
 
 class SortActions(
@@ -136,9 +153,16 @@ class SortActions(
     /** Dieses Bild mit allen Kopien behalten oder doch nicht. */
     val spare: (Gallery.Double) -> Unit = {},
     val trashDoubles: (List<Gallery.Double>) -> Unit = {},
+    /** Zwischen Wischen und Raster wechseln. */
+    val grid: (Boolean) -> Unit = {},
+    /** Alles Angekreuzte auf einmal weg, nach der Rückfrage von Android. */
+    val away: (List<Media>) -> Unit = {},
+    /** War genau dieses Bild schon dran? true = behalten, false = aussortiert, null = noch nicht. */
+    val known: suspend (Media) -> Boolean? = { null },
     /** Zeigen, was aussortiert ist. */
     val showQueue: () -> Unit = {},
     val small: suspend (Media) -> Bitmap? = { null },
+    val large: suspend (Media) -> Bitmap? = { null },
     /** App-Einstellungen, dort lässt sich der volle Zugriff einschalten. */
     val settings: () -> Unit = {},
 )
@@ -150,7 +174,7 @@ fun SortScreen(ui: SortUi, picture: @Composable (Media) -> Bitmap?, motion: @Com
     var sorting by remember { mutableStateOf(false) }
     var fewIsFine by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead("Aufräumen") { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, onClick = actions.openTrash) }
+        PageHead("Aufräumen", ui.free?.let { "${sizeText(it)} frei" }) { WordButton(Icons.Rounded.DeleteOutline, if (ui.trashed > 0) "Papierkorb ${ui.trashed}" else "Papierkorb", ui.trashed > 0, onClick = actions.openTrash) }
         Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { SortBody(ui, picture, motion, actions, fewIsFine, { fewIsFine = it }, { sorting = true }) { choosing = true } }
         NavBar(Place.SORT, actions.go)
     }
@@ -182,22 +206,28 @@ private fun ColumnScope.SortBody(
         }
         if (ui.doubles != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-                Option("Fast gleich", ui.series != null) { actions.close(true) }
                 Option("Genau gleich", ui.series == null) { actions.close(false) }
+                Option("Fast gleich", ui.series != null) { actions.close(true) }
             }
-            if (ui.series == null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles)
+            if (ui.series == null) return DoublesBody(ui.doubles, actions.small, actions.spare, actions.trashDoubles) { actions.close(true) }
             SeriesBody(ui.series, picture, actions.small, actions.series)
             return Waiting(ui, actions)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
-            WordButton(Icons.Rounded.SwapVert, ui.order.title, menu = true, onClick = onOrder)
+            WordButton(Icons.Rounded.SwapVert, ui.order.title, modifier = Modifier.weight(1f, fill = false), menu = true, onClick = onOrder)
+            // Wischen ist gründlich, das Raster schnell
+            if (!ui.grid) WordButton(Icons.Rounded.GridView, "Raster") { actions.grid(true) } else WordButton(Icons.Rounded.Swipe, "Wischen") { actions.grid(false) }
         }
         if (ui.access == Gallery.Access.SOME) Text(
             "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
             Modifier.clickable { onFew(false) }.padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, style = Label, textAlign = TextAlign.Center,
         )
-        val rest = ui.rest
+        if (ui.grid && !ui.all.isNullOrEmpty()) {
+            GridBody(ui.all, ui.busy, actions)
+            return Waiting(ui, actions)
+        }
+        val rest = if (ui.grid) ui.all else ui.rest
         val now = rest?.firstOrNull()
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), Alignment.Center) {
             when {
@@ -230,6 +260,77 @@ private fun ColumnScope.SortBody(
         }
         Waiting(ui, actions)
 }
+
+/** Alle auf einmal: ankreuzen, was weg soll, und mit einem Tipp in den Papierkorb. Lange drücken zeigt eins groß. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ColumnScope.GridBody(all: List<Media>, busy: Boolean, actions: SortActions) {
+    var picked by remember { mutableStateOf(emptySet<Uri>()) }
+    var big by remember { mutableStateOf<Media?>(null) }
+    val chosen = all.filter { it.uri in picked }
+    LazyVerticalGrid(
+        GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        item("kopf", { GridItemSpan(maxLineSpan) }) {
+            Text(
+                "${if (all.size == 1) "1 Datei" else "${all.size} Dateien"}, ${sizeText(all.sumOf { it.size })}. Tippe an, was weg soll. Lange drücken zeigt es groß.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small,
+            )
+        }
+        items(all, { it.uri.toString() }) { m ->
+            val image by produceState<Bitmap?>(null, m.uri) { value = actions.small(m) }
+            val known by produceState<Boolean?>(null, m.uri) {
+                // Beim schnellen Scrollen nicht alles lesen, was vorbeikommt
+                delay(250)
+                value = actions.known(m)
+            }
+            val on = m.uri in picked
+            Box(
+                Modifier.aspectRatio(1f).background(Panel).combinedClickable(
+                    onClickLabel = if (on) "Doch behalten" else "Aussortieren", onLongClickLabel = "Groß ansehen", onLongClick = { if (m.video) actions.play(m) else big = m },
+                ) { if (!busy) picked = if (on) picked - m.uri else picked + m.uri }.semantics { contentDescription = "${m.name}, ${sizeText(m.size)}"; selected = on },
+                Alignment.BottomStart,
+            ) {
+                image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer { alpha = if (on) 0.4f else 1f }, contentScale = ContentScale.Crop) }
+                if (on) Canvas(Modifier.fillMaxSize()) { crossOut(1f, 5.dp) }
+                (if (m.favorite) "Favorit" else known?.let { if (it) "Schon behalten" else "Schon aussortiert" })?.let { word -> Text(word, Modifier.align(Alignment.TopStart).background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 2.dp), style = Small, color = Yellow, maxLines = 1) }
+                Text(
+                    listOfNotNull(sizeText(m.size), clock(m).takeIf { m.video }).joinToString("  ·  "),
+                    Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1,
+                )
+            }
+        }
+    }
+    if (chosen.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp)) {
+        ActionButton("Keins", enabled = !busy) { picked = emptySet() }
+        ActionButton(if (busy) "Einen Moment" else "${chosen.size} in den Papierkorb, ${sizeText(chosen.sumOf { it.size })}", Modifier.weight(1f), strong = true, enabled = !busy) { actions.away(chosen) }
+    }
+    big?.let { m ->
+        Dialog({ big = null }) {
+            val image by produceState<Bitmap?>(null, m.uri) { value = actions.large(m) }
+            Box(Modifier.fillMaxWidth().aspectRatio(3f / 4).clip(Corner).background(Panel).clickable(onClickLabel = "Schließen") { big = null }, Alignment.Center) {
+                image?.let { Image(it.asImageBitmap(), m.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: CircularProgressIndicator(color = Yellow)
+            }
+        }
+    }
+}
+
+private fun clock(m: Media) = if (m.seconds >= 3600) "%d:%02d:%02d".format(m.seconds / 3600, m.seconds / 60 % 60, m.seconds % 60) else "%d:%02d".format(m.seconds / 60, m.seconds % 60)
+
+/** Im Papierkorb macht noch nichts Platz: gleich fragen, statt darauf zu hoffen, dass es jemand weiß. */
+@Composable
+fun FreeDialog(count: Int, size: Long, onClose: () -> Unit, onFree: () -> Unit) = AlertDialog(
+    onClose,
+    confirmButton = {
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            ActionButton("Endgültig löschen, ${sizeText(size)} frei", Modifier.fillMaxWidth(), danger = true) { onClose(); onFree() }
+            ActionButton("Noch ${Gallery.TRASH_DAYS} Tage aufheben", Modifier.fillMaxWidth(), onClick = onClose)
+        }
+    },
+    title = { Text("Platz jetzt frei machen?") },
+    text = { Text("Im Papierkorb ${if (count == 1) "liegt 1 Datei" else "liegen $count Dateien"} mit ${sizeText(size)}. Solange sie dort liegen, bleibt das Handy voll. Endgültig gelöscht kommen sie nicht zurück.") },
+    containerColor = Panel, shape = Corner,
+)
 
 /** Was schon aussortiert ist oder im Papierkorb liegt. */
 @Composable
@@ -299,14 +400,17 @@ private fun Card(m: Media, image: Bitmap?, motion: Boolean, modifier: Modifier, 
         if (onPlay != null) Box(Modifier.size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).clip(CircleShape).clickable(onClickLabel = "Video ansehen", onClick = onPlay), Alignment.Center) {
             Icon(Icons.Rounded.PlayArrow, "Video ansehen", tint = Paper, modifier = Modifier.size(40.dp))
         }
-        val badges = listOfNotNull("Favorit".takeIf { m.favorite }, "RAW".takeIf { m.raw }, "Bewegungsfoto".takeIf { motion }, "%d:%02d".format(m.seconds / 60, m.seconds % 60).takeIf { m.video })
+        val badges = listOfNotNull("Favorit".takeIf { m.favorite }, "RAW".takeIf { m.raw }, "Bewegungsfoto".takeIf { motion }, clock(m).takeIf { m.video })
         if (badges.isNotEmpty()) Text(
             badges.joinToString("  ·  "), Modifier.align(Alignment.TopEnd).padding(12.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp),
             style = Label,
         )
     }
 
-/** Karte zum Wegwischen. Erst ab einem Viertel der Breite zählt es, sonst springt sie zurück. */
+/** Zählt das Loslassen bei [x] mit [speed] (beides in Kartenbreiten, je Sekunde) als Entscheidung? Ein kurzer Schnipser reicht, wenn er in dieselbe Richtung geht. */
+internal fun flung(x: Float, speed: Float) = abs(x) >= 0.25f || abs(x) >= 0.08f && abs(speed) >= 1.2f && x * speed > 0
+
+/** Karte zum Wegwischen, siehe [flung]. Sonst springt sie zurück. */
 @Composable
 internal fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val w = constraints.maxWidth.toFloat()
@@ -316,9 +420,10 @@ internal fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable
     val right by rememberUpdatedState(onRight)
     Box(
         Modifier.fillMaxSize().semantics { contentDescription = "Wischkarte" }.pointerInput(Unit) {
-            fun settle() = scope.launch {
+            val speed = VelocityTracker()
+            fun settle(fast: Float) = scope.launch {
                 val v = x.value
-                if (abs(v) < w * 0.25f) x.animateTo(0f, spring())
+                if (!flung(v / w, fast / w)) x.animateTo(0f, spring())
                 else {
                     x.animateTo(if (v < 0) -w * 1.4f else w * 1.4f, tween(170))
                     if (v < 0) left() else right()
@@ -327,7 +432,8 @@ internal fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable
                     x.animateTo(0f, spring())
                 }
             }
-            detectDragGestures(onDragEnd = { settle() }, onDragCancel = { settle() }) { change, d ->
+            detectDragGestures({ speed.resetTracking() }, onDragEnd = { settle(speed.calculateVelocity().x) }, onDragCancel = { settle(0f) }) { change, d ->
+                speed.addPointerInputChange(change)
                 change.consume()
                 scope.launch { x.snapTo(x.value + d.x) }
             }
@@ -343,14 +449,14 @@ internal fun Swipe(onLeft: () -> Unit, onRight: () -> Unit, content: @Composable
 }
 
 /** Durchgestrichen wie auf dem Kontaktbogen: zwei schnelle rote Striche. */
-private fun DrawScope.crossOut(part: Float) {
+private fun DrawScope.crossOut(part: Float, width: Dp = 9.dp) {
     val a = size.minDimension * 0.24f
     fun stroke(s: Float) = Path().apply {
         moveTo(center.x - s * a, center.y - a * 1.05f)
         quadraticTo(center.x + s * a * 0.12f, center.y - a * 0.1f, center.x + s * a * 1.05f, center.y + a)
     }
-    handStroke(stroke(1f), (part * 2).coerceAtMost(1f), Red, 9.dp)
-    if (part > 0.5f) handStroke(stroke(-1f), part * 2 - 1, Red, 9.dp)
+    handStroke(stroke(1f), (part * 2).coerceAtMost(1f), Red, width)
+    if (part > 0.5f) handStroke(stroke(-1f), part * 2 - 1, Red, width)
 }
 
 private fun DrawScope.keeper(part: Float) {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,6 +38,7 @@ import app.blickwinkel.composer.Hint
 import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Mood
 import app.blickwinkel.composer.Phase
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.Tune
@@ -99,6 +101,11 @@ class TogetherTest {
             }, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, info) }, { _, b -> saved += b; Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t })) {}
         }
         ready()
+        rule.onNodeWithText("Quer 4:3").assertExists()
+        rule.onNodeWithText("3:4").assertIsSelected()
+        assertEquals("zwei sind schon 3:4, dafür muss nichts weg", listOf(0.75f, 0.75f, 0.75f), asked)
+        rule.onNodeWithText("4:5").performClick()
+        ready()
         shot("90_beitrag")
         rule.onNodeWithText("Seite 1 von 3").assertExists()
         rule.onNodeWithContentDescription("Ausschnitt verschieben").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
@@ -117,7 +124,66 @@ class TogetherTest {
         rule.onNodeWithText("Speichern").performClick()
         until { said.isNotEmpty() }
         for (b in saved) assertEquals(4f / 3, b.width / b.height.toFloat(), 0.01f)
-        assertEquals("jede Form wird je Foto nur einmal gerechnet", 6, asked.size)
+        assertEquals("jede Form wird je Foto nur einmal gerechnet", 9, asked.size)
+    }
+
+    @Test
+    fun `ein anderes Foto kommt als erstes`() {
+        // Drei verschieden breite, daran erkennt man sie beim Speichern
+        val raw = listOf(300, 330, 360).map { Bitmap.createScaledBitmap(photo, it, it * 4 / 3, true) }
+        val saved = mutableListOf<Bitmap>()
+        var said = ""
+        rule.show {
+            PostRoute(raw.indices.map { Shot(Uri.parse("content://first/$it"), 0L, false) }, { _, _ -> Frame.FULL }, SeriesTools({ _, uri, _ -> Darkroom(raw[uri.lastPathSegment!!.toInt()], null, info) }, { _, b -> saved += b; Uri.parse("content://saved/${saved.size}") }, { _, t -> said = t })) {}
+        }
+        fun ready() = until { rule.onAllNodes(hasText("Speichern") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        rule.onNodeWithText("Als erstes").assertDoesNotExist()
+        for (page in 2..3) {
+            rule.onNodeWithContentDescription("Seite ${page - 1}").performTouchInput { swipeLeft() }
+            rule.onNodeWithText("Seite $page von 3").assertExists()
+        }
+        rule.onNodeWithText("Als erstes").performClick()
+        rule.onNodeWithText("Seite 1 von 3").assertExists()
+        ready()
+        rule.onNodeWithText("Speichern").performClick()
+        until { said.isNotEmpty() }
+        assertEquals("gespeichert wird die letzte Seite zuerst", listOf(330, 300, 360), saved.map { it.width })
+    }
+
+    @Test
+    fun `die Form richtet sich nach den Fotos`() {
+        assertEquals(PostShape.CLASSIC, shapeFor(listOf(0.75f, 0.75f, 1.33f)))
+        assertEquals(PostShape.CLASSIC, shapeFor(listOf(0.75f, 1.33f)))
+        assertEquals(PostShape.TALL, shapeFor(listOf(0.8f, 0.8f)))
+        assertEquals(PostShape.SQUARE, shapeFor(listOf(1f, 1f, 0.75f)))
+        assertEquals(PostShape.WIDE, shapeFor(listOf(1.33f, 1.5f)))
+        assertEquals(PostShape.CLASSIC, shapeFor(emptyList()))
+    }
+
+    @Test
+    fun `nie Bearbeitetes bekommt nur fuer den Beitrag einen Filter`() {
+        val c = rule.activity
+        val uri = Uri.parse("content://media/external/images/media/4711")
+        val raw = Edit(look = Look.ORIGINAL)
+        Library.import(c, uri)
+        Library.saveEdit(c, uri, raw)
+        assertEquals(raw.use(Look.AUTO, 0.9f), shared(c, uri))
+        assertEquals("unter Fotos bleibt es roh", raw, Library.edit(c, uri))
+        assertTrue(Library.isPlain(c, uri))
+        Library.chosen(c, uri)
+        assertEquals("ein gewolltes Original bleibt eins", raw, shared(c, uri))
+        assertEquals("Auto vorn, Original hinten", listOf(Look.AUTO, Look.ORIGINAL), looksOf(listOf(Mood.NIGHT, Mood.SKY)).map { it.first }.let { listOf(it.first(), it.last()) })
+    }
+
+    @Test
+    fun `enge Ausschnitte werden groesser geladen`() {
+        assertEquals(1000, Edit().side(1000))
+        assertEquals(2000, Edit(cropZoom = 2f).side(1000))
+        assertEquals("nie über die Grenze", 3000, Edit(cropZoom = 5f).side(1000, 3000))
+        val b = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888).within(200)
+        assertEquals(150 to 200, b.width to b.height)
+        assertTrue(photo.within(100_000) === photo)
     }
 
     @Test

@@ -73,7 +73,7 @@ enum class Tip(val text: String) {
     CLOSER("Geh ein paar Schritte näher ran"),
     STEP_BACK("Geh etwas zurück, dann kippt es nicht"),
     HOLD("Wenig Licht: ganz ruhig halten"),
-    NIGHT("Wenig Licht: Unter Werkzeuge gibt es Nachtfoto"),
+    NIGHT("Wenig Licht: Nachtfoto einschalten"),
 }
 
 /**

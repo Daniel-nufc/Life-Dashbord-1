@@ -17,6 +17,15 @@ class ShowTest {
     }
 
     @Test
+    fun `mit hartem Schnitt liegt nie ein Foto ueber dem anderen`() {
+        val s = Show(3, 1.1f, fade = 0f)
+        val times = generateSequence(0f) { it + 1 / 30f }.takeWhile { it <= s.seconds }.toList()
+        val seen = times.map { t -> s.at(t).single().also { assertTrue(it.alpha == 1f && it.zoom in 1f..1f + Show.MOVE + 1e-4f, "$t") }.index }
+        assertEquals(listOf(0, 1, 2), seen.distinct())
+        assertEquals(1, s.at(1.1f).single().index)
+    }
+
+    @Test
     fun `nichts springt, weder beim Überblenden noch beim Heranfahren`() {
         val s = Show(3, 1f)
         fun weight(t: Float, i: Int): Float = s.at(t).let { l -> l.find { it.index == i }?.let { a -> if (l.last() === a) a.alpha else 1 - l.last().alpha } ?: 0f }

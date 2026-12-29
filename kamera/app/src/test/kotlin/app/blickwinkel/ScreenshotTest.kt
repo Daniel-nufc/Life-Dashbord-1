@@ -147,6 +147,29 @@ class ScreenshotTest {
     }
 
     @Test
+    fun antippen() {
+        rule.mainClock.autoAdvance = false
+        var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.HOLD_STILL, 1f), zoomRange = 0.6f..10f, spot = Tapped(0.4f, 0.55f)))
+        var ev = 0f
+        var night = false
+        val asked = mutableListOf<Any>()
+        rule.show {
+            CameraScreen(ui, CameraActions(focus = { x, y -> asked += x to y }, bright = { ev = it; ui = ui.copy(spot = ui.spot?.copy(ev = it)) }, night = { night = it })) {
+                Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        shot("5_antippen")
+        rule.onNodeWithText("Sonne ziehen: heller oder dunkler").assertExists()
+        ui = ui.copy(spot = Tapped(0.95f, 0.5f, 0.7f))
+        shot("5_antippen_rand")
+        ui = ui.copy(spot = null, view = GuideView(Phase.GUIDING, Hint.LEFT, 1f, 0f, 0f, 0.6f, 1f), tip = Tip.NIGHT)
+        shot("5_nacht")
+        rule.onNodeWithText(Tip.NIGHT.text).performClick()
+        assertTrue(night)
+        assertEquals(0f, ev, 0f)
+    }
+
+    @Test
     fun hilfslinien() {
         rule.mainClock.autoAdvance = false
         val lines = Lines.guiding(Lines.find(PhotoStore.rgb(Bitmap.createScaledBitmap(photo, 300, 400, true))))
@@ -546,7 +569,7 @@ class ScreenshotTest {
         assertEquals(2, pages.size)
         assertEquals(pages[0].width, pages[1].width)
         assertEquals(pages[0].height, pages[1].height)
-        assertEquals(0.8f, pages[0].width / pages[0].height.toFloat(), 0.01f)
+        assertEquals(0.75f, pages[0].width / pages[0].height.toFloat(), 0.01f)
         // Die zweite Seite beginnt genau dort, wo die erste aufhört
         val x = (strip.left * photo.width).toInt() + pages[0].width
         assertEquals(photo.getPixel(x, (strip.top * photo.height).toInt() + 5), pages[1].getPixel(0, 5))
@@ -745,7 +768,7 @@ class ScreenshotTest {
         val room = Darkroom(photo, Tilt(3f, 2f, 0.541f, 0.721f), info)
         var edit by mutableStateOf(Edit())
         var shown by mutableStateOf(runBlocking { room.render(edit) })
-        val ready = withAuto(looksFor(Mood.SKY)).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i % 2 == 0) 1f else 1.4f) }
+        val ready = withAuto(looksFor(Mood.SKY)).mapIndexed { i, (l, a) -> Proposal(l, a, Format.POST, 0f, 0.5f, if (i == 3) 1.4f else 1f) }
             .map { it to runBlocking { PhotoStore.applyLook(PhotoStore.cut(Bitmap.createScaledBitmap(photo, 300, 400, true), Edit().with(it)), it.look, it.amount) } }
         var deleted = 0
         val extras = mutableListOf<String>()
@@ -791,7 +814,7 @@ class ScreenshotTest {
         shot("28_auto")
         rule.onNodeWithText("Auto").performClick()
         assertEquals(Look.AUTO, edit.look)
-        rule.onNodeWithText("Dia").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Dia, näher").performSemanticsAction(SemanticsActions.OnClick)
         assertTrue(edit.matches(ready[3].first))
         next("30_fertig")
         assertEquals(Format.POST.ratio, shown.width.toFloat() / shown.height, 0.01f)
@@ -930,9 +953,9 @@ class ScreenshotTest {
         swipe(-500f)
         assertEquals(first.edit, edit)
         rule.onNodeWithText("Kino").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(Look.KINO to Format.POST, edit.look to edit.format)
+        assertEquals("Der Filter lässt den Ausschnitt, wie er ist", Look.KINO to null, edit.look to edit.format)
         rule.mainClock.advanceTimeBy(600)
-        rule.onNodeWithText("Gerade gerückt · Zugeschnitten · Kino").assertExists()
+        rule.onNodeWithText("Gerade gerückt · Kino").assertExists()
         shot("104_abzug_kino")
         rule.onNodeWithText("Original").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
@@ -1061,7 +1084,7 @@ class ScreenshotTest {
         until { there("Deine") }
         assertEquals("noch nicht zur Kamera", 0, left)
         rule.onNodeWithText("Regler").assertDoesNotExist()
-        rule.onNodeWithText("Gerade gerückt · Zugeschnitten · Kino · Angepasst").assertExists()
+        rule.onNodeWithText("Gerade gerückt · Kino · Angepasst").assertExists()
         shot("111_abzug_eigene_fassung")
         // Auto führt zurück an den Anfang, das Selbstgemachte bleibt daneben liegen
         rule.onNodeWithText("Auto").performClick()
@@ -1397,13 +1420,16 @@ class ScreenshotTest {
         var moves = 0
         var living = 0
         var short = 0
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }, onShort = { short++ }) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }, onShort = { short++ }, find = looks[1], finds = 142) }
         shot("22_bibliothek")
+        fun video(way: String) { rule.onNodeWithText("Aus Videos").performClick(); rule.onNodeWithText(way).performClick() }
+        rule.onNodeWithText("Aus Videos").performClick()
+        shot("22b_aus_videos")
         rule.onNodeWithText("Bewegungsbild").performClick()
         assertEquals(1, moves)
-        rule.onNodeWithText("Lebendes Foto").performClick()
+        video("Lebendes Foto")
         assertEquals(1, living)
-        rule.onNodeWithText("Kurzfilm").performClick()
+        video("Kurzfilm")
         assertEquals(1, short)
         fun photo(i: Int) = rule.onAllNodesWithContentDescription("Foto")[i]
         rule.onNodeWithText("Auswählen").performClick()
@@ -1709,7 +1735,7 @@ class ScreenshotTest {
                 LibraryScreen(List(2) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1 von 3")
             }
         }
-        for (word in listOf("Bewegungsbild", "Lebendes Foto", "Kurzfilm", "Mehrere Fotos")) {
+        for (word in listOf("Ausflüge", "Aus Videos", "Aufträge")) {
             val all = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             rule.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(all) }
             val t = all.single()

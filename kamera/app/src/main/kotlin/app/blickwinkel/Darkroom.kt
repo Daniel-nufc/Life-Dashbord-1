@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import app.blickwinkel.composer.Developer
+import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Splash
@@ -12,6 +13,21 @@ import app.blickwinkel.composer.ZoneRetoucher
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/**
+ * So groß muss das ganze Foto geladen werden, damit vom Ausschnitt noch [want] Punkte an der langen Seite bleiben: Geladen wird immer
+ * alles und erst danach zugeschnitten, ein Schatz wäre sonst verwaschen. [most] schützt den Speicher.
+ */
+internal fun Edit.side(want: Int, most: Int = 4000): Int = (want * cropZoom * if (format == Format.SQUARE || tall) 4f / 3 else 1f).roundToInt().coerceAtMost(maxOf(want, most))
+
+/** Höchstens [side] Punkte an der langen Seite. In Schritten halbiert, sonst flimmern feine Linien. */
+internal fun Bitmap.within(side: Int): Bitmap {
+    val k = side.toFloat() / maxOf(width, height)
+    if (k >= 1) return this
+    var b = this
+    while (maxOf(b.width, b.height) >= 2 * side) b = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 2), maxOf(1, b.height / 2), true)
+    return Bitmap.createScaledBitmap(b, (k * width).roundToInt().coerceAtLeast(1), (k * height).roundToInt().coerceAtLeast(1), true)
+}
 
 /**
  * Entwickelt ein Foto Schritt für Schritt: gerade und zugeschnitten, Filter, eigene Regler, Stempel und Rahmen.
@@ -58,7 +74,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     }
 
     suspend fun base(e: Edit): Bitmap {
-        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.placed, e.format, e.cropX, e.cropY, e.cropZoom)
+        val key = listOf(e.spots, e.blur, e.focusX, e.focusY, e.placed, e.format, e.cropX, e.cropY, e.cropZoom, e.tall)
         if (key != baseKey) {
             // Vor dem Filter verkleinern: Körnung bleibt sichtbar und wird nicht mitgeschärft
             base = place(lens(e), e).let { if (insta) PhotoStore.forInstagram(it) else it }
@@ -70,7 +86,7 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
     /** Nah und fern, genauso gedreht und zugeschnitten wie das Foto. */
     private suspend fun map(e: Edit): Layers? {
         val l = layers ?: return null
-        val key = listOf(e.placed, e.format, e.cropX, e.cropY, e.cropZoom)
+        val key = listOf(e.placed, e.format, e.cropX, e.cropY, e.cropZoom, e.tall)
         if (key != mapKey) {
             map = PhotoStore.place(l) { place(it, e) }
             mapKey = key
@@ -127,7 +143,8 @@ class Darkroom(private val raw: Bitmap, private val tilt: Tilt?, private val inf
         if (e.splash > 0f && layers?.let(Splash::useful) == true) map(e)?.let { out = PhotoStore.splash(out, it, e.splash) }
         if (e.stamp) out = PhotoStore.addStamp(out, info.date)
         if (border) out = PhotoStore.addBorder(out, e.border, PhotoStore.deviceName(), info.details)
-        return if (insta) PhotoStore.forInstagram(out) else out
+        // Mit Rahmen ist es wieder breiter. Geschärft ist es aber schon
+        return if (insta) PhotoStore.forInstagram(out, crisp = false) else out
     }
 
     /** Dasselbe Bild ohne Filter und Regler, deckungsgleich mit [render] für den Vorher-Nachher-Vergleich. */

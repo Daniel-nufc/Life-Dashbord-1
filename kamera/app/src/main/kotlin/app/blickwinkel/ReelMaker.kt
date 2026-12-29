@@ -102,8 +102,8 @@ class RevealFilm(private val parts: List<ReelMaker>) : Film() {
 }
 
 /** Mehrere fertige Fotos hintereinander, siehe [Show]. Alle sind schon hochkant 9:16 zugeschnitten. */
-class ShowFilm(private val photos: List<Bitmap>, hold: Float) : Film() {
-    private val show = Show(photos.size, hold)
+class ShowFilm(private val photos: List<Bitmap>, hold: Float, fade: Float = Show.FADE) : Film() {
+    private val show = Show(photos.size, hold, fade)
     override val seconds get() = show.seconds
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 

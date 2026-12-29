@@ -58,5 +58,13 @@ class CaptionTest {
         val c = Caption.of(img, Layers(60, 80, near, 0.7f..0.9f))
         assertEquals(1f, c.cover[300 * w + 150], 0.05f)
         assertEquals(0f, c.cover[100 * w + 30], 0.05f)
+        // Einen Menschen kennt die Freistellung genauer: Wo sie ihn sieht, verdeckt er die Schrift, auch wenn die Tiefe dort nichts merkt
+        val cut = Triple(30, 40, FloatArray(30 * 40) { if (it % 30 < 6 && it / 30 in 5..14) 1f else 0.05f })
+        val m = Caption.matte(cut, w, h)
+        assertEquals(1f, m[100 * w + 30], 0f)
+        assertEquals(0f, m[300 * w + 250], 0f)
+        val both = Caption.of(img, Layers(60, 80, near, 0.7f..0.9f), m)
+        assertEquals(1f, both.cover[100 * w + 30], 0.05f)
+        assertEquals(1f, both.cover[300 * w + 150], 0.05f)
     }
 }

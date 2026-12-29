@@ -14,6 +14,9 @@ import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Knob
 import app.blickwinkel.composer.Look
+import app.blickwinkel.composer.Motif
+import app.blickwinkel.composer.Proposal
+import app.blickwinkel.composer.Suggestion
 import app.blickwinkel.composer.Tune
 import app.blickwinkel.composer.Zone
 import java.io.File
@@ -218,14 +221,91 @@ class LogicTest {
     @Test
     fun ausschnittWandertNurWoPlatzIst() {
         val e = Edit()
-        assertEquals("Ganz und ohne Zoom gibt es nichts zu schieben", e, e.moved(0.5f, 0.5f, 1f, 300, 400))
-        val sq = Edit(format = Format.SQUARE).moved(0.5f, 0.3f, 1f, 300, 400)
-        assertEquals("beim Quadrat aus 3:4 nur hoch und runter", 0f to 0.3f, sq.cropX to sq.cropY)
-        val slow = (1..60).fold(e) { a, _ -> a.moved(0f, 0f, 1.0005f, 300, 400) }
+        assertEquals("Ganz und ohne Zoom gibt es nichts zu schieben", e, e.dragged(0.5f, 0.5f, 0.5f, 0.5f, 1f, 300, 400))
+        val sq = Edit(format = Format.SQUARE).dragged(0.5f, 0.5f, 0.5f, 0.05f, 1f, 300, 400)
+        assertEquals("beim Quadrat aus 3:4 nur hoch und runter", 0f, sq.cropX, 0f)
+        assertEquals("nach unten gezogen kommt oben mehr ins Bild", -0.3f, sq.cropY, 0.001f)
+        val slow = (1..60).fold(e) { a, _ -> a.dragged(0.5f, 0.5f, 0f, 0f, 1.0005f, 300, 400) }
         assertTrue("auch ganz langsam aufgezogen", slow.cropZoom > 1.02f)
-        assertEquals(0.5f, e.moved(0f, 0f, 2f, 300, 400).moved(0.5f, 0f, 1f, 300, 400).cropX, 0f)
+        assertEquals("wieder ganz zu", e, Edit(cropZoom = 2f, cropX = 0.4f).dragged(0.2f, 0.7f, 0f, 0f, 0.4f, 300, 400))
         assertEquals("War der Filter ganz weggedreht, wirkt der nächste wieder", 1f, Edit(amount = 0f).use(Look.GOLD).amount, 0f)
         assertEquals(0.6f, Edit(amount = 0.6f).use(Look.GOLD).amount, 0f)
+    }
+
+    @Test
+    fun `Was unter dem Finger liegt, bleibt unter dem Finger`() {
+        // Welche Stelle des ganzen Fotos an dieser Stelle des Ausschnitts zu sehen ist
+        fun Edit.at(x: Float, y: Float, w: Int, h: Int) = window(w, h).let { it.left + x * it.width to it.top + y * it.height }
+        for ((w, h) in listOf(900 to 1200, 1200 to 900)) for (turns in 0..1) for (e in listOf(Edit(cropZoom = 1.2f), Edit(cropZoom = 5f, cropX = 0.3f), Edit(format = Format.STORY, cropZoom = 2f, cropY = -0.2f), Edit(format = Format.STORY, tall = true, cropZoom = 1.5f))) {
+            val a = e.copy(turns = turns)
+            for (zoom in listOf(1f, 1.1f, 0.95f)) {
+                val b = a.dragged(0.4f, 0.55f, 0.02f, -0.03f, zoom, w, h)
+                val was = a.at(0.4f, 0.55f, w, h)
+                val now = b.at(0.42f, 0.52f, w, h)
+                assertEquals("$a $zoom", was.first, now.first, 0.001f)
+                assertEquals("$a $zoom", was.second, now.second, 0.001f)
+            }
+            val far = a.dragged(0.5f, 0.5f, 30f, -30f, 1f, w, h).window(w, h)
+            assertTrue("bleibt im Foto: $far", far.left >= -0.001f && far.top >= -0.001f && far.right <= 1.001f && far.bottom <= 1.001f)
+        }
+    }
+
+    @Test
+    fun `Aus dem Querfoto wird auf Wunsch ein Hochformat`() = runBlocking {
+        fun Edit.shape(w: Int, h: Int) = window(w, h).let { f -> f.width * (if (turns % 2 == 1) h else w) / (f.height * if (turns % 2 == 1) w else h) }
+        val story = Edit().shaped(Format.STORY, wide = true)
+        assertTrue("9:16 gleich hochkant", story.tall)
+        assertEquals(9f / 16, story.shape(1200, 900), 0.001f)
+        assertEquals("die ganze Höhe bleibt", 1f, story.window(1200, 900).height, 0.001f)
+        assertFalse("3:4 dreht sich weiter mit", Edit().shaped(Format.CLASSIC, wide = true).tall)
+        assertTrue("einmal hochkant, bleibt es das", story.shaped(Format.POST, wide = true).tall)
+        assertFalse("ein Hochkant-Foto braucht das nicht", Edit().shaped(Format.STORY, wide = false).tall)
+        assertEquals("Ganz ist wieder das ganze Foto", Edit(), story.shaped(null, wide = true))
+        assertTrue(Edit().wide(1200, 900) && Edit(turns = 1).wide(900, 1200) && !Edit(turns = 1).wide(1200, 900))
+        // Gespeichert und geschnitten
+        assertEquals(story, Edit.decode(story.encode()))
+        assertFalse("sonst steht davon nichts in der Datei", "tall" in Edit(format = Format.STORY).encode())
+        assertEquals("so waren Querfotos in 9:16 bisher geschnitten", 16f / 9, Edit.decode("{\"format\":\"STORY\"}")!!.shape(1200, 900), 0.001f)
+        val b = PhotoStore.cut(Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888), story)
+        assertEquals(169 to 300, b.width to b.height)
+        assertFalse("ein Vorschlag bringt seinen eigenen Ausschnitt mit", story.with(Proposal(Look.KINO, 1f, Format.CLASSIC, 0f, 0f, 1f)).tall)
+    }
+
+    @Test
+    fun `Ein Filter im Abzug schneidet nichts weg`() = runBlocking {
+        val small = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+        val ready = listOf(Look.LEUCHTEND to 1f, Look.AUTO to 1f, Look.KINO to 1.5f, Look.DIA to 1f).map { (l, z) -> Proposal(l, 0.7f, Format.CLASSIC, 0.2f, 0f, z) to small }
+        val now = Edit(format = Format.CLASSIC).lookOf(ready[0].first)
+        val made = mutableListOf<Edit>()
+        val all = versionsOf(now, ready, small) { made += it; small }
+        assertEquals("Auto" to "Original", all[0].title to all[1].title)
+        val near = all.single { it.title == "Näher" }
+        assertEquals("enger, aber mit dem empfohlenen Filter", now.copy(cropX = 0.2f, cropZoom = 1.5f), near.edit)
+        for (v in all) if (v != near) assertEquals(v.title, 1f, v.edit.window(300, 400).area, 0.001f)
+        assertTrue(all.any { it.title == "Kino" })
+        assertTrue("jedes Bildchen zeigt genau seine Fassung", all.filter { !it.plain }.all { it.edit in made })
+        // Schon beim Fotografieren so eng: Dann gibt es nichts Engeres
+        assertTrue(versionsOf(now.copy(cropZoom = 1.4f), ready, small) { small }.none { it.title == "Näher" })
+        assertTrue(versionsOf(now, ready.filter { it.first.cropZoom == 1f }, small) { small }.none { it.title == "Näher" })
+    }
+
+    @Test
+    fun `Mit Rahmen passt ein Foto noch ganz in den Feed`() {
+        for (b in listOf(Border.PAPER, Border.SHOT_ON, Border.WHITE)) for ((w, h) in listOf(1080 to 1440, 1080 to 1350, 1501 to 2000, 1200 to 900)) {
+            val out = PhotoStore.addBorder(Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888), b, "Galaxy S25", "f/2.4")
+            assertTrue("$b $w × $h: ${out.width} × ${out.height}", out.width >= 0.75f * out.height)
+        }
+        assertEquals("quer ist Platz genug", 6f, PhotoStore.sideMargin(1200, 900, 6f, 26f), 0f)
+        assertEquals("9:16 ist für die Story", 6f, PhotoStore.sideMargin(1080, 1920, 6f, 26f), 0f)
+        assertEquals(9.8f, PhotoStore.sideMargin(1080, 1440, 6f, 26f), 0.1f)
+    }
+
+    @Test
+    fun `Hinter der Story liegt das Foto selbst, aber dunkel`() {
+        val out = PhotoStore.addBorder(Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(250, 120, 20)) }, Border.STORY, "Galaxy S25", "f/2.4")
+        val p = out.getPixel(540, 30)
+        assertTrue("die Farbe des Fotos: ${Integer.toHexString(p)}", Color.red(p) > Color.green(p) + 20 && Color.green(p) > Color.blue(p) + 10)
+        assertTrue("dunkel genug für weiße Schrift", Color.red(p) < 90)
     }
 
     @Test
@@ -334,5 +414,15 @@ class LogicTest {
         assertEquals("vom normalen Blick bis zum Rand der Linse", 1f, stepBack(1.1f, 0.88f, steps, 0.6f), 0f)
         assertEquals("selbst gewaehltes Ultraweit", 0.72f, stepBack(0.8f, 0.9f, steps, 0.6f), 0.001f)
         assertEquals("hoechstens ein Fuenftel", 4f, stepBack(5f, 0.5f, steps, 0.6f), 0.001f)
+    }
+
+    @Test
+    fun `der Rahmen aus dem Sucher steht direkt hinter Original`() = runBlocking {
+        val b = Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888)
+        val gold = Proposal(Look.GOLD, 0.8f, Format.CLASSIC, 0f, 0f, 1f)
+        val sight = Proposal(Look.AUTO, 1f, Format.CLASSIC, 0.5f, 0f, 2f, find = Suggestion(Frame.FULL, 0f, Motif.OBJECT, name = "Rahmen"))
+        val all = versionsOf(Edit().use(Look.GOLD), listOf(gold to b, sight to b), b) { b }
+        assertEquals(listOf("Auto", "Original", "Rahmen", Look.GOLD.title), all.map { it.title })
+        assertEquals("nur der Ausschnitt aendert sich", Edit().use(Look.GOLD).copy(format = Format.CLASSIC, cropX = 0.5f, cropZoom = 2f), all[2].edit)
     }
 }

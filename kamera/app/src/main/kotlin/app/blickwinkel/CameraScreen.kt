@@ -112,6 +112,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.blickwinkel.composer.Coach
@@ -120,6 +121,7 @@ import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Grid
 import app.blickwinkel.composer.GuideView
 import app.blickwinkel.composer.Hint
+import app.blickwinkel.composer.LightGuard
 import app.blickwinkel.composer.Line
 import app.blickwinkel.composer.Motif
 import app.blickwinkel.composer.Phase
@@ -172,7 +174,12 @@ data class CameraUi(
     /** Nachtfoto bei wenig Licht; null = dieses Handy bietet es nicht an. [gathering]: Es entsteht gerade eins. */
     val night: Boolean? = null,
     val gathering: Boolean = false,
+    /** Gerade angetippte Stelle; null = keine. */
+    val spot: Tapped? = null,
 )
+
+/** Hier wurde scharfgestellt (Anteile des Bilds). [ev]: so viel heller oder dunkler ist es von Hand; null = lässt sich gerade nicht ziehen. */
+data class Tapped(val x: Float, val y: Float, val ev: Float? = 0f)
 
 enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTLINE("Umriss") }
 
@@ -236,6 +243,8 @@ class CameraActions(
     val moves: () -> Unit = {},
     /** Das letzte Foto bearbeiten. */
     val last: () -> Unit = {},
+    /** Die angetippte Stelle heller oder dunkler, in Blenden. */
+    val bright: (Float) -> Unit = {},
 )
 
 private enum class Sheet { NONE, TOOLS, GHOST, PRO, GRID, TIMER, SEARCH }
@@ -324,8 +333,9 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             val leading = ghost == null && (ui.view.phase == Phase.GUIDING || ui.view.phase == Phase.ZOOMING)
             val tip = ui.tip?.takeIf { ghost == null && sheet == Sheet.NONE && !ui.capturing && (leading || ui.view.phase == Phase.READY) }
             val free = maxHeight - w * 4 / 3
-            val below = free >= 44.dp
-            if (tip != null && below) OnPhoto(tip.text, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = (free - 34.dp) / 2))
+            val tall = if (tip == Tip.NIGHT) 48.dp else 34.dp
+            val below = free >= maxOf(44.dp, tall)
+            if (tip != null && below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = (free - tall) / 2))
             Box(Modifier.size(w, w * 4 / 3).clipToBounds().background(Panel)) {
                 preview()
                 if (ui.capturing) {
@@ -338,7 +348,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                         GhostBar(ghost, { sheet = if (sheet == Sheet.GHOST) Sheet.NONE else Sheet.GHOST }, { sheet = Sheet.NONE; actions.ghost(null) }, Modifier.align(Alignment.TopCenter))
                         // Solange noch niemand dasteht, zählt der Ort
                         if (ui.coach == null && sheet == Sheet.NONE) OnPhoto(ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp))
-                    } else if (tip != null && !below) OnPhoto(tip.text, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
+                    } else if (tip != null && !below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
                     ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
@@ -368,6 +378,10 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
         }
         if (ui.count > 0) Text("Tippe, um abzubrechen", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, color = Yellow, textAlign = TextAlign.Center)
         else if (ghost != null && !ui.capturing) PoseHint(ghost, ui.coach)
+        // Solange sucht die App nicht, „kurz still halten“ wäre dann falsch
+        else if (ui.spot?.ev != null && ui.view.phase == Phase.IDLE && !ui.capturing) Text(
+            "Sonne ziehen: heller oder dunkler", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, textAlign = TextAlign.Center,
+        )
         else AnimatedContent(
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
@@ -401,6 +415,17 @@ private fun TopTool(icon: ImageVector, text: String, label: String, on: Boolean,
 @Composable
 internal fun OnPhoto(text: String, modifier: Modifier) =
     Text(text, modifier.background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 7.dp), style = Label, textAlign = TextAlign.Center)
+
+/** Der Rat zum Vorschlag. Beim Nachtfoto ist er gleich der Schalter dafür. */
+@Composable
+private fun Advice(tip: Tip, actions: CameraActions, modifier: Modifier) =
+    if (tip != Tip.NIGHT) OnPhoto(tip.text, modifier)
+    else Box(modifier) {
+        Over({ actions.night(true) }) {
+            Icon(Icons.Rounded.NightsStay, null, tint = Yellow, modifier = Modifier.size(22.dp))
+            Text(tip.text, style = Label, color = Yellow)
+        }
+    }
 
 @Composable
 private fun LastPhoto(image: ImageBitmap?, onClick: () -> Unit) = Column(
@@ -703,6 +728,10 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
     val quiet by animateFloatAsState(if (shown) 0f else 1f, if (shown) tween(900, 2600) else tween(150), label = "linien weg")
     val act by rememberUpdatedState(actions)
     val view by rememberUpdatedState(ui)
+    // Zum Ausblenden muss die Stelle noch einen Moment bekannt sein
+    val spotted = remember { arrayOfNulls<Tapped>(1) }
+    ui.spot?.let { spotted[0] = it }
+    val lit by animateFloatAsState(if (ui.spot != null) 1f else 0f, tween(if (ui.spot != null) 120 else 400), label = "stelle")
 
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
@@ -711,6 +740,8 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                 val start = down.position
                 var end = start
                 val v = view.view
+                // Auf der Sonne angesetzt: heller oder dunkler. Überall sonst bleibt es beim Rahmen
+                val from = view.spot?.takeIf { (sunAt(it, Size(size.width.toFloat(), size.height.toFloat())) - start).getDistance() < 28.dp.toPx() }?.ev
                 // Auf den Rahmen gefasst: verschieben. Sonst zieht der Finger einen neuen auf.
                 val grabbed = v.phase == Phase.GUIDING && v.size < 0.95f &&
                     abs(start.x / size.width * 2 - 1 - v.x) < v.size && abs(start.y / size.height * 2 - 1 - v.y) < v.size
@@ -732,7 +763,7 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                     if (step != Offset.Zero) end = e.position
                     if ((end - start).getDistance() > viewConfiguration.touchSlop) moving = true
                     if (moving && !pinched) {
-                        if (grabbed) act.adjust(step.x * 2 / size.width, step.y * 2 / size.height, 1f) else if (view.ghost == null) own = start to end
+                        if (from != null) act.bright(LightGuard.pull(from, (start.y - end.y) / SUN_STEP.toPx())) else if (grabbed) act.adjust(step.x * 2 / size.width, step.y * 2 / size.height, 1f) else if (view.ghost == null) own = start to end
                         e.consume()
                     }
                     if (!e.pressed) break
@@ -762,6 +793,7 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
                 }
             } else {
                 guide(ui, inside, measurer, dash, sweep)
+                if (lit > 0f) spotted[0]?.let { spot(it, lit) }
             }
         }
         // Bricht bei großer Schrift um, statt dass sich die Knöpfe überdecken
@@ -784,6 +816,38 @@ private fun Overlay(ui: CameraUi, actions: CameraActions) {
             }
         }
     }
+}
+
+/** So weit zieht man für eine Blende. */
+private val SUN_STEP = 44.dp
+
+/** Mitte der Sonne: neben der angetippten Stelle, am rechten Rand links davon, und immer ganz im Bild. */
+private fun Density.sunAt(s: Tapped, size: Size): Offset {
+    val edge = 24.dp.toPx()
+    val aside = 58.dp.toPx()
+    val x = s.x * size.width
+    return Offset(if (x + aside + edge < size.width) x + aside else x - aside, (s.y * size.height - (s.ev ?: 0f) * SUN_STEP.toPx()).coerceIn(edge, size.height - edge))
+}
+
+/** Ring, wo getippt wurde, und daneben die Sonne auf ihrer Bahn. */
+private fun DrawScope.spot(s: Tapped, alpha: Float) {
+    val c = Offset(s.x * size.width, s.y * size.height)
+    fun strokes(draw: (Color, Float) -> Unit) {
+        // Dunkler Saum, damit es auch vor hellem Himmel zu sehen ist
+        draw(Color.Black.copy(alpha = 0.35f * alpha), 4.dp.toPx())
+        draw(Paper.copy(alpha = alpha), 2.dp.toPx())
+    }
+    strokes { color, width -> drawCircle(color, 32.dp.toPx(), c, style = Stroke(width)) }
+    if (s.ev == null) return
+    val sun = sunAt(s, size)
+    val gap = 16.dp.toPx()
+    val top = max(6.dp.toPx(), c.y - LightGuard.MAX_PULL * SUN_STEP.toPx() - gap)
+    val bottom = min(size.height - 6.dp.toPx(), c.y - LightGuard.MIN_EV * SUN_STEP.toPx() + gap)
+    if (sun.y - gap > top) strokes { color, width -> drawLine(color, Offset(sun.x, top), Offset(sun.x, sun.y - gap), width / 2) }
+    if (sun.y + gap < bottom) strokes { color, width -> drawLine(color, Offset(sun.x, sun.y + gap), Offset(sun.x, bottom), width / 2) }
+    drawCircle(Color.Black.copy(alpha = 0.35f * alpha), 14.dp.toPx(), sun)
+    drawCircle(Yellow.copy(alpha = alpha), 5.dp.toPx(), sun)
+    for (i in 0..7) rotate(45f * i, sun) { drawLine(Yellow.copy(alpha = alpha), sun - Offset(0f, 8.dp.toPx()), sun - Offset(0f, 11.dp.toPx()), 2.dp.toPx(), StrokeCap.Round) }
 }
 
 /** Knopf mitten auf dem Sucherbild. */

@@ -1,7 +1,9 @@
 package app.blickwinkel.composer
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Helligkeit eines Kamerabilds: Anteil rein weißer Stellen und mittlere Helligkeit (0..1). */
 data class LightLevel(val blown: Float, val mid: Float) {
@@ -46,6 +48,14 @@ class LightGuard {
         changedAt = nowMs
     }
 
+    /** Von Hand gilt nicht mehr: wieder so streng wie sonst. Was die Aufsicht selbst abgedunkelt hat, bleibt dunkel, bis es heller sein darf. */
+    fun release(nowMs: Long) {
+        ev = if (base < 0f) 0f else min(ev, 0f)
+        base = 0f
+        allowed = BLOWN
+        changedAt = nowMs
+    }
+
     fun isFarTooBright(l: LightLevel) = l.blown > max(HEAVY, allowed)
 
     /** Neues Bild gemessen; liefert die Korrektur, die jetzt gelten soll. */
@@ -59,16 +69,36 @@ class LightGuard {
             else -> ev
         }.coerceIn(min(base, MIN_EV), max(base, 0f))
         if (next != ev) changedAt = nowMs
+        // Von Hand zu hell gezogen: beim erreichbaren Wert bleiben, statt es alle paar Sekunden wieder zu versuchen
+        if (next < ev && base > 0f && allowed == BLOWN_BY_HAND) base = max(next, 0f)
         ev = next
         return ev
     }
 
     companion object {
+        /** Heller oder dunkler ziehen: von [from] aus um [steps] Blenden. Mehr als eine heller nie, sonst brennt der Himmel aus. Nahe null rastet es ein. */
+        fun pull(from: Float, steps: Float): Float = (from + steps).coerceIn(MIN_EV, MAX_PULL).let { if (abs(it) < 0.1f) 0f else it }
+
+        const val MAX_PULL = 1f
         const val BLOWN = 0.04f
         const val BLOWN_BY_HAND = 0.25f
         const val HEAVY = 0.2f
         const val DARK = 0.2f
         const val MIN_EV = -2f
         const val SETTLE_MS = 400L
+    }
+}
+
+/**
+ * ISO und Zeit (Nanosekunden) von Hand. Fehlt einer von beiden, gleicht er aus, was der andere verstellt, damit das Foto so hell bleibt wie mit der
+ * Automatik ([autoIso], [autoTime]). Weiter als [isos] und [times] geht es nicht, dann wird es doch heller oder dunkler.
+ */
+fun balanced(iso: Int?, time: Long?, autoIso: Int, autoTime: Long, isos: ClosedFloatingPointRange<Float>?, times: ClosedFloatingPointRange<Float>?): Pair<Int, Long> {
+    val light = autoTime.toDouble() * autoIso
+    return when {
+        iso != null && time != null -> iso to time
+        iso != null -> iso to (light / max(iso, 1)).toFloat().let { if (times == null) it else it.coerceIn(times) }.toLong()
+        time != null -> (light / max(time, 1L)).toFloat().let { if (isos == null) it else it.coerceIn(isos) }.roundToInt() to time
+        else -> autoIso to autoTime
     }
 }

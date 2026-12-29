@@ -51,8 +51,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
+import app.blickwinkel.composer.BodyFinder
 import app.blickwinkel.composer.Caption
 import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.ModelFiles
+import app.blickwinkel.composer.RgbImage
+import app.blickwinkel.composer.cutOut
+import java.io.FileInputStream
+import java.nio.channels.FileChannel
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -149,6 +155,15 @@ fun CaptionScreen(
 
 private const val MOST_LETTERS = 18
 
+/** Steht jemand im Bild, wird er genau freigestellt: Die Tiefenkarte allein lässt Haare und Finger ausfransen. null = niemand da, oder es klappt nicht. */
+private fun person(context: Context, img: RgbImage): FloatArray? = try {
+    val files = ModelFiles { name -> context.assets.openFd(name).use { fd -> FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) } }
+    if (BodyFinder(files, 4).use { it.find(img) } == null) null else Caption.matte(cutOut(files, img), img.width, img.height)
+} catch (e: Throwable) {
+    // Dann eben nur nach der Tiefe, wie bisher
+    null
+}
+
 /** Schrift hinter dem Motiv des fertigen Fotos. */
 @Composable
 internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layers?, onBack: () -> Unit) {
@@ -171,7 +186,7 @@ internal fun CaptionRoute(uri: Uri, edit: Edit, depth: suspend (Bitmap) -> Layer
                 Toast.makeText(context, "Vorne und hinten ließ sich hier nicht erkennen.", Toast.LENGTH_LONG).show()
                 return@produceState onBack()
             }
-            val c = withContext(Dispatchers.Default) { Caption.of(PhotoStore.rgb(s), layers) }
+            val c = withContext(Dispatchers.Default) { PhotoStore.rgb(s).let { Caption.of(it, layers, person(context, it)) } }
             done = full
             small = s
             value = c

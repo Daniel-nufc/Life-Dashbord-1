@@ -1,10 +1,13 @@
 package app.blickwinkel.composer
 
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GuideTest {
@@ -400,5 +403,51 @@ class GuideTest {
         // Ganz woanders hingeschaut und dort geblieben
         repeat(200) { t += 16; g.update(pose(85f, 0f), t) }
         assertEquals(Phase.IDLE, g.phase)
+    }
+
+    @Test
+    fun `beim Abdruecken gezeigter Rahmen liegt im Foto richtig, auch wenn es weiter aufgenommen ist`() {
+        val g = Guide()
+        g.lock(Frame.centered(0.6f, 0.5f, 0.5f), pose(0f, 0f), 1.1f, 10f, 0)
+        val f = g.sighted(pose(0f, 0f), 1f)!!
+        assertEquals(0.5f + 0.1f / 1.1f, f.centerX, 0.001f)
+        assertEquals(0.5f / 1.1f, f.width, 0.001f)
+        // Die Hand ist seit dem Druecken nach rechts gewandert: Im Foto liegt er dann weiter links
+        assertTrue(g.sighted(pose(4f, 0f), 1f)!!.centerX < f.centerX - 0.03f)
+    }
+
+    @Test
+    fun `der Rahmen passt auch zum aufgerichteten Foto und ist nie leer`() {
+        val f = Frame.centered(0.6f, 0.45f, 0.5f)
+        for (roll in listOf(-20f, -8f, 0f, 3f, 8f)) for (pitch in listOf(-6f, 0f, 6f)) for (format in Format.entries) {
+            val lie = Tilt(roll, pitch, 0.541f, 0.721f, 0.85f)
+            val l = Leveling.of(lie)!!
+            val c = sightedCrop(f, 0, lie, format) ?: if (abs(roll) > 10f) continue else error("$roll $pitch $format")
+            assertTrue(c.frame.left >= -1e-4f && c.frame.top >= -1e-4f && c.frame.right <= 1.0001f && c.frame.bottom <= 1.0001f, "$roll $pitch $format ${c.frame}")
+            for ((u, v) in listOf(c.frame.left to c.frame.top, c.frame.right to c.frame.bottom)) l.source(u, v).let { (x, y) -> assertTrue(x in -1e-3f..1.001f && y in -1e-3f..1.001f) }
+            if (abs(roll) > 10f) continue
+            val (x, y) = l.source(c.frame.centerX, c.frame.centerY)
+            assertEquals(0.6f, x, 0.015f, "$roll $pitch $format")
+            assertEquals(0.45f, y, 0.015f, "$roll $pitch $format")
+            val a = l.source(c.frame.centerX - 0.5f / c.zoom, c.frame.centerY)
+            val b = l.source(c.frame.centerX + 0.5f / c.zoom, c.frame.centerY)
+            assertEquals(0.5f, hypot(b.first - a.first, (b.second - a.second) * 4 / 3), 0.01f, "$roll $pitch $format")
+        }
+    }
+
+    @Test
+    fun `kein Rahmen, der uebersteht, zu klein ist oder fast alles zeigt`() {
+        val flat = Tilt(0f, 0f, 0.541f, 0.721f)
+        fun of(f: Frame, turns: Int = 0) = sightedCrop(f, turns, flat, Format.CLASSIC)
+        assertNull(of(Frame(0.6f, 0.3f, 0.5f, 0.5f)))
+        assertNull(of(Frame(0.8f, 0.3f, 0.5f, 0.5f)))
+        assertNull(of(Frame.centered(0.5f, 0.5f, 0.3f)))
+        assertNull(of(Frame.centered(0.5f, 0.5f, 0.95f)))
+        // Ein Hauch darueber hinaus rueckt nach innen
+        assertEquals(1f, of(Frame(0.51f, 0.3f, 0.5f, 0.5f))!!.frame.right, 0.001f)
+        // Quer gehalten: Was im Sucher oben ist, liegt im Foto an der Seite
+        val side = of(Frame.centered(0.6f, 0.35f, 0.5f), turns = 1)!!.frame
+        assertEquals(0.35f, side.centerX, 0.001f)
+        assertEquals(0.4f, side.centerY, 0.001f)
     }
 }

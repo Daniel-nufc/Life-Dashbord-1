@@ -101,6 +101,11 @@ class Caption(val w: Int, val h: Int, val cover: FloatArray, private val busy: F
             return Caption(w, h, cover, busy, light)
         }
 
+        /** Eine Freistellung (Breite, Höhe, Werte) auf die Größe des Bildes gebracht, passend für [of]. Ein Hauch neben dem Menschen zählt nicht, er machte die Schrift fleckig. */
+        fun matte(cut: Triple<Int, Int, FloatArray>, w: Int, h: Int): FloatArray = cut.let { (cw, ch, m) ->
+            FloatArray(w * h) { ((LensBlur.bilinear(m, cw, ch, (it % w + 0.5f) / w, (it / w + 0.5f) / h, 1, 0) - 0.1f) / 0.8f).coerceIn(0f, 1f) }
+        }
+
         /** Dünnste Stelle in der Verteilung der Nähe, etwas unter dem Motiv. */
         private fun split(near: FloatArray, focus: Float): Float {
             val bins = IntArray(50)

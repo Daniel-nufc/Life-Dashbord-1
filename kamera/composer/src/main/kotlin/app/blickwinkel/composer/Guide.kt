@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -35,6 +36,47 @@ data class GuideView(
     /** Schieflage; NaN, wenn das Handy flach nach unten oder oben zeigt. */
     val rollDegrees: Float = 0f,
 )
+
+/**
+ * Der Rahmen, auf den beim Abdrücken noch gezielt wurde, als Zuschnitt des geraden Fotos. [f]: wo er im Foto liegt, wie es aus der Kamera kommt,
+ * das Handy hochkant gehalten; [turns]: so ist das Foto gedreht gespeichert. [lie]: was beim Geradestellen ausgeglichen wird.
+ * null = er ragt über das Foto hinaus, ist zu klein für ein scharfes Bild oder zeigt ohnehin fast alles.
+ */
+fun sightedCrop(f: Frame, turns: Int, lie: Tilt, format: Format): Fresh.Crop? {
+    if (f.width * format.keepWidth < LEAST_SIGHT) return null
+    val x = f.centerX - 0.5f
+    val y = f.centerY - 0.5f
+    val (cx, cy) = when (turns) { 1 -> y to -x; 2 -> -x to -y; 3 -> -y to x; else -> x to y }.let { (a, b) -> a + 0.5f to b + 0.5f }
+    if (cx !in 0f..1f || cy !in 0f..1f) return null
+    val w = if (turns % 2 == 1) 4 else 3
+    val h = 7 - w
+    // Geradestellen dreht, verschiebt und vergrößert: Stelle und Größe suchen, die im Originalfoto genau auf dem Rahmen landen
+    var u = cx
+    var v = cy
+    var s = f.width
+    Leveling.of(lie)?.let { l ->
+        repeat(30) {
+            val (px, py) = l.source(u, v)
+            u += cx - px
+            v += cy - py
+            val a = l.source(u - s / 2, v)
+            val b = l.source(u + s / 2, v)
+            s *= f.width / hypot(b.first - a.first, (b.second - a.second) * h / w)
+        }
+    }
+    if (!(s < MOST_SIGHT)) return null
+    val cut = format.cut(w, h, 0f, 0f, 1 / s)
+    // Nur ganz wenig darf überstehen, das rückt der Zuschnitt zur Seite. Leer kann er nie sein: Er bleibt immer im geraden Foto
+    fun lies(center: Float, size: Float) = ((2 * center - 1) / (1 - size)).takeIf { (abs(it) - 1) * (1 - size) / 2 <= SPARE * size }?.coerceIn(-1f, 1f)
+    val atX = lies(u, cut.width) ?: return null
+    val atY = lies(v, cut.height) ?: return null
+    return Fresh.Crop(atX, atY, 1 / s, format.cut(w, h, atX, atY, 1 / s))
+}
+
+/** Von 12 Megapixeln bleiben damit noch gut 1000 Punkte in der Breite, so viel zeigt Instagram. */
+private const val LEAST_SIGHT = 0.35f
+private const val MOST_SIGHT = 0.92f
+private const val SPARE = 0.05f
 
 /**
  * Merkt sich die Richtung des Ausschnitts im Raum und führt das Handy dorthin.
@@ -156,13 +198,21 @@ class Guide(var lens: Lens = Lens.DEFAULT) {
 
     /** Derselbe Ausschnitt [frame] in einem anderen Bild; null, wenn er dort nicht ganz drauf ist. */
     fun carry(frame: Frame, r: FloatArray, atZoom: Float, toR: FloatArray, toZoom: Float): Frame? {
-        val w = toWorld(r, ray(frame.centerX * 2 - 1, frame.centerY * 2 - 1, atZoom))
-        val d = FloatArray(3) { toR[it] * w[0] + toR[3 + it] * w[1] + toR[6 + it] * w[2] }
-        if (d[2] > -0.05f) return null
         val k = toZoom / atZoom
-        val x = (-d[0] / d[2] * toZoom / lens.tanX + 1) / 2
-        val y = (d[1] / d[2] * toZoom / lens.tanY + 1) / 2
-        return Frame(x - frame.width * k / 2, y - frame.height * k / 2, frame.width * k, frame.height * k).takeIf { it.left >= 0 && it.top >= 0 && it.right <= 1 && it.bottom <= 1 }
+        return place(toWorld(r, ray(frame.centerX * 2 - 1, frame.centerY * 2 - 1, atZoom)), frame.width * k, frame.height * k, toR, toZoom)
+            ?.takeIf { it.left >= 0 && it.top >= 0 && it.right <= 1 && it.bottom <= 1 }
+    }
+
+    /** Wo der gezeigte Rahmen in einem Bild bei Lage [r] und Zoom [atZoom] liegt, auch wenn er darüber hinausragt; null = hinter dem Handy. */
+    fun sighted(r: FloatArray, atZoom: Float): Frame? = (atZoom / targetZoom).let { place(world, it, it, r, atZoom) }
+
+    /** Ein Ausschnitt um die Richtung [w] in einem Bild bei Lage [r] und Zoom [atZoom]. */
+    private fun place(w: FloatArray, width: Float, height: Float, r: FloatArray, atZoom: Float): Frame? {
+        val d = FloatArray(3) { r[it] * w[0] + r[3 + it] * w[1] + r[6 + it] * w[2] }
+        if (d[2] > -0.05f) return null
+        val x = (-d[0] / d[2] * atZoom / lens.tanX + 1) / 2
+        val y = (d[1] / d[2] * atZoom / lens.tanY + 1) / 2
+        return Frame(x - width / 2, y - height / 2, width, height)
     }
 
     /** [frame] bezieht sich auf das Bild bei Lage [r] und Zoom [atZoom]. */

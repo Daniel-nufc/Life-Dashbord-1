@@ -25,6 +25,7 @@ class InstaTest {
             val p = Composer(m).propose(image(w, h), f)
             // Vier Vorschläge, und Auto ist immer dabei
             assertTrue(Look.AUTO in p.map { it.look })
+            assertTrue(p.single { it.look == Look.AUTO }.cropZoom < 1.3f, "Auto schneidet nie eng zu")
             assertEquals(p.size, p.map { it.look }.distinct().size)
             for (x in p) {
                 assertEquals(f, x.format)
