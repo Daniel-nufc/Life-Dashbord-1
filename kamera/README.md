@@ -683,7 +683,7 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - Ein zweiter Agent hat gegengelesen und 12 Punkte gefunden, darunter: Bildschirm blieb nach einem Blitz-Selfie voll hell. Behoben (dauert ein Import über 30 Sekunden, läuft er allerdings im Hintergrund zu Ende); ein Vorbild mit Wasserzeichen und vier weitere sind raus.
 
 ## Stand
-Version 5.2: Porträt-Posen, siehe oben. Voller Testlauf steht noch aus. Auf dem Handy noch nicht geprüft, vor allem: ob die Ansagen im Selfie flüssig kommen und „Passt“ erreichbar ist.
+Version 5.2: Porträt-Posen, siehe oben. Alle 518 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob die Ansagen im Selfie flüssig kommen und „Passt“ erreichbar ist.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
