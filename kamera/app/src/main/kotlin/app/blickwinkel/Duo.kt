@@ -3,33 +3,30 @@ package app.blickwinkel
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import androidx.compose.ui.graphics.toArgb
+import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Vorbild und eigenes Foto als zwei Abzüge auf einem Bild, zum Teilen. Beide im Format des Fotos, aus dem Vorbild wird dafür die Mitte genommen. */
+/** Vorbild und eigenes Foto als zwei gleich hohe Abzüge auf einem Bild, zum Teilen. Nichts wird abgeschnitten. */
 internal fun duo(model: Bitmap, photo: Bitmap): Bitmap {
-    val h = DUO_HEIGHT
-    // Breiter als hoch würde das Paar sonst zu flach für Instagram
-    val w = (h * (photo.width.toFloat() / photo.height).coerceIn(0.5f, 0.9f)).roundToInt()
-    val edge = h / 40
-    val out = Bitmap.createBitmap(2 * w + 3 * edge, h + 2 * edge, Bitmap.Config.ARGB_8888)
+    val edge = DUO_HEIGHT / 40f
+    val pair = listOf(model, photo).map { it to DUO_HEIGHT * it.width.toFloat() / it.height }
+    val width = pair.sumOf { it.second.toDouble() }.toFloat() + 3 * edge
+    // Flacher zeigt Instagram kein Bild, dann bleibt oben und unten mehr Papier
+    val height = max(DUO_HEIGHT + 2 * edge, width / FLATTEST)
+    val out = Bitmap.createBitmap(width.roundToInt(), height.roundToInt(), Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     c.drawColor(Paper.toArgb())
     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    for ((i, b) in listOf(model, photo).withIndex()) {
-        val left = edge + i * (w + edge).toFloat()
-        c.drawBitmap(b, middle(b.width, b.height, w / h.toFloat()), RectF(left, edge.toFloat(), left + w, edge.toFloat() + h), paint)
+    val top = (height - DUO_HEIGHT) / 2
+    var left = edge
+    for ((b, w) in pair) {
+        c.drawBitmap(b, null, RectF(left, top, left + w, top + DUO_HEIGHT), paint)
+        left += w + edge
     }
     return out
 }
 
-/** Der größte Ausschnitt mit diesem Verhältnis, genau aus der Mitte. */
-private fun middle(width: Int, height: Int, ratio: Float): Rect {
-    val w = minOf(width.toFloat(), height * ratio)
-    val h = w / ratio
-    return Rect(((width - w) / 2).roundToInt(), ((height - h) / 2).roundToInt(), ((width + w) / 2).roundToInt(), ((height + h) / 2).roundToInt())
-}
-
-private const val DUO_HEIGHT = 1440
+private const val DUO_HEIGHT = 1440f
+private const val FLATTEST = 1.9f

@@ -39,10 +39,18 @@ class Template(val id: String, val group: PoseGroup?, val title: String, val tip
     /** Am besten mit der Selfie-Kamera: Man hält das Handy selbst und sieht sich dabei. */
     val selfie get() = near && !mirror
     /** Sind beide Hände im Bild, kann man das Handy nicht selbst halten. */
-    val both get() = selfie && (portrait?.hands?.size ?: 0) > 1
+    val both get() = selfie && ((portrait?.hands?.size ?: 0) > 1 || id == HALF_SEEN)
     /** Weiß die App, wie die Haltung aussehen soll? */
     val known get() = portrait != null || body != null
+    /** Dieselbe Art mit derselben Kamera: Dazwischen kann man wechseln, ohne umzubauen. */
+    fun like(o: Template) = near == o.near && selfie == o.selfie
 }
+
+/** Schlüssel für die gemerkten Vorbilder: ihre Kennungen, durch Leerzeichen getrennt. */
+internal const val MARKED = "gemerkt"
+
+/** „Finger reden mit“: Die zweite Hand ist am Rand angeschnitten. Sie braucht Platz, erkennen lässt sie sich so aber nicht. */
+private const val HALF_SEEN = "p1389"
 
 /** Das Vorbild zum Drüberlegen: ganz, nur die Person oder nur ihr Umriss. */
 class Stencil(val photo: Bitmap, val person: Bitmap?, val outline: Bitmap?)
@@ -57,7 +65,7 @@ object Templates {
         all.filter { it.isNotBlank() }.map { line ->
             val (id, group, title, tip, setup) = line.split('|')
             Template(id, PoseGroup.valueOf(group), title, tip, setup, Body.decode(line.substringAfterLast('|')), Portrait.decode(line.split('|')[5]))
-        }.toList()
+        }.toList().sortedBy { it.group }
     }
 
     private fun folder(context: Context) = File(context.filesDir, FOLDER).apply { mkdirs() }

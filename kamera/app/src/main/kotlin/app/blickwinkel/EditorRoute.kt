@@ -315,6 +315,8 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         value = if (flip) Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, true) else b
     }
 
+    /** Das zuletzt gespeicherte Paar und der Stand dazu. */
+    var paired by remember(uri) { mutableStateOf<Pair<Edit, Uri>?>(null) }
     /** Vorbild und Foto zusammen auf einem Bild. */
     fun both(to: Doing) {
         val m = model ?: return
@@ -323,8 +325,9 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         val e = steps.now
         suspend fun make() = withContext(Dispatchers.Default) { duo(m, Darkroom.open(context, uri, 2000).render(e, border = false)) }
         if (to == Doing.SAVE) Errands.run(context, { doing = null }) {
-            PhotoStore.savePage(context, make(), "Vorbild_${System.currentTimeMillis()}")
-            Errands.SAVED
+            val old = paired?.takeIf { it.first == e }?.second
+            if (old != null && withContext(Dispatchers.IO) { Gallery.where(context, listOf(old)) }[old] == Gallery.Where.GALLERY) Errands.KNOWN
+            else Errands.SAVED.also { paired = e to PhotoStore.savePage(context, make(), "Vorbild_${System.currentTimeMillis()}") }
         } else scope.launch {
             try {
                 Errands.attempt(Errands.NOT_SHARED) { sendPhoto(context, PhotoStore.share(context, make()), "com.instagram.android"); null }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }

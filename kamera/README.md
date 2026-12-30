@@ -682,6 +682,13 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Suche, nebenbei geprüft, nichts geändert:** An 33 benoteten Alltagsszenen mit erkanntem Gesicht erklärt der Platz in Blickrichtung nichts mehr (r = 0,04). Angeschnittene Köpfe stören leicht (r = −0,19), aber der Sieger schneidet nur in 2 von 33 Szenen einen an, und ein Abzug änderte eine einzige Wahl. Im Lauf mit der echten Suche (27 Szenen, 73 Vorschläge) trafen 4 Rahmen ein Gesicht, davon 2 ein echtes. Zu wenig für eine neue Regel.
 - Ein zweiter Agent hat gegengelesen und 12 Punkte gefunden, darunter: Bildschirm blieb nach einem Blitz-Selfie voll hell. Behoben (dauert ein Import über 30 Sekunden, läuft er allerdings im Hintergrund zu Ende); ein Vorbild mit Wasserzeichen und vier weitere sind raus.
 
+### 5.3: Posen am Stück
+- **„Nächste Pose“ im Abzug (`after`):** zurück in die Kamera, das nächste Vorbild liegt schon drüber. Reihenfolge wie auf der Seite „Posen“, nur dieselbe Art mit derselben Kamera (`Template.like`), was es schon als Foto gibt, kommt zuletzt.
+- **„Neben dem Vorbild“ lässt sich speichern und teilen:** Dann heißen die Knöpfe „Beide sichern“ und „Instagram“ und meinen das Paarbild (`Duo.kt`, zwei Abzüge auf Papier, nichts abgeschnitten).
+- **Merken:** lange auf ein Vorbild drücken oder Schalter im Sucher unter „Vorbild“. Gemerkte stehen oben unter „Gemerkt“ (Einstellung `gemerkt`, wandert in die Sicherung mit, beide Listen werden vereinigt).
+- **Haken** auf Vorbildern, zu denen es ein Foto gibt (`Library.posed`). Liegt das Foto im Papierkorb, ist der Haken weg.
+- **Von einem Prüfer gefunden und behoben:** „Nächste Pose“ sprang zwischen Selfie- und hinterer Kamera; „Finger reden mit“ galt als Pose mit einer Hand; der Hinweis zu Licht und Kleidung war bei Posen mit beiden Händen nie zu lesen (steht jetzt unter „Vorbild“); „Allein“ ließ sich mitten im Countdown starten; eine Fernbedienung wartete auch dann 5 Sekunden, wenn „Passt“ schon dastand; „Beide sichern“ legte bei jedem Tipp eine neue Datei an; ein Import über 30 Sekunden tauchte erst später auf.
+
 ## Stand
 Version 5.2: Porträt-Posen, siehe oben. Alle 518 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob die Ansagen im Selfie flüssig kommen und „Passt“ erreichbar ist.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.

@@ -249,9 +249,11 @@ internal fun RevealScreen(
             CircularProgressIndicator(Modifier.size(15.dp), color = Yellow, strokeWidth = 2.dp)
             Text(if (done) "Einen Moment noch …" else "Dein Foto wird entwickelt …", style = Label)
         }
-        if (model != null && done) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Option("Neben dem Vorbild", side) { side = !side }
-            actions.next?.let { Option("Nächste Pose", false) { if (!busy) it() } }
+        if (model != null && done) Tight(1.1f) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Option("Neben dem Vorbild", side) { side = !side }
+                actions.next?.let { Option("Nächste Pose", false) { if (!busy) it() } }
+            }
         }
         else if (taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
     }

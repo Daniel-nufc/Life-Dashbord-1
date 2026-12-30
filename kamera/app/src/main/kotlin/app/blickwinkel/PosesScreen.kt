@@ -101,7 +101,7 @@ fun PosesScreen(
                 val image by produceState<Bitmap?>(null, t.id) { value = photo(t) }
                 Box(
                     Modifier.aspectRatio(3f / 4).background(Panel)
-                        .combinedClickable(onClickLabel = "Über die Kamera legen", onLongClickLabel = if (t.own) "Löschen" else if (t.id in marked) "Nicht mehr merken" else "Merken", onLongClick = { if (t.own) asked = t else onMark(t) }) { onPick(t) }
+                        .combinedClickable(onClickLabel = "Über die Kamera legen", onLongClickLabel = if (t.own && key.isEmpty()) "Löschen" else if (t.id in marked) "Nicht mehr merken" else "Merken", onLongClick = { if (t.own && key.isEmpty()) asked = t else onMark(t) }) { onPick(t) }
                         .semantics { contentDescription = t.title; if (t.id in done) stateDescription = "Schon nachgestellt" },
                     Alignment.BottomStart,
                 ) {

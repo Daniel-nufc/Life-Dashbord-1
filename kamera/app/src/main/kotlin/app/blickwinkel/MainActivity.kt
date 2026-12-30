@@ -68,7 +68,6 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -266,10 +265,10 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var cutting by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf<List<Template>>(emptyList()) }
     val templates = remember { Templates.builtIn(context) }
-    var marked by remember { mutableStateOf(prefs.getString("gemerkt", null)?.split(' ').orEmpty().toSet()) }
+    var marked by remember { mutableStateOf(prefs.getString(MARKED, null)?.split(' ').orEmpty().toSet()) }
     fun mark(id: String) {
         marked = if (id in marked) marked - id else marked + id
-        prefs.edit().putString("gemerkt", marked.joinToString(" ").ifEmpty { null }).apply()
+        prefs.edit().putString(MARKED, marked.joinToString(" ").ifEmpty { null }).apply()
     }
     // Zählt hoch, wenn aus einer anderen App Fotos dazugekommen sind
     var arrivals by remember { mutableIntStateOf(0) }
@@ -304,7 +303,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     fun press() {
         if (counting != null) return stopCounting()
         // Sind beide Hände auf dem Vorbild, lehnt das Handy irgendwo, und man muss erst hinkommen
-        val wait = if (timer == 0 && engine.front && engine.template?.both == true) BOTH_SECONDS else timer
+        // (steht man schon richtig, kommt der Druck von einer Fernbedienung)
+        val wait = if (timer == 0 && engine.front && engine.template?.both == true && engine.match?.ready != true) BOTH_SECONDS else timer
         if (wait == 0 || engine.capturing) return take()
         engine.hold(true)
         counting = scope.launch {
@@ -401,7 +401,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 for (uri in uris) try {
                     // Antwortet die andere App nicht, darf das Hereinholen nicht für immer klemmen
                     val load = scope.async(Dispatchers.IO) { runCatching { Templates.add(context, uri, engine.files) } }
-                    val t = withTimeoutOrNull(30_000) { load.await() }?.getOrThrow() ?: error("keine Antwort")
+                    val t = withTimeoutOrNull(30_000) { load.await() }?.getOrThrow() ?: run {
+                        // Kommt es doch noch an, soll es auch zu sehen sein
+                        scope.launch { load.join(); own = withContext(Dispatchers.IO) { Templates.own(context) } }
+                        error("keine Antwort")
+                    }
                     own = withContext(Dispatchers.IO) { Templates.own(context) }
                     if (uris.size == 1) useTemplate(t)
                 } catch (e: Throwable) { // auch ein zu großes Bild
@@ -410,8 +414,6 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 }
                 if (failed > 0) Toast.makeText(context, if (uris.size == 1) "Das Bild ließ sich nicht öffnen." else "Nicht alle Bilder ließen sich öffnen.", Toast.LENGTH_LONG).show()
             } finally {
-                // Was zu lange brauchte, kann trotzdem noch angekommen sein
-                own = withContext(NonCancellable + Dispatchers.IO) { Templates.own(context) }
                 cutting = false
             }
         }
@@ -509,7 +511,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         }
         // Gleich weiter mit der nächsten Pose derselben Art, am liebsten einer, die noch fehlt
         val now = engine.template?.takeIf { opened.fresh && place == Place.CAMERA }
-        val following = remember(opened, own) { now?.let { t -> after(t, own + templates.filter { it.near == t.near }, Library.posed(context)) } }
+        val following by produceState<Template?>(null, opened, own) { value = now?.let { t -> after(t, (own + templates).filter(t::like), Library.posed(context)) } }
         ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), { photo, format -> engine.propose(photo, format, opened.uri) }, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück", following?.let { t -> { close(); useTemplate(t) } }, onBack = ::close)
         return
     }
@@ -667,17 +669,19 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     if (place == Place.POSES) {
         BackHandler { go(Place.CAMERA) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12), ::addTemplates)
+        val done by produceState(emptySet<String>()) { value = Library.posed(context) }
         PosesScreen(
             templates, own, ::sample, cutting,
             onPick = ::useTemplate,
             onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onDelete = { t ->
                 if (engine.template?.id == t.id) changeGhost(null)
+                if (t.id in marked) mark(t.id)
                 scope.launch { own = withContext(Dispatchers.IO) { Templates.remove(context, t); Templates.own(context) } }
             },
             onMotion = { place = Place.CAMERA; changeGhost(null); engine.startMotion() },
             go = ::go,
-            marked = marked, done = remember(open) { Library.posed(context) }, onMark = { mark(it.id) },
+            marked = marked, done = done, onMark = { mark(it.id) },
         )
         return
     }

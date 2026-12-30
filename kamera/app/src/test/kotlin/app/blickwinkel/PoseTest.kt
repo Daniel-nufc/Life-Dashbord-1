@@ -134,7 +134,13 @@ class PoseTest {
         assertNull(after(all[0], all.take(1), emptySet()))
         val uri = android.net.Uri.parse("content://x/8")
         Library.saveTemplate(rule.activity, uri, all[5].id, false)
-        assertTrue(all[5].id in Library.posed(rule.activity))
+        // Zum Foto gehoert auch, dass es noch da ist
+        assertFalse(all[5].id in runBlocking { Library.posed(rule.activity) })
+        // Eine Reihe bleibt bei derselben Kamera
+        val row = all.filter(all[0]::like)
+        assertTrue(row.none { it.mirror } && row.size >= 35)
+        assertEquals(listOf(PoseGroup.HAND, PoseGroup.CLOSE, PoseGroup.HAT, PoseGroup.SIDE), row.map { it.group }.distinct())
+        assertTrue(all.single { it.id == "p1389" }.both)
     }
 
     @Test

@@ -442,7 +442,7 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
                 else LastPhoto(ui.thumbnail) { if (!ui.gathering) actions.last() }
             }
             Shutter(if (ghost != null) ui.coach?.ready == true else ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
-            Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null && !ghost.mirror) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
+            Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null && !ghost.mirror) SoloButton(!ui.capturing && ui.count == 0, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
         }
         // Beim Nachtfoto würde die Aufnahme sonst abbrechen
         NavBar(Place.CAMERA) { if (!ui.gathering) actions.go(it) }
@@ -626,7 +626,7 @@ private fun PoseButton(g: Ghost, on: Boolean, onClick: () -> Unit) = Column(
 
 @Composable
 private fun GhostSheet(g: Ghost, poses: List<Template>, marked: Boolean, actions: CameraActions, onDone: () -> Unit, modifier: Modifier) = SheetBox(g.title, onDone, modifier) {
-    if (g.tip.isNotEmpty()) Text(g.tip, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = Small)
+    if (g.tip.isNotEmpty()) Text(g.tip + "\n" + g.setup, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = Small)
     if (poses.isNotEmpty()) LazyRow(
         Modifier.fillMaxWidth().padding(bottom = 10.dp), rememberLazyListState((poses.indexOfFirst { it.id == g.id } - 1).coerceAtLeast(0)), PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

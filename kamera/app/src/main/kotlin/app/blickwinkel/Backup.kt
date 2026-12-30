@@ -115,6 +115,9 @@ object Backup {
         add("library", Library.moved(library) { u -> numbers.of(u)?.takeIf { it !in here } })
         add("tilt", tilts.mapNotNull { (k, v) -> numbers.of(k)?.let { it to v } }.toMap())
         for (s in listOf("likes", "camera")) add(s, values(s) - FLAIR)
+        // Gemerkte Vorbilder von hier und von dort zusammen
+        val kept = listOf(prefs(context, "camera").getString(MARKED, null), values("camera")[MARKED] as? String).flatMap { it?.split(' ').orEmpty() }.distinct()
+        if (kept.isNotEmpty()) prefs(context, "camera").edit().putString(MARKED, kept.joinToString(" ")).apply()
         // Was man sich hier schon ausgesucht hat, soll das Gelernte von früher nicht verdrängen
         (values("likes")[FLAIR] as? String)?.let { Likes.join(context, Flair.of(it)) }
         val lines = folder.resolve(TREASURES).takeIf { it.exists() }?.readLines()?.drop(1).orEmpty().filter { Treasures.uriOf(it) !in skip }
