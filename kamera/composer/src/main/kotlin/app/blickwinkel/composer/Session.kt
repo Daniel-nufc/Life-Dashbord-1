@@ -35,9 +35,9 @@ interface Director {
 
 /**
  * Regie, wenn das Handy irgendwo steht und niemand abdrückt: wartet auf die Person, sagt ihr laut, was sie ändern soll,
- * zählt herunter und macht mehrere Runden mit kleinen Abwandlungen. Gestartet wird immer von Hand.
+ * zählt herunter und macht mehrere Runden mit kleinen Abwandlungen. Gestartet wird immer von Hand. [near]: Porträt, eine Armlänge weg.
  */
-class Session(private val tip: String, private val away: Boolean, override val rounds: Int = ROUNDS) : Director {
+class Session(private val tip: String, private val away: Boolean, private val near: Boolean = false, override val rounds: Int = ROUNDS) : Director {
     enum class Phase { ENTER, POSE, COUNT, SHOOT, DONE }
 
     var phase = Phase.ENTER
@@ -59,7 +59,7 @@ class Session(private val tip: String, private val away: Boolean, override val r
         since = now
         saidAt = now
         seenAt = now
-        return Act.Say("Stell das Handy fest hin und geh ins Bild.")
+        return Act.Say(if (near) "Lehn das Handy an und schau rein." else "Stell das Handy fest hin und geh ins Bild.")
     }
 
     override fun update(now: Long, coach: Coach?, speaking: Boolean, seen: Boolean): Act? {
@@ -122,7 +122,7 @@ class Session(private val tip: String, private val away: Boolean, override val r
             return Act.Done
         }
         enter(Phase.POSE, now)
-        return say(VARY[if (away) 1 else 0][(round - 1) % VARY[0].size], now)
+        return say(VARY[if (near) 2 else if (away) 1 else 0][(round - 1) % VARY[0].size], now)
     }
 
     private fun enter(p: Phase, now: Long) {
@@ -149,6 +149,7 @@ class Session(private val tip: String, private val away: Boolean, override val r
         private val VARY = listOf(
             listOf("Stark. Jetzt schau an der Kamera vorbei.", "Einmal ausatmen, Schultern locker. Und ein kleines Lächeln."),
             listOf("Stark. Jetzt dreh den Kopf ein bisschen zur Seite.", "Und jetzt einen kleinen Schritt, ganz langsam."),
+            listOf("Stark. Jetzt schau knapp am Handy vorbei.", "Kinn ein kleines Stück runter, Blick in die Kamera."),
         )
     }
 }

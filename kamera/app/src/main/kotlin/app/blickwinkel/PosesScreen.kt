@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +75,7 @@ fun PosesScreen(
     // Neue Gruppe: wieder von oben, sonst bleibt die Liste an der alten Überschrift hängen
     LaunchedEffect(group) { grid.scrollToItem(0) }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        PageHead("Posen") { WordButton(Icons.Rounded.AddPhotoAlternate, "Eigenes Vorbild", onClick = onImport) }
+        PageHead("Posen")
         OptionRow(Modifier.padding(bottom = 8.dp)) {
             Option("Alle", group == null) { group = null }
             PoseGroup.entries.forEach { g -> Option(g.title, g == group) { group = g } }
@@ -101,21 +103,27 @@ fun PosesScreen(
                 }
             }
             if (group == null) {
-                item("allein", { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(Panel, Corner).padding(14.dp)) {
-                        Text("Niemand da, der dich fotografiert?", style = Heading)
-                        Text("Stell das Handy hin. Ich sage an, was du machst, drücke ab und suche die besten Bilder raus.", Modifier.padding(top = 4.dp))
-                        ActionButton("Shooting starten", Modifier.fillMaxWidth().padding(top = 12.dp), strong = true, onClick = onMotion)
-                        Text("Oder tippe unten auf eine Pose und dann auf „Allein“.", Modifier.padding(top = 10.dp), style = Small)
+                head("eigene", if (own.isEmpty()) "Ein Bild gesehen, das du so auch willst?" else "Deine Vorbilder", "Teile es aus Pinterest oder der Galerie mit Blickwinkel, oder tippe aufs Plus." + if (own.isEmpty()) "" else " Zum Löschen lange drücken.")
+                item("neu") {
+                    Box(Modifier.aspectRatio(3f / 4).background(Panel).clickable(!busy, onClickLabel = "Bild aussuchen", onClick = onImport).semantics { contentDescription = "Eigenes Vorbild" }, Alignment.Center) {
+                        if (busy) CircularProgressIndicator(color = Yellow)
+                        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, null, tint = Yellow, modifier = Modifier.size(34.dp))
+                            Text("Eigenes Bild", Modifier.padding(top = 6.dp), style = Small, color = Paper)
+                        }
                     }
                 }
-                if (own.isNotEmpty() || busy) {
-                    head("eigene", "Deine Vorbilder", "Zum Löschen lange drücken")
-                    if (busy) item("neu") { Box(Modifier.aspectRatio(3f / 4).background(Panel), Alignment.Center) { CircularProgressIndicator(color = Yellow) } }
-                    tiles(own)
-                } else head("eigene", "Was auf Instagram gesehen?", "Mach ein Bildschirmfoto und teile es mit Blickwinkel, oder hol es oben über „Eigenes Vorbild“ herein.")
+                tiles(own)
             }
             PoseGroup.entries.filter { group == null || it == group }.forEach { g ->
+                // Hinter den Porträts kommen die Posen für den ganzen Körper
+                if (group == null && g == PoseGroup.entries.first { !it.near }) item("allein", { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp).fillMaxWidth().background(Panel, Corner).padding(14.dp)) {
+                        Text("Der ganze Körper, ohne Fotograf", style = Heading)
+                        Text("Stell das Handy hin. Ich sage an, was du machst, drücke ab und suche die besten Bilder raus.", Modifier.padding(top = 4.dp))
+                        ActionButton("Shooting starten", Modifier.fillMaxWidth().padding(top = 12.dp), onClick = onMotion)
+                    }
+                }
                 // Ist nur eine Gruppe gewählt, steht ihr Name schon oben
                 if (group == null) head(g.name, g.title)
                 tiles(all.filter { it.group == g })

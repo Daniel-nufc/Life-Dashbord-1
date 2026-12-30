@@ -84,6 +84,8 @@ import app.blickwinkel.composer.Palette
 import app.blickwinkel.composer.Patch
 import app.blickwinkel.composer.PeopleFinder
 import app.blickwinkel.composer.Phase
+import app.blickwinkel.composer.Portrait
+import app.blickwinkel.composer.PortraitFinder
 import app.blickwinkel.composer.Proposal
 import app.blickwinkel.composer.RgbImage
 import app.blickwinkel.composer.Seen
@@ -222,6 +224,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         private set
     var flash by mutableStateOf(false)
         private set
+    /** Der Bildschirm leuchtet gerade weiß und hell: der Blitz der Selfie-Kamera. */
+    var glow by mutableStateOf(false)
+        private set
     var capturing by mutableStateOf(false)
         private set
     /** Standbild vom Moment des Auslösens, bis das Foto fertig ist. */
@@ -291,10 +296,18 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var picks by mutableStateOf<List<SoloShot>?>(null)
         private set
 
+    /** Womit verglichen wird: aus der Nähe Gesicht und Hände, sonst der ganze Körper. */
+    private class Target(val body: Body?, val face: Portrait?, val away: Boolean, val mirror: Boolean)
+
+    private fun Template.target(flip: Boolean) = if (!known) null else Target(
+        body?.let { if (flip) it.mirrored() else it }, portrait?.let { if (flip) it.mirrored() else it }, away, mirror,
+    )
+
     @Volatile
-    private var target: Body? = null
+    private var target: Target? = null
     private var trackedAt = 0L
     private var finder: BodyFinder? = null
+    private var faceFinder: PortraitFinder? = null
     private var reader: FaceReader? = null
     private val looking = Mutex()
     private var closed = false
@@ -705,6 +718,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     fun flipCamera(): Boolean {
         if (capturing || session != null) return false
         front = !front
+        flash = false
         pro = Pro()
         zoomTo(home)
         // Bis die neue Kamera läuft, sucht und fotografiert die alte nicht mehr
@@ -874,11 +888,17 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     /** Vergleicht die Person im Bild mit dem Vorbild. */
-    private fun track(proxy: ImageProxy, want: Body) {
+    private fun track(proxy: ImageProxy, want: Target) {
         val mirrored = front
-        val img = proxy.use { it.toRgb(mirrored, 3) }
-        val body = try {
-            (finder ?: BodyFinder(files).also { finder = it }).track(img)
+        val alone = session != null
+        val c = try {
+            if (want.face != null) {
+                val me = proxy.use { it.toRgb(mirrored, 2) }.let { (faceFinder ?: PortraitFinder(files).also { finder -> faceFinder = finder }).track(it) }
+                me?.let { coach(want.face, it, mirrored || want.mirror, held = !alone) }
+            } else {
+                val me = proxy.use { it.toRgb(mirrored, 3) }.let { (finder ?: BodyFinder(files).also { finder -> this.finder = finder }).track(it) }
+                me?.let { coach(want.body!!, it, want.away, mirrored || want.mirror, alone) }
+            }
         } catch (e: Throwable) {
             log("Haltung", e)
             target = null
@@ -890,7 +910,6 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
         scope.launch(Dispatchers.Main) {
             if (target !== want) return@launch
-            val c = body?.let { coach(want, it, template?.away == true, mirrored, session != null) }
             match = c
             val s = session ?: return@launch
             s.update(SystemClock.uptimeMillis(), c, voice?.speaking == true)?.let(::perform)
@@ -921,7 +940,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         stopSolo()
         template = t
         flipped = flip
-        target = t?.body?.let { if (flip) it.mirrored() else it }
+        target = t?.target(flip)
         match = null
         searchId++
         guide.forget()
@@ -939,7 +958,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             return
         }
         moved = false
-        begin { Session(t.tip, t.away) }
+        begin { Session(t.tip, t.away, t.near) }
     }
 
     /** Die letzte Sitzung war „Shooting“; „Noch mal“ beginnt sie gleich wieder. */
@@ -1165,10 +1184,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private suspend fun compare(all: List<Take>): List<SoloShot> = withContext(Dispatchers.Default) {
         val model = all.first().template?.let { Templates.find(context, it) }
-        val want = model?.body?.let { if (all.first().flip) it.mirrored() else it }
+        val want = model?.target(all.first().flip)
         val images = all.mapNotNull { t -> runCatching { t to PhotoStore.load(t.file, PICK_SIDE) }.getOrNull() }
         val match = try {
-            BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> if (want == null) 1f else coach(want, me, model.away, t.front, true).match } ?: 0f } }
+            if (want?.face != null) PortraitFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> coach(want.face, me, t.front || want.mirror, false).match } ?: 0f } }
+            else BodyFinder(files, 4).use { f -> images.map { (t, b) -> f.find(PhotoStore.rgb(b))?.let { me -> if (want == null) 1f else coach(want.body!!, me, want.away, t.front || want.mirror, true).match } ?: 0f } }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             log("Auswahl", e)
@@ -1186,7 +1206,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val moving = want == null && images.any { it.first.round > 0 }
         val picks = if (moving) order.distinctBy { images[it].first.round }.take(MOTION_PICKS) else order.take(1)
         (if (moving) varied(order, images.map { it.first.round }) else order).map { i ->
-            images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }, t.template, t.flip, t.format, i in picks) }
+            images[i].let { (t, b) -> SoloShot(t.file, b, t.pose?.takeIf { model?.near != true }?.let { Tilt.of(it, guide.lens, t.zoom, t.turns) }, t.template, t.flip, t.format, i in picks) }
         }
     }
 
@@ -1220,9 +1240,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val model = Templates.photo(context, t) ?: return@withContext null
             val img = PhotoStore.rgb(photo)
             val upright = kotlin.math.abs(photo.width / photo.height.toFloat() - Format.CLASSIC.ratio) < 0.03f
-            val want = t.body?.let { if (flip) it.mirrored() else it }
-            val me = if (upright && want != null) BodyFinder(files, 4).use { it.find(img) } else null
-            val (x, y, zoom) = if (want != null && me != null) align(want, me) else Triple(0f, 0f, 1f)
+            val want = if (upright) t.target(flip) else null
+            val (x, y, zoom) = when {
+                want?.face != null -> PortraitFinder(files, 4).use { it.find(img) }?.let { align(want.face, it) }
+                want != null -> BodyFinder(files, 4).use { it.find(img) }?.let { align(want.body!!, it) }
+                else -> null
+            } ?: Triple(0f, 0f, 1f)
             Proposal(Look.AUTO, Edit.OWN_AMOUNT, Format.CLASSIC, x, y, zoom, model = true, palette = Palette.of(PhotoStore.rgb(model)))
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
@@ -1784,7 +1807,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     fun toggleFlash() {
         flash = !flash
-        capture?.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        capture?.flashMode = if (flash && !front) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
     }
 
     /** Auf eine Stelle getippt: dort scharf und dort richtig hell. */
@@ -1950,18 +1973,21 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val r = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
         val turns = turnTo(cap, r)
         val shot = ++shotId
-        val dark = night == true && still && !(flash && !front) && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
+        val dark = night == true && still && !flash && !pro.raw && !pro.manual && pro.ev == null && nightly(autoIso, autoTime) && nightReach[front]?.let { reaches(it, zoom) } != false
         gathering = dark
+        // Nah am Vorbild ist das Handy mit Absicht so geneigt: nichts gerade rücken, das Gesicht soll liegen wie dort
+        val posed = template?.near == true
         /** Das Foto liegt in der Galerie. Was danach noch hakt, ist kein misslungenes Foto mehr. */
         var landed = false
         val tapped = spot
         // Selbst angetippt geht vor. Sonst füllt der Vorschlag am Ziel das Bild, dann liegt das Motiv genau hier
         val sharp = tapped?.let { it.x to it.y } ?: heart?.takeIf { view.phase == Phase.READY }
         // Fürs Geraderücken ein kleines Stück weiter aufnehmen, als der Sucher zeigt. Dann geht dabei nichts verloren
-        val wider = if (dark || moving()) zoom else r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { stepBack(zoom, it.cost, steps, zoomRange.start) } ?: zoom
+        val wider = if (dark || moving() || posed) zoom else r?.let { Tilt.of(it, guide.lens, zoom, turns) }?.let { stepBack(zoom, it.cost, steps, zoomRange.start) } ?: zoom
         fun finish() {
             if (shot != shotId) return
             if (wider != zoom) camera?.cameraControl?.setZoomRatio(zoom)
+            glow = false
             capturing = false
             gathering = false
         }
@@ -1969,6 +1995,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             delay(if (dark) SHOT_TIMEOUT_MS + NIGHT_MS else SHOT_TIMEOUT_MS)
             if (shot != shotId || !capturing || landed) return@launch
             shotId++
+            glow = false
             capturing = false
             gathering = false
             restart()
@@ -1993,7 +2020,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
 
         suspend fun done(uri: Uri, pose: FloatArray?) {
-            fun lie(p: FloatArray?) = p?.let { Tilt.of(it, lens, wider, turns) }
+            fun lie(p: FloatArray?) = p?.takeIf { !posed }?.let { Tilt.of(it, lens, wider, turns) }
             // Wo der Rahmen im aufgenommenen Bild liegt, auch wenn die Hand seit dem Drücken gewandert ist
             val aimed = if (aiming && shot == shotId) (pose ?: r)?.let { guide.sighted(it, wider) } else null
             // Solange das Bild noch im Sucher steht, richtet es die App schon auf
@@ -2020,6 +2047,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             message = if (context.filesDir.usableSpace < LITTLE_SPACE) FULL else "Das Foto hat nicht geklappt. Drück noch mal ab."
         }
         scope.launch(Dispatchers.Main) {
+            if (front && flash) {
+                // Kurz vorher an, damit sich die Belichtung darauf einstellt. Danach ist der Hinweis auf zu wenig Licht nicht mehr wahr
+                glow = true
+                delay(GLOW_MS)
+            }
             settleLight()
             if (wider != zoom) {
                 camera?.cameraControl?.setZoomRatio(wider)
@@ -2225,6 +2257,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         worker.execute {
             finder?.close()
             finder = null
+            faceFinder?.close()
+            faceFinder = null
             // Nicht mitten in einer Auswertung wegnehmen
             runBlocking {
                 looking.withLock {
@@ -2321,6 +2355,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
         /** Abstand zwischen zwei Blicken auf die Haltung. */
         const val TRACK_MS = 140L
+        const val GLOW_MS = 450L
 
         /** So viele verschiedene Bilder sind nach „Shooting“ schon gewählt. */
         const val MOTION_PICKS = 4

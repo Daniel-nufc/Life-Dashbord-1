@@ -27,13 +27,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -41,6 +42,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -65,6 +69,8 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -74,6 +80,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -92,6 +99,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -102,8 +110,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -162,6 +170,10 @@ data class CameraUi(
     val grid: Grid = Grid.GOLDEN,
     /** Vorbild, das durchscheinend über der Kamera liegt. */
     val ghost: Ghost? = null,
+    /** Vorbilder, zu denen man von hier aus wechseln kann. */
+    val poses: List<Template> = emptyList(),
+    /** Der Bildschirm leuchtet: Blitz für Selfies. */
+    val glow: Boolean = false,
     val coach: Coach? = null,
     val solo: SoloView? = null,
     /** Selbstauslöser in Sekunden, 0 = aus, und wie viele davon noch fehlen; 0 = läuft nicht. */
@@ -187,6 +199,8 @@ enum class GhostStyle(val title: String) { PHOTO("Foto"), PERSON("Person"), OUTL
 data class Ghost(
     val title: String, val setup: String, val photo: ImageBitmap, val person: ImageBitmap?, val outline: ImageBitmap?,
     val style: GhostStyle = GhostStyle.PERSON, val strength: Float = 0.5f, val flip: Boolean = false,
+    /** Porträt: nur Gesicht und Hände. */
+    val near: Boolean = false, val id: String = "", val tip: String = "",
 ) {
     val shown get() = if (person == null || outline == null) GhostStyle.PHOTO else style
     val image get() = when (shown) { GhostStyle.PHOTO -> photo; GhostStyle.PERSON -> person!!; GhostStyle.OUTLINE -> outline!! }
@@ -232,6 +246,9 @@ class CameraActions(
     val go: (Place) -> Unit = {},
     /** Vorbild anders zeigen; null = weglegen. */
     val ghost: (Ghost?) -> Unit = {},
+    /** Zu einem anderen Vorbild wechseln, und dessen kleines Bild. */
+    val pose: (Template) -> Unit = {},
+    val sample: suspend (Template) -> android.graphics.Bitmap? = { null },
     /** Sitzung ohne Helfer starten oder abbrechen. */
     val solo: () -> Unit = {},
     val motion: () -> Unit = {},
@@ -305,7 +322,16 @@ fun motifText(m: Motif?) = when (m) {
 }
 
 @Composable
-fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () -> Unit) {
+fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) {
+    Viewfinder(ui, actions, camera)
+    // Warmes Weiß schmeichelt der Haut mehr als kaltes
+    if (ui.glow) Box(Modifier.fillMaxSize().background(GLOW))
+}
+
+private val GLOW = Color(0xFFFFF3E4)
+
+@Composable
+private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable () -> Unit) {
     // Zieht beim Wechsel zu „Allein“ mit um; sonst würde die Kamera neu starten
     val latest by rememberUpdatedState(camera)
     val preview = remember { movableContentOf { latest() } }
@@ -320,7 +346,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
             val m = Modifier.weight(1f)
-            TopTool(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (ui.flash) "Blitz an" else "Blitz aus", "Blitz", ui.flash, m, !ui.front, actions.flash)
+            TopTool(if (ui.flash) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (ui.flash) "Blitz an" else "Blitz aus", if (ui.front) "Blitz vom Bildschirm" else "Blitz", ui.flash, m, onClick = actions.flash)
             TopTool(Icons.Rounded.AspectRatio, ui.format.title, "Format", ui.format != Format.CLASSIC, m) { actions.format(Format.entries[(ui.format.ordinal + 1) % Format.entries.size]) }
             TopTool(Icons.Rounded.Cameraswitch, "Selfie", "Selfie-Kamera", ui.front, m, onClick = actions.flipCamera)
             val used = sheet != Sheet.NONE || ui.pro != Pro() || ui.tour != null || ui.timer > 0
@@ -331,6 +357,8 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             val w = minOf(maxWidth, maxHeight * 3 / 4)
             // Auf dem Weg zum Rahmen bleibt das Bild frei: keine Zoomleiste, und der Tipp steht darunter, wenn dort Platz ist
             val leading = ghost == null && (ui.view.phase == Phase.GUIDING || ui.view.phase == Phase.ZOOMING)
+            // Am ausgestreckten Arm wird nicht gezoomt, und das Vorbild bleibt frei
+            val zoomable = !(ghost?.near == true && ui.front)
             val tip = ui.tip?.takeIf { ghost == null && sheet == Sheet.NONE && !ui.capturing && (leading || ui.view.phase == Phase.READY) }
             val free = maxHeight - w * 4 / 3
             val tall = if (tip == Tip.NIGHT) 48.dp else 34.dp
@@ -345,16 +373,17 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
                     if (ghost != null) GhostImage(ghost)
                     Overlay(ui, actions)
                     if (ghost != null) {
-                        GhostBar(ghost, { sheet = if (sheet == Sheet.GHOST) Sheet.NONE else Sheet.GHOST }, { sheet = Sheet.NONE; actions.ghost(null) }, Modifier.align(Alignment.TopCenter))
-                        // Solange noch niemand dasteht, zählt der Ort
-                        if (ui.coach == null && sheet == Sheet.NONE) OnPhoto(ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp))
+                        // Oben, nah an der Linse: Wer es liest, schaut trotzdem in die Kamera
+                        PoseHint(ghost, ui.coach, Modifier.align(Alignment.TopCenter))
+                        // Solange noch niemand da ist, zählt der Ort
+                        if (ui.coach == null && sheet == Sheet.NONE) OnPhoto(ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (zoomable) 68.dp else 12.dp))
                     } else if (tip != null && !below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
                     ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
-                        Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
+                        Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading && zoomable, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
                         Sheet.TOOLS -> ToolSheet(ui, actions, bottom, { sheet = it })
-                        Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, actions.ghost, { sheet = Sheet.NONE }, bottom)
+                        Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, ui.poses, actions, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
                         Sheet.GRID -> SheetBox("Hilfslinien", { sheet = Sheet.NONE }, bottom) {
                             OptionRow { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == ui.grid) { actions.grid(g) } } }
@@ -377,7 +406,7 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             }
         }
         if (ui.count > 0) Text("Tippe, um abzubrechen", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, color = Yellow, textAlign = TextAlign.Center)
-        else if (ghost != null && !ui.capturing) PoseHint(ghost, ui.coach)
+        else if (ghost != null) GhostBar(ghost, { actions.ghost(it) }) { sheet = Sheet.NONE; actions.ghost(null) }
         // Solange sucht die App nicht, „kurz still halten“ wäre dann falsch
         else if (ui.spot?.ev != null && ui.view.phase == Phase.IDLE && !ui.capturing) Text(
             "Sonne ziehen: heller oder dunkler", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, textAlign = TextAlign.Center,
@@ -392,7 +421,10 @@ fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () ->
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), Alignment.Center) { LastPhoto(ui.thumbnail) { if (!ui.gathering) actions.last() } }
+            Box(Modifier.weight(1f), Alignment.Center) {
+                if (ghost != null) PoseButton(ghost, sheet == Sheet.GHOST) { sheet = if (sheet == Sheet.GHOST) Sheet.NONE else Sheet.GHOST }
+                else LastPhoto(ui.thumbnail) { if (!ui.gathering) actions.last() }
+            }
             Shutter(if (ghost != null) ui.coach?.ready == true else ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
             Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
         }
@@ -552,44 +584,59 @@ internal fun OptionRow(modifier: Modifier = Modifier, content: @Composable () ->
 @Composable
 private fun GhostImage(g: Ghost) = Image(
     g.image, null, Modifier.fillMaxSize().graphicsLayer {
-        alpha = if (g.shown == GhostStyle.OUTLINE) 0.4f + 0.6f * g.strength else g.strength
+        alpha = if (g.shown == GhostStyle.OUTLINE) (1.7f * g.strength).coerceAtMost(1f) else g.strength
         scaleX = if (g.flip) -1f else 1f
     },
     contentScale = ContentScale.FillBounds,
 )
 
+/** Direkt unter dem Bild: wie stark das Vorbild durchscheint, mit dem Daumen zu erreichen. */
 @Composable
-private fun GhostBar(g: Ghost, adjust: () -> Unit, close: () -> Unit, modifier: Modifier) = Row(
-    modifier.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
-) {
-    Text(g.title, Modifier.weight(1f), style = Label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    QuietButton("Anpassen", color = Yellow, onClick = adjust)
+private fun GhostBar(g: Ghost, onGhost: (Ghost) -> Unit, close: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    IconButton(Icons.Rounded.VisibilityOff, "Vorbild ausblenden") { onGhost(g.copy(strength = 0f)) }
+    Scale(g.strength, { onGhost(g.copy(strength = it)) }, "Deckkraft", Modifier.weight(1f))
+    IconButton(Icons.Rounded.Visibility, "Vorbild ganz zeigen") { onGhost(g.copy(strength = 1f)) }
     IconButton(Icons.Rounded.Close, "Vorbild weglegen", onClick = close)
 }
 
+/** Das Vorbild als kleines Bild neben dem Auslöser. Antippen: ein anderes nehmen oder es anders zeigen. */
 @Composable
-private fun GhostSheet(g: Ghost, onGhost: (Ghost?) -> Unit, onDone: () -> Unit, modifier: Modifier) = SheetBox("Vorbild", onDone, modifier) {
-    OptionRow {
-        GhostStyle.entries.filter { it == GhostStyle.PHOTO || g.person != null }.forEach { m -> Option(m.title, m == g.shown) { onGhost(g.copy(style = m)) } }
-        Switch("Spiegeln", g.flip) { onGhost(g.copy(flip = !g.flip)) }
+private fun PoseButton(g: Ghost, on: Boolean, onClick: () -> Unit) = Column(
+    Modifier.width(88.dp).clip(Corner).clickable(onClickLabel = "Vorbild wechseln oder anpassen", onClick = onClick).semantics { contentDescription = "Vorbild wechseln" }, horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Image(g.photo, null, Modifier.size(45.dp, 60.dp).clip(FrameCorner).graphicsLayer { scaleX = if (g.flip) -1f else 1f }, contentScale = ContentScale.Crop)
+    Text("Vorbild", Modifier.padding(top = 4.dp), style = Small, color = if (on) Yellow else Paper)
+}
+
+@Composable
+private fun GhostSheet(g: Ghost, poses: List<Template>, actions: CameraActions, onDone: () -> Unit, modifier: Modifier) = SheetBox(g.title, onDone, modifier) {
+    if (g.tip.isNotEmpty()) Text(g.tip, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = Small)
+    if (poses.isNotEmpty()) LazyRow(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp), rememberLazyListState((poses.indexOfFirst { it.id == g.id } - 1).coerceAtLeast(0)), PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(poses, { it.id }) { t ->
+            val image by produceState<ImageBitmap?>(null, t.id) { value = actions.sample(t)?.asImageBitmap() }
+            Box(Modifier.size(72.dp, 96.dp).marked(t.id == g.id).clickable(onClickLabel = "Vorbild nehmen") { actions.pose(t) }.padding(4.dp).background(Panel).semantics { contentDescription = t.title }) {
+                image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
+        }
     }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text("Deckkraft", style = Label)
-        Scale(g.strength, { onGhost(g.copy(strength = it)) }, "Deckkraft", Modifier.weight(1f), 0.1f..0.9f)
-        Text("${Math.round(g.strength * 100)} %", Modifier.width(44.dp), style = Label, textAlign = TextAlign.End)
+    OptionRow {
+        GhostStyle.entries.filter { it == GhostStyle.PHOTO || g.person != null }.forEach { m -> Option(m.title, m == g.shown) { actions.ghost(g.copy(style = m)) } }
+        Switch("Spiegeln", g.flip) { actions.ghost(g.copy(flip = !g.flip)) }
     }
 }
 
-/** Was an der Haltung noch fehlt, an der Stelle, an der sonst die Suche führt. */
+/** Was an der Haltung noch fehlt. */
 @Composable
-private fun PoseHint(g: Ghost, coach: Coach?) = Text(
+private fun PoseHint(g: Ghost, coach: Coach?, modifier: Modifier) = Text(
     when {
         g.person == null -> "Leg dein Bild genau darüber"
-        coach == null -> "Stell dich ins Vorbild"
+        coach == null -> if (g.near) "Komm mit dem Gesicht ins Bild" else "Stell dich ins Vorbild"
         coach.ready -> "Passt. Abdrücken!"
-        else -> coach.cue ?: "Fast. Noch genauer hineinstellen"
+        else -> coach.cue ?: if (g.near) "Fast. Noch genauer ins Vorbild" else "Fast. Noch genauer hineinstellen"
     },
-    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 8.dp), style = Heading, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
     color = if (coach?.ready == true) Green else if (coach == null) Paper else Yellow,
 )
 

@@ -309,6 +309,12 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     var told by rememberSaveable(uri) { mutableStateOf(false) }
     fun extra(e: Extra) = if (wiping || isNew) Toast.makeText(context, "Einen Moment, das Foto ist noch nicht fertig.", Toast.LENGTH_SHORT).show() else making = e
 
+    val model by produceState<Bitmap?>(null, uri) {
+        val (id, flip) = Library.template(context, uri) ?: return@produceState
+        val b = withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { Templates.photo(context, it) } ?: return@produceState
+        value = if (flip) Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, true) else b
+    }
+
     // Der Abzug: Was zur Wahl steht, bleibt dort liegen, auch wenn der Editor danach neu rechnet
     var reel by remember(uri) { mutableStateOf<List<Version>?>(null) }
     var soft by remember(uri) { mutableStateOf<Version?>(null) }
@@ -355,6 +361,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             back = onBack, backTo = from.orEmpty(), delete = { remover.remove(listOf(Shot(uri, 0, imported))) }, save = ::save, instagram = { share(Doing.INSTAGRAM, "com.instagram.android") }, doing = doing,
             edit = { editing = true }, pick = { change(it.edit) }, played = { played = true },
         ),
+        model,
     ) else ResultScreen(
         shown ?: placeholder, before, previews, ready?.let { r -> r.take(1) + listOfNotNull(deep) + r.drop(1) + finds.orEmpty() }, edit, canStraighten,
         // Erst wenn das Putzen und der erste Filter fertig sind, sieht die Datei so aus wie das Bild hier

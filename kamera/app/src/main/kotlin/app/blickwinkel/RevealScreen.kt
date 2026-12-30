@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -156,12 +157,16 @@ internal fun RevealScreen(
     played: Boolean,
     busy: Boolean,
     actions: RevealActions,
+    /** Das Vorbild, nach dem fotografiert wurde, so gespiegelt, wie es im Sucher lag. */
+    model: Bitmap? = null,
     still: Boolean = !ValueAnimator.areAnimatorsEnabled(),
 ) {
     val part = remember { Animatable(if (played) 1f else 0f) }
     val come = remember { Animatable(if (played || still) 1f else 0f) }
     var hint by remember { mutableStateOf(false) }
     var asked by remember { mutableStateOf(false) }
+    /** Dein Foto und das Vorbild nebeneinander. */
+    var side by remember { mutableStateOf(false) }
     /** Der Finger liegt auf dem Bild. */
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { come.animateTo(1f, tween(420, easing = LinearOutSlowInEasing)) }
@@ -215,7 +220,14 @@ internal fun RevealScreen(
             }
         }
         val under = if (held && original != null) original else if (!done) waiting else if (part.value < 1f) before else photo
-        if (under == null) CircularProgressIndicator(color = Yellow)
+        if (side && model != null && done) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            for ((b, name) in listOf(model to "Vorbild", photo!! to "Du")) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.background(Paper, FrameCorner).padding(5.dp)) {
+                    Image(b.asImageBitmap(), name, Modifier.fillMaxWidth().aspectRatio(b.width / b.height.toFloat()), contentScale = ContentScale.Crop)
+                }
+                Text(name, Modifier.padding(top = 6.dp), style = Label)
+            }
+        } else if (under == null) CircularProgressIndicator(color = Yellow)
         // Wer sich im Editor einen Rahmen ausgesucht hat, bekommt keinen zweiten darum
         else Print(
             under, photo.takeIf { done && !held && part.value < 1f }, part.value, if (held && original != null) "Original" else "Dein Foto",
@@ -233,7 +245,8 @@ internal fun RevealScreen(
             CircularProgressIndicator(Modifier.size(15.dp), color = Yellow, strokeWidth = 2.dp)
             Text(if (done) "Einen Moment noch …" else "Dein Foto wird entwickelt …", style = Label)
         }
-        if (taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
+        if (model != null && done) Option("Neben dem Vorbild", side) { side = !side }
+        else if (taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
     }
 
     @Composable

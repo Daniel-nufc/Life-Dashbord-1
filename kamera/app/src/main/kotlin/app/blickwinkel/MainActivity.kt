@@ -250,6 +250,9 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("camera", Context.MODE_PRIVATE) }
     var ghost by remember { mutableStateOf<Ghost?>(null) }
     var rebind by remember { mutableIntStateOf(0) }
+    /** Die Selfie-Kamera kam mit dem Vorbild und geht auch wieder mit ihm. */
+    var lent by remember { mutableStateOf(false) }
+    fun styleKey(near: Boolean) = if (near) "ghostnah" else "ghost"
     var cutting by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf<List<Template>>(emptyList()) }
     val templates = remember { Templates.builtIn(context) }
@@ -333,21 +336,34 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     // Im geteilten Bildschirm dreht sich das Fenster, ohne dass die App es verlässt
     val turned = LocalConfiguration.current
     LaunchedEffect(turned) { engine.pose.displayRotation = androidView.display?.rotation ?: 0 }
+    suspend fun sample(t: Template): Bitmap? = thumbs[t.id] ?: Templates.photo(context, t)?.let { b -> Bitmap.createScaledBitmap(b, 360, 480, true) }?.also { thumbs.put(t.id, it) }
+
     fun useTemplate(t: Template) {
         scope.launch {
             val s = Templates.stencil(context, t) ?: return@launch
-            val style = GhostStyle.entries.find { it.name == prefs.getString("ghost", null) } ?: GhostStyle.PERSON
-            ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person?.asImageBitmap(), s.outline?.asImageBitmap(), style, prefs.getFloat("strength", 0.5f))
+            val style = GhostStyle.entries.find { it.name == prefs.getString(styleKey(t.near), null) } ?: if (t.near) GhostStyle.PHOTO else GhostStyle.PERSON
+            val before = engine.template
             engine.useTemplate(t)
+            // Ausgeblendet oder ganz verdeckt soll kein neues Vorbild anfangen
+            ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person?.asImageBitmap(), s.outline?.asImageBitmap(), style, prefs.getFloat("strength", 0.5f).coerceIn(0.25f, 0.75f), near = t.near, id = t.id, tip = t.tip)
+            // Porträts hält man selbst. Wer die Kamera danach von Hand wechselt, behält sie auch beim nächsten Vorbild derselben Art
+            if (before == null) lent = false
+            if (before?.selfie != t.selfie && engine.front != t.selfie && engine.flipCamera()) {
+                lent = t.selfie
+                rebind++
+            }
             place = Place.CAMERA
         }
     }
 
     fun changeGhost(g: Ghost?) {
-        if (g == null) engine.useTemplate(null)
-        else {
+        if (g == null) {
+            engine.useTemplate(null)
+            if (lent && engine.front && engine.flipCamera()) rebind++
+            lent = false
+        } else {
             if (g.flip != ghost?.flip) engine.useTemplate(engine.template, g.flip)
-            prefs.edit().putString("ghost", g.style.name).putFloat("strength", g.strength).apply()
+            prefs.edit().putString(styleKey(g.near), g.style.name).putFloat("strength", g.strength).apply()
         }
         ghost = g
     }
@@ -620,7 +636,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         BackHandler { go(Place.CAMERA) }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::addTemplate) }
         PosesScreen(
-            templates, own, { t -> thumbs[t.id] ?: Templates.photo(context, t)?.let { b -> Bitmap.createScaledBitmap(b, 360, 480, true) }?.also { thumbs.put(t.id, it) } }, cutting,
+            templates, own, ::sample, cutting,
             onPick = ::useTemplate,
             onImport = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onDelete = { t ->
@@ -649,8 +665,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     val thumb by produceState<ImageBitmap?>(null, engine.lastPhoto) {
         value = engine.lastPhoto?.let { runCatching { Darkroom.open(context, it, 256).render(Library.edit(context, it), border = false).asImageBitmap() }.getOrNull() }
     }
+    val near = remember(ghost?.near, own) { ghost?.let { g -> own + templates.filter { it.near == g.near } }.orEmpty() }
+    // Zum Leuchten gehört auch die Helligkeit; danach gilt wieder die eingestellte
+    LaunchedEffect(engine.glow) { (context as? android.app.Activity)?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = if (engine.glow) 1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } } }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
@@ -675,6 +694,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 light = { page = Page.LIGHT },
                 go = ::go,
                 ghost = ::changeGhost,
+                pose = ::useTemplate,
+                sample = ::sample,
                 motion = { changeGhost(null); engine.startMotion() },
                 solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },
                 night = { engine.changeNight(it); prefs.edit().putBoolean("night", it).apply() },

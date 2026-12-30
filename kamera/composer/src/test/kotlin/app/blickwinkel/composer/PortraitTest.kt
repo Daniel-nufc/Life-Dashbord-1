@@ -1,0 +1,109 @@
+package app.blickwinkel.composer
+
+import java.io.File
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PortraitTest {
+    private val straight = Head(0.5f, 0.4f, 0.35f, 0f, 0f, 0f, 0.05f)
+
+    /** Eine Hand, deren Fingerspitzen bei [x], [y] liegen und deren Handgelenk darunter ist. */
+    private fun hand(x: Float, y: Float) = Hand(FloatArray(42) { if (it % 2 == 0) x + (it / 2 % 4 - 1.5f) * 0.01f else y + if (it / 2 in intArrayOf(8, 12, 16)) 0f else 0.1f })
+
+    private fun cue(want: Head, me: Head, mirror: Boolean = false, held: Boolean = false) = coach(Portrait(want, emptyList()), Portrait(me, emptyList()), mirror, held).cue
+
+    @Test
+    fun wieImVorbildPasst() {
+        val p = Portrait(straight, listOf(hand(0.6f, 0.5f)))
+        val c = coach(p, p, mirror = true, held = true)
+        assertNull(c.cue)
+        assertTrue(c.ready && c.match > 0.99f, "$c")
+    }
+
+    @Test
+    fun seitenAusSichtDerPerson() {
+        // Im Bild soll der Kopf weiter nach rechts. Ungespiegelt ist das für die Person links, in der Selfie-Kamera rechts
+        val want = straight.copy(yaw = 40f)
+        assertEquals("Gesicht weiter nach links", cue(want, straight))
+        assertEquals("Gesicht weiter nach rechts", cue(want, straight, mirror = true))
+        assertEquals("Kopf etwas nach rechts", cue(straight.copy(x = 0.7f), straight, mirror = true))
+        assertEquals("Kopf etwas nach links neigen", cue(straight.copy(roll = 25f), straight))
+        assertEquals("Schau gerade zur Kamera", cue(straight, want))
+    }
+
+    @Test
+    fun abstandZuerst() {
+        val far = straight.copy(size = 0.2f, yaw = 40f)
+        assertEquals("Handy näher ran", cue(straight, far, held = true))
+        assertEquals("Komm ein Stück näher", cue(straight, far))
+        assertEquals("Handy etwas höher halten", cue(straight.copy(y = 0.55f), straight, held = true))
+        assertEquals("Kinn etwas hoch", cue(straight.copy(pitch = 25f), straight))
+        assertEquals("Und jetzt lächeln", cue(straight.copy(smile = 0.9f), straight))
+    }
+
+    @Test
+    fun handAnsagen() {
+        val cheek = Portrait(straight, listOf(hand(0.63f, 0.42f)))
+        val none = Portrait(straight, emptyList())
+        assertEquals("Hand an die Wange", coach(cheek, none, true, true).cue)
+        assertEquals("Hand ans Kinn", coach(Portrait(straight, listOf(hand(0.5f, 0.58f))), none, true, true).cue)
+        assertTrue(!coach(cheek, none, true, true).ready)
+        val both = Portrait(straight, listOf(hand(0.35f, 0.6f), hand(0.65f, 0.6f)))
+        assertEquals("Auch die andere Hand ans Kinn", coach(both, Portrait(straight, listOf(hand(0.66f, 0.6f))), true, true).cue)
+        // Eine Hand zu viel stört nicht
+        assertNull(coach(none, cheek, true, true).cue)
+    }
+
+    @Test
+    fun ohneMessungKeineFalscheAnsage() {
+        val unsure = Head(0.5f, 0.4f, 0.35f, 0f, 0f, 0f, null, clear = false)
+        // Sonnenbrille: Die Winkel sind unbekannt, also auch nichts dazu sagen
+        assertNull(cue(straight.copy(yaw = 25f, pitch = -20f), unsure))
+        assertNull(cue(straight.copy(yaw = -50f), unsure.copy(yaw = -65f)))
+        assertEquals("Gesicht weiter nach rechts", cue(straight.copy(yaw = -50f), unsure.copy(yaw = 65f)))
+        assertEquals("Schau gerade zur Kamera", cue(straight, unsure.copy(yaw = 65f)))
+    }
+
+    @Test
+    fun speichernUndSpiegeln() {
+        val p = Portrait(straight.copy(yaw = 20f, roll = -5f), listOf(hand(0.3f, 0.6f)))
+        val back = assertNotNull(Portrait.decode(p.encode()))
+        assertEquals(p.encode(), back.encode())
+        assertEquals(p.encode(), assertNotNull(Portrait.decode(p.mirrored().mirrored().encode())).encode())
+        assertEquals(-20f, p.mirrored().head.yaw)
+        assertNull(Portrait.decode(""))
+        assertNull(Portrait.decode("1,2,3"))
+        assertNull(Portrait.decode(p.head.let { "500,400,350,0,0,0,5,1;1,2,3" }))
+    }
+
+    @Test
+    fun zuschnittHoltDasGesichtHeran() {
+        val (x, y, zoom) = align(Portrait(straight, emptyList()), Portrait(straight.copy(x = 0.6f, size = 0.28f), emptyList()))
+        assertEquals(1.25f, zoom, 0.01f)
+        val left = (x + 1) / 2 * (1 - 1 / zoom)
+        assertEquals(0.5f, (0.6f - left) * zoom, 0.02f)
+        assertTrue(y in -1f..1f)
+        assertEquals(Triple(0f, 0f, 1f), align(Portrait(straight, emptyList()), Portrait(straight.copy(size = 0.5f), emptyList())))
+    }
+
+    @Test
+    fun listeLesbar() {
+        val lines = File(System.getProperty("models.dir"), "vorbilder/liste.txt").readLines().filter { it.isNotBlank() }
+        val portraits = lines.mapNotNull { l -> l.split('|').let { it[2] to Portrait.decode(it[5]) } .takeIf { it.second != null } }
+        assertTrue(portraits.size >= 40, "${portraits.size}")
+        for ((name, p) in portraits) {
+            assertTrue(p!!.near, name)
+            assertTrue(coach(p, p, true, true).ready, name)
+            assertTrue(abs(p.head.x - 0.5f) < 0.3f, name)
+            // Gespiegelt und dazu die gespiegelte Person: genauso gut
+            assertTrue(coach(p.mirrored(), p.mirrored(), true, true).ready, name)
+        }
+        // Verschiedene Posen gehen nicht durcheinander: höchstens jede zehnte passt zufällig auf eine andere
+        val hits = portraits.sumOf { a -> portraits.count { b -> a !== b && coach(a.second!!, b.second!!, true, true).ready } }
+        assertTrue(hits < portraits.size * (portraits.size - 1) / 10, "$hits von ${portraits.size * (portraits.size - 1)}")
+    }
+}

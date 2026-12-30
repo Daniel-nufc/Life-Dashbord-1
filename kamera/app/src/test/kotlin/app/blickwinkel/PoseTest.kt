@@ -21,6 +21,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -71,17 +73,21 @@ class PoseTest {
     @Test
     fun vorbilder() = runBlocking {
         val all = Templates.builtIn(rule.activity)
-        assertTrue(all.size >= 30)
+        assertTrue(all.size >= 75)
+        // Alle Portraits stehen vorn, und fast alle kennt die App genau
+        assertEquals(all.count { it.near }, all.indexOfFirst { !it.near })
+        assertTrue(all.count { it.portrait != null } >= 45)
+        assertTrue(all.all { it.known } && all.none { !it.near && it.portrait != null })
         assertEquals(all.size, all.map { it.title }.distinct().size)
         PoseGroup.entries.forEach { g -> assertTrue("$g", all.count { it.group == g } >= 4) }
         for (t in all) {
-            assertTrue(t.title, t.tip.isNotBlank() && t.setup.isNotBlank() && t.body!!.real)
+            assertTrue(t.title, t.tip.isNotBlank() && t.setup.isNotBlank() && (t.near || t.body!!.real))
             val s = Templates.stencil(rule.activity, t)!!
             assertEquals(Templates.WIDTH to Templates.HEIGHT, s.photo.width to s.photo.height)
             assertNotNull(t.title, s.person)
-            // Die Schultern gehören zur Person, die Ecke oben links nicht unbedingt zum Bild
-            val joint = t.body!!.joints[5]
-            assertTrue(t.title, Color.alpha(s.person!!.getPixel((joint.x * 719).toInt().coerceIn(0, 719), (joint.y * 959).toInt().coerceIn(0, 959))) > 100)
+            // Schultern oder Gesicht gehören zur Person, die Ecke oben links nicht unbedingt zum Bild
+            val (x, y) = t.portrait?.head?.let { it.x to it.y } ?: t.body!!.joints[5].let { it.x to it.y }
+            assertTrue(t.title, Color.alpha(s.person!!.getPixel((x * 719).toInt().coerceIn(0, 719), (y * 959).toInt().coerceIn(0, 959))) > 100)
         }
     }
 
@@ -94,7 +100,15 @@ class PoseTest {
         assertTrue(t.own)
         assertEquals(body!!.encode(), Templates.find(context, t.id)!!.body!!.encode())
         assertNotNull(Templates.stencil(context, t)!!.outline)
+        assertFalse(t.near)
         Templates.remove(context, t)
+        // Ein Gesicht aus der Naehe wird zum Portrait
+        val face = Templates.builtIn(context).first { it.portrait != null }.portrait!!
+        val close = Templates.store(context, photo, null, null, face)
+        val back = Templates.find(context, close.id)!!
+        assertEquals(face.encode(), back.portrait!!.encode())
+        assertTrue(back.near && back.selfie && back.known)
+        Templates.remove(context, close)
         assertTrue(Templates.own(context).isEmpty())
         // Ohne Person nur als Schablone
         val plain = Templates.store(context, photo, null, null)
@@ -118,16 +132,21 @@ class PoseTest {
         var picked: Template? = null
         var deleted: Template? = null
         var moving = false
-        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, {}, { deleted = it }, { moving = true }, {}) }
+        var imported = false
+        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, { imported = true }, { deleted = it }, { moving = true }, {}) }
         shot("30_posen")
+        rule.onNodeWithContentDescription("Eigenes Vorbild").tap()
+        assertTrue(imported)
+        rule.onNodeWithContentDescription(all[1].title).tap()
+        assertEquals(all[1], picked)
+        rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(androidx.compose.ui.test.hasText("Shooting starten"))
+        shot("30b_ganzer_koerper")
         rule.onNodeWithText("Shooting starten").tap()
         assertTrue(moving)
-        rule.onNodeWithContentDescription("Mitten auf dem Weg").tap()
-        assertEquals("71", picked!!.id)
-        rule.onNodeWithText("Sitzen").tap()
+        rule.onNodeWithText("Sitzen").performScrollTo().tap()
         shot("31_sitzen")
         rule.onNodeWithContentDescription("Auf der Treppe").assertExists()
-        rule.onNodeWithText("Alle").tap()
+        rule.onNodeWithText("Alle").performScrollTo().tap()
         own = listOf(mine)
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Eigenes").performTouchInput { longClick() }
@@ -154,10 +173,10 @@ class PoseTest {
         rule.onNodeWithText("Stell dich ins Vorbild").assertExists()
         shot("32_vorbild")
         ui = ui.copy(coach = Coach(0.6f, "Linke Hand höher", false))
-        rule.onNodeWithText("Anpassen").tap()
+        rule.onNodeWithContentDescription("Deckkraft").performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
+        rule.onNodeWithContentDescription("Vorbild wechseln").tap()
         rule.onNodeWithText("Umriss").tap()
         rule.onNodeWithText("Spiegeln").tap()
-        rule.onNodeWithContentDescription("Deckkraft").performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
         shot("33_umriss")
         assertEquals(Triple(GhostStyle.OUTLINE, true, 0.8f), ui.ghost!!.let { Triple(it.style, it.flip, Math.round(it.strength * 10) / 10f) })
         rule.onNodeWithText("Fertig").tap()
@@ -176,6 +195,43 @@ class PoseTest {
         rule.onNodeWithContentDescription("Vorbild weglegen").tap()
         assertNull(ui.ghost)
         rule.onNodeWithContentDescription("Ausschnitt suchen").assertExists()
+    }
+
+    /** So wie im Video: Foto drueber, Regler darunter, Vorbild links, alles mit dem Daumen. */
+    @Test
+    fun selfieMitVorbild() {
+        rule.mainClock.autoAdvance = false
+        val context = rule.activity
+        val all = Templates.builtIn(context).filter { it.near }
+        val t = all.first { it.portrait?.hands?.isNotEmpty() == true }
+        val me = runBlocking { Templates.photo(context, all[3])!! }
+        val s = runBlocking { Templates.stencil(context, t)!! }
+        val ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person!!.asImageBitmap(), s.outline!!.asImageBitmap(), GhostStyle.PHOTO, near = true, id = t.id, tip = t.tip)
+        var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.POINT, 1f), zoomRange = 0.8f..4f, front = true, ghost = ghost, poses = all))
+        var picked: Template? = null
+        var light = false
+        rule.show {
+            CameraScreen(ui, CameraActions(ghost = { ui = ui.copy(ghost = it) }, pose = { picked = it }, sample = { Templates.photo(context, it) }, flash = { light = true })) {
+                Image(me.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        rule.onNodeWithText("Komm mit dem Gesicht ins Bild").assertExists()
+        ui = ui.copy(coach = Coach(0.5f, "Gesicht weiter nach links", false))
+        shot("38_selfie")
+        rule.onNodeWithContentDescription("Vorbild ausblenden").tap()
+        assertEquals(0f, ui.ghost!!.strength)
+        rule.onNodeWithContentDescription("Vorbild ganz zeigen").tap()
+        assertEquals(1f, ui.ghost!!.strength)
+        ui = ui.copy(ghost = ghost)
+        rule.onNodeWithContentDescription("Vorbild wechseln").tap()
+        repeat(8) { rule.mainClock.advanceTimeBy(100); rule.waitForIdle(); Thread.sleep(30) }
+        shot("39_wechseln")
+        rule.onNodeWithContentDescription(all[1].title).tap()
+        assertEquals(all[1], picked)
+        rule.onNodeWithContentDescription("Blitz vom Bildschirm").tap()
+        assertTrue(light)
+        ui = ui.copy(glow = true)
+        shot("39b_blitz")
     }
 
     @Test

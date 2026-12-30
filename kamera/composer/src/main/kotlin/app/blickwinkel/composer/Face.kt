@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -19,6 +20,22 @@ import kotlin.math.sqrt
  */
 data class Face(val box: Frame, val blink: Float?)
 
+/** Farbe zwischen den Bildpunkten, 0..1; außerhalb schwarz. */
+internal fun RgbImage.sample(x: Float, y: Float, out: FloatArray, o: Int) {
+    if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return
+    val x0 = min(x.toInt(), max(0, width - 2))
+    val y0 = min(y.toInt(), max(0, height - 2))
+    val fx = x - x0
+    val fy = y - y0
+    val x1 = min(x0 + 1, width - 1)
+    val y1 = min(y0 + 1, height - 1)
+    for (c in 0..2) {
+        val shift = 16 - 8 * c
+        fun at(px: Int, py: Int) = (pixels[py * width + px] shr shift and 255).toFloat()
+        out[o + c] = ((at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy) / 255f
+    }
+}
+
 /** Findet Gesichter (YuNet) und liest die Augen daran ab (MediaPipe). Nicht gleichzeitig aus mehreren Threads benutzen. */
 class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
@@ -27,7 +44,8 @@ class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
     private val points = open(files, "facepoints.onnx", threads)
     private val traits = open(files, "facetraits.onnx", threads)
 
-    private class Found(val score: Float, val x: Float, val y: Float, val w: Float, val h: Float, val tilt: Float)
+    /** [nose]: wie weit die Nase neben der Mitte der Augen liegt, in Gesichtsbreiten. In Bildpunkten. */
+    private class Found(val score: Float, val x: Float, val y: Float, val w: Float, val h: Float, val tilt: Float, val nose: Float)
 
     /** Die größten Gesichter, das größte zuerst. */
     fun read(img: RgbImage): List<Face> = find(img).map { f ->
@@ -64,6 +82,7 @@ class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
                         all += Found(
                             s, (cx + box.get(4 * i)) * step / k, (cy + box.get(4 * i + 1)) * step / k, exp(box.get(4 * i + 2)) * step / k, exp(box.get(4 * i + 3)) * step / k,
                             atan2(eyes.get(10 * i + 3) - eyes.get(10 * i + 1), eyes.get(10 * i + 2) - eyes.get(10 * i)),
+                            (eyes.get(10 * i + 4) - (eyes.get(10 * i) + eyes.get(10 * i + 2)) / 2) / exp(box.get(4 * i + 2)),
                         )
                     }
                 }
@@ -76,7 +95,30 @@ class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         return keep.filter { it.h >= 0.45f * top && it.h >= MIN * max(img.width, img.height) }.sortedByDescending { it.h }.take(MAX)
     }
 
-    private fun look(img: RgbImage, f: Found): Float? {
+    private fun look(img: RgbImage, f: Found): Float? = points(img, f)?.let { traits(it).let { o -> (o[9] + o[10]) / 2 } }
+
+    /** Wie der größte Kopf im Bild gehalten wird, null = keiner da. */
+    fun head(img: RgbImage): Head? {
+        val f = find(img).firstOrNull() ?: return null
+        val x = f.x / img.width
+        val y = f.y / img.height
+        val size = f.h / img.height
+        val p = points(img, f)
+        // Ganz von der Seite sieht das feine Netz nichts mehr, die Nase verrät noch die Richtung
+        if (p == null) return Head(x, y, size, 0f, if (f.nose < -0.05f) -SIDEWAYS else if (f.nose > 0.05f) SIDEWAYS else 0f, 0f, null, false)
+        fun at(i: Int, c: Int) = p[3 * i + c]
+        fun deg(a: Float, b: Float) = Math.toDegrees(atan2(a, b).toDouble()).toFloat()
+        // 234 und 454 liegen an den Schläfen, 10 oben an der Stirn, 152 am Kinn. Die Tiefe wächst von der Kamera weg
+        val side = Triple(at(454, 0) - at(234, 0), at(454, 1) - at(234, 1), at(454, 2) - at(234, 2))
+        val down = Triple(at(152, 0) - at(10, 0), at(152, 1) - at(10, 1), at(152, 2) - at(10, 2))
+        val o = traits(p)
+        return Head(
+            x, y, size, Math.toDegrees(f.tilt.toDouble()).toFloat() + deg(side.second, side.first), deg(side.third, hypot(side.first, side.second)), -deg(down.third, hypot(down.first, down.second)), (o[44] + o[45]) / 2, true,
+        )
+    }
+
+    /** Alle 478 Punkte im aufrecht gedrehten Ausschnitt, je x, y und Tiefe; null = nicht deutlich genug. */
+    private fun points(img: RgbImage, f: Found): FloatArray? {
         val s = GROW * max(f.w, f.h) / CROP
         val c = cos(f.tilt) * s
         val d = sin(f.tilt) * s
@@ -86,34 +128,23 @@ class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
             val b = v - CROP / 2f
             img.sample(f.x + c * a - d * b, f.y + d * a + c * b, data, (v * CROP + u) * 3)
         }
-        val marks = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, CROP.toLong(), CROP.toLong(), 3)).use { input ->
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, CROP.toLong(), CROP.toLong(), 3)).use { input ->
             points.run(mapOf(points.inputNames.first() to input)).use { res ->
                 if ((res[1] as OnnxTensor).floatBuffer.get(0) < CLEAR) return null
                 val o = (res[0] as OnnxTensor).floatBuffer
-                FloatArray(2 * SUBSET.size) { o.get(3 * SUBSET[it / 2] + it % 2) }
-            }
-        }
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(marks), longArrayOf(1, SUBSET.size.toLong(), 2)).use { input ->
-            traits.run(mapOf(traits.inputNames.first() to input)).use { res ->
-                val o = (res[0] as OnnxTensor).floatBuffer
-                return (o.get(9) + o.get(10)) / 2
+                FloatArray(o.remaining()) { o.get(it) }
             }
         }
     }
 
-    /** Farbe zwischen den Bildpunkten, 0..1; außerhalb schwarz. */
-    private fun RgbImage.sample(x: Float, y: Float, out: FloatArray, o: Int) {
-        if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return
-        val x0 = min(x.toInt(), max(0, width - 2))
-        val y0 = min(y.toInt(), max(0, height - 2))
-        val fx = x - x0
-        val fy = y - y0
-        val x1 = min(x0 + 1, width - 1)
-        val y1 = min(y0 + 1, height - 1)
-        for (c in 0..2) {
-            val shift = 16 - 8 * c
-            fun at(px: Int, py: Int) = (pixels[py * width + px] shr shift and 255).toFloat()
-            out[o + c] = ((at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy) / 255f
+    /** Gesichtsausdruck, 52 Werte 0..1, in der Reihenfolge von MediaPipe. */
+    private fun traits(p: FloatArray): FloatArray {
+        val marks = FloatArray(2 * SUBSET.size) { p[3 * SUBSET[it / 2] + it % 2] }
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(marks), longArrayOf(1, SUBSET.size.toLong(), 2)).use { input ->
+            traits.run(mapOf(traits.inputNames.first() to input)).use { res ->
+                val o = (res[0] as OnnxTensor).floatBuffer
+                return FloatArray(o.remaining()) { o.get(it) }
+            }
         }
     }
 
@@ -131,6 +162,7 @@ class FaceReader(files: ModelFiles, threads: Int = 4) : AutoCloseable {
         const val CLEAR = 5f
         const val MIN = 0.04f
         const val MAX = 6
+        const val SIDEWAYS = 65f
 
         /** Diese 146 der 478 Punkte braucht das Netz für den Gesichtsausdruck (blendshape_subset von MediaPipe). */
         val SUBSET = intArrayOf(
