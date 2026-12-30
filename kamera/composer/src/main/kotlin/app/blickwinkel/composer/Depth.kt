@@ -8,6 +8,9 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+/** Freigestellt: 1 = gehört ganz dazu, 0 = gar nicht. */
+class Matte(val w: Int, val h: Int, val on: FloatArray)
+
 /** Wie nah ist was? [near]: 0 = am weitesten weg, 1 = am nächsten. [focus]: von wo bis wo das Hauptmotiv reicht. */
 class Layers(
     val w: Int, val h: Int, val near: FloatArray, val focus: ClosedFloatingPointRange<Float>,
@@ -17,9 +20,14 @@ class Layers(
     val subject: FloatArray? = null,
     /** Wo Himmel ist (0..1), im selben Raster; null bei Fotos, die vor 3.8 gerechnet wurden. */
     val sky: FloatArray? = null,
+    /** Bei Porträts die freigestellte Person, viel feiner als das Raster: An Haaren zählt jeder Punkt. Sonst null. */
+    val person: Matte? = null,
+    /** Wurde nach einer Person gesucht? Nein bei Karten, die vor 5.6 gerechnet wurden. */
+    val looked: Boolean = true,
 ) {
-    /** Nähe an einer Stelle (0..1), der mittlere Wert aus der nächsten Umgebung. */
+    /** Was scharf ist, wenn man hier antippt (0..1): bei einer Person die ganze, sonst die Nähe an dieser Stelle, der mittlere Wert aus der nächsten Umgebung. */
     fun at(x: Float, y: Float): ClosedFloatingPointRange<Float> {
+        if (person != null && person.on[(y * person.h).toInt().coerceIn(0, person.h - 1) * person.w + (x * person.w).toInt().coerceIn(0, person.w - 1)] > 0.5f) return focus
         val cx = (x * w).toInt().coerceIn(0, w - 1)
         val cy = (y * h).toInt().coerceIn(0, h - 1)
         val v = ArrayList<Float>(25)
@@ -49,7 +57,7 @@ class LensBlur(small: RgbImage, layers: Layers, focus: ClosedFloatingPointRange<
     private val fill: Plane
 
     init {
-        val fine = refine(small, layers)
+        val fine = if (layers.person == null) refine(small, layers) else Portraiture.fine(small, layers, layers.person)
         fun blurAt(n: Float): Float = min(1f, max(0f, focus.start - SHARP - n) * SLOPE) - min(1f, max(0f, n - focus.endInclusive - SHARP) * SLOPE)
         // Um Nahes herum ein schmaler Saum: Seine Farbe gehört nicht in den Hintergrund,
         // und feine Spitzen unscharfer Blätter dürfen nicht scharf stehen bleiben

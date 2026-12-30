@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -80,7 +81,34 @@ import kotlinx.coroutines.delay
  */
 
 /** Eine fertige Fassung. Antippen, und das Foto sieht genau so aus wie [edit]. [plain]: das unberührte Foto. */
-class Version(val title: String, val image: Bitmap?, val edit: Edit, val plain: Boolean = false)
+class Version(val title: String, val image: Bitmap?, val edit: Edit, val plain: Boolean = false) {
+    /** Sieht [e] so aus? Ob der Hintergrund weich ist, hat einen eigenen Schalter und zählt hier nicht. */
+    fun fits(e: Edit) = edit.soft(e).same(e)
+}
+
+/** Der weiche Hintergrund im Abzug: Er bleibt beim Wechsel der Fassung und kommt so wieder, wie er war, auch mit eigener Stärke und Schärfe. */
+internal class Backdrop {
+    private var last: Edit? = null
+    private var aside: Edit? = null
+
+    /** Von [now] zu [v]. [original]: gerade liegt das Original da. Das ist immer ganz scharf, danach geht es weiter wie davor. */
+    fun pick(v: Version, now: Edit, original: Boolean): Edit {
+        if (!v.plain) return v.edit.soft(if (original && now.blur == 0f) aside ?: now else now)
+        if (!original) aside = now
+        return v.edit
+    }
+
+    fun flip(now: Edit): Edit {
+        if (now.blur == 0f) return last?.let { now.soft(it) } ?: now.copy(blur = SOFT, focusX = null, focusY = null)
+        last = now
+        // Wer ihn auf dem Original ausschaltet, will ihn danach auch nicht zurück
+        aside = null
+        return now.copy(blur = 0f)
+    }
+}
+
+/** So weich wird der Hintergrund, solange niemand am Regler zieht. */
+internal const val SOFT = 0.6f
 
 class RevealActions(
     val back: () -> Unit = {},
@@ -93,6 +121,8 @@ class RevealActions(
     /** In den Editor, mit genau diesem Stand. */
     val edit: () -> Unit = {},
     val pick: (Version) -> Unit = {},
+    /** Den Hintergrund weich machen oder wieder scharf; null = hier bringt das nichts, oder es ist noch nicht heraus. */
+    val soften: (() -> Unit)? = null,
     /** Teilen und speichern, wenn Vorbild und Foto nebeneinander liegen: dann beide zusammen. */
     val both: (Doing) -> Unit = {},
     /** Zurück in den Sucher mit dem nächsten Vorbild; null = hier gibt es keins. */
@@ -188,7 +218,7 @@ internal fun RevealScreen(
         hint = false
     }
     val done = developed && photo != null && before != null
-    val on = versions?.indexOfFirst { it.edit.same(edit) } ?: -1
+    val on = versions?.indexOfFirst { it.fits(edit) } ?: -1
 
     /** Die nächste fertige Fassung in dieser Richtung. Das Original wird übersprungen: Das zeigt schon der Finger auf dem Bild. */
     fun step(by: Int) {
@@ -247,6 +277,9 @@ internal fun RevealScreen(
     }
 
     @Composable
+    fun blurring() = Option("Unschärfe", edit.blur > 0f) { if (!busy) actions.soften?.invoke() }
+
+    @Composable
     fun words() = Column(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         // Solange das Original daliegt, darf hier nicht stehen, was die App gemacht hat
         if (done && (!busy || actions.doing != null)) Text(if (held) "Original" else story, style = Label, textAlign = TextAlign.Center)
@@ -254,13 +287,16 @@ internal fun RevealScreen(
             CircularProgressIndicator(Modifier.size(15.dp), color = Yellow, strokeWidth = 2.dp)
             Text(if (done) "Einen Moment noch …" else "Dein Foto wird entwickelt …", style = Label)
         }
+        if (model == null && taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
         if (model != null && done) Tight(1.1f) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Option("Neben dem Vorbild", side) { side = !side }
+                Option("Vergleichen", side) { side = !side }
                 actions.next?.let { Option("Nächste Pose", false) { if (!busy) it() } }
+                // Kommt erst nach zwei, drei Sekunden; der Platz ist schon da, damit die anderen nicht unter dem Finger wegrücken
+                if (actions.soften != null) blurring() else Box(Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { }) { Option("Unschärfe", false) {} }
             }
         }
-        else if (taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
+        AnimatedVisibility(model == null && done && actions.soften != null) { Tight(1.1f) { blurring() } }
     }
 
     @Composable

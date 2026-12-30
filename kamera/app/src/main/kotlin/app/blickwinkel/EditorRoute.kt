@@ -100,8 +100,15 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     val layers by produceState<Layers?>(null, pic) {
         val (r, spots) = cleaned ?: return@produceState
         val known = withContext(Dispatchers.IO) { DepthStore.load(context, uri, spots) }
-        // Karten von vor 2.3 wissen noch nicht, was das Motiv ist, die von vor 3.8 nichts vom Himmel
-        value = known?.takeIf { it.subject != null && it.sky != null } ?: depth(r)?.also { withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) } } ?: known
+        // Karten von vor 2.3 wissen noch nicht, was das Motiv ist, die von vor 3.8 nichts vom Himmel und die von vor 5.6 nicht, was zur Person gehört
+        // Bis die neue da ist, gilt die alte, sonst stünde ein schon weiches Foto erst einmal scharf da
+        value = known
+        if (known == null || known.subject == null || known.sky == null || !known.looked) depth(r)?.let {
+            withContext(Dispatchers.IO) { DepthStore.save(context, uri, it, spots) }
+            // Jetzt sieht dieselbe Bearbeitung anders aus und darf noch einmal in die Galerie
+            if (known != null && it.person != null) Library.changed(context, uri)
+            value = it
+        }
     }
     val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.tall, edit.mood) {
         val r = pic ?: return@produceState
@@ -193,7 +200,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         value = null
         val l = layers?.takeIf { it.clear } ?: return@produceState
         val r = pic ?: return@produceState
-        val p = ready?.firstOrNull { (p, _) -> !p.model && p.find == null }?.first?.copy(blur = 0.6f) ?: return@produceState
+        val p = ready?.firstOrNull { (p, _) -> !p.model && p.find == null }?.first?.copy(blur = SOFT) ?: return@produceState
         val small = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
         value = p to Darkroom(small, tilt, PhotoStore.Info("", Date()), layers = l).render(placed.with(p))
     }
@@ -339,12 +346,12 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
 
     // Der Abzug: Was zur Wahl steht, bleibt dort liegen, auch wenn der Editor danach neu rechnet
     var reel by remember(uri) { mutableStateOf<List<Version>?>(null) }
-    var soft by remember(uri) { mutableStateOf<Version?>(null) }
     var mine by remember(uri) { mutableStateOf<Version?>(null) }
+    val backdrop = remember(uri) { Backdrop() }
     var developed by remember(uri) { mutableStateOf(false) }
     var played by rememberSaveable(uri) { mutableStateOf(false) }
     fun small(b: Bitmap) = Bitmap.createScaledBitmap(b, 300, max(1, 300 * b.height / b.width), true)
-    fun isOwn() = reel?.let { (it + listOfNotNull(soft)).none { v -> v.edit.same(steps.now) } } == true
+    fun isOwn() = reel?.none { it.fits(steps.now) } == true
     /** Aus dem Editor zurück: Das Selbstgemachte bekommt sofort einen eigenen Platz, sonst wäre es nach dem nächsten Tipp weg. Das passende Bildchen folgt. */
     fun leave() {
         editing = false
@@ -358,17 +365,6 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             val small = small(p)
             reel = versionsOf(steps.now, r, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood) }
         }
-        LaunchedEffect(reel, deep) {
-            val first = reel?.first()?.edit ?: return@LaunchedEffect
-            val p = deep?.first ?: return@LaunchedEffect
-            val l = layers ?: return@LaunchedEffect
-            val r = pic ?: return@LaunchedEffect
-            if (soft != null || placed != first.placed) return@LaunchedEffect
-            // Nur weicher, nicht enger: Auch hier bleibt der Ausschnitt vom Fotografieren
-            val e = first.lookOf(p).copy(blur = p.blur)
-            val third = Bitmap.createScaledBitmap(r, max(1, r.width / 3), max(1, r.height / 3), true)
-            soft = Version("Tiefe", Darkroom(third, tilt, PhotoStore.Info("", Date()), layers = l).render(e), e)
-        }
         LaunchedEffect(isNew, reel, shownAs, editing) {
             if (reel == null || isNew || shownAs != steps.now) return@LaunchedEffect
             developed = true
@@ -377,11 +373,13 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         BackHandler(editing) { leave() }
     }
     if (!editing) RevealScreen(
-        shown, before, raw, before ?: placeholder ?: raw, reel?.let { it.take(2) + listOfNotNull(mine) + it.drop(2) + listOfNotNull(soft) }, edit,
+        shown, before, raw, before ?: placeholder ?: raw, reel?.let { it.take(2) + listOfNotNull(mine) + it.drop(2) }, edit,
         raw?.let { storyOf(edit, it.width, it.height, tilt) }.orEmpty(), info?.let { takenText(it) }, developed, played, busy = doing != null || wiping,
         RevealActions(
             back = onBack, backTo = from.orEmpty(), delete = { remover.remove(listOf(Shot(uri, 0, imported))) }, save = ::save, instagram = { share(Doing.INSTAGRAM, "com.instagram.android") }, doing = doing,
-            edit = { editing = true }, pick = { change(it.edit) }, played = { played = true }, both = ::both, next = onNext,
+            edit = { editing = true }, pick = { v -> change(backdrop.pick(v, edit, reel?.any { it.plain && it.fits(edit) } == true)) },
+            // Lohnt sich nur, wenn dahinter etwas zu sehen ist; was an ist, lässt sich immer ausschalten
+            soften = { change(backdrop.flip(edit)) }.takeIf { layers?.clear == true || edit.blur > 0f }, played = { played = true }, both = ::both, next = onNext,
         ),
         model,
     ) else ResultScreen(
@@ -403,7 +401,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
                 { x, y ->
                     val i = inside
                     val at = ((x - i.left) / i.width).coerceIn(0f, 1f) to ((y - i.top) / i.height).coerceIn(0f, 1f)
-                    steps.now.let { e -> e.original(at.first, at.second, r.width, r.height, tilt).let { (u, v) -> change(e.copy(focusX = u, focusY = v, blur = if (e.blur > 0f) e.blur else 0.6f)) } }
+                    steps.now.let { e -> e.original(at.first, at.second, r.width, r.height, tilt).let { (u, v) -> change(e.copy(focusX = u, focusY = v, blur = if (e.blur > 0f) e.blur else SOFT)) } }
                 }
             },
             // Was eingeschaltet ist, muss sich auch ausschalten lassen, selbst wenn es zu diesem Foto nicht (mehr) passt

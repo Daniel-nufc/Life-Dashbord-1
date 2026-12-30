@@ -57,8 +57,11 @@ internal class Impression(val taste: Float, internal val view: FloatArray) {
  * - PP-OCRv5 (mobile, zwei Netze): Wo steht Schrift, und lässt sie sich lesen?
  * - Depth Anything V2 (small): Was ist nah, was ist fern?
  */
-class Models(files: ModelFiles, threads: Int = 4) : AutoCloseable {
+class Models(private val files: ModelFiles, private val threads: Int = 4) : AutoCloseable {
     private val body = lazy { BodyFinder(files, threads) }
+
+    /** Die größte Person im Bild, sauber freigestellt; siehe [cutOut]. Das Netz wird nur dafür geladen. */
+    internal fun person(img: RgbImage) = cutOut(files, img, threads)
 
     /** Blickrichtung der Person in [box], siehe [Body.gaze]. */
     fun gaze(img: RgbImage, box: Frame): Int = body.value.at(img, box)?.gaze ?: 0

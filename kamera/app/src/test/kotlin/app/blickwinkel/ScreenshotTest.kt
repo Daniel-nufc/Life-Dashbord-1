@@ -64,6 +64,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.Matte
 import androidx.compose.ui.test.click
 import org.junit.Rule
 import org.junit.Test
@@ -917,9 +918,9 @@ class ScreenshotTest {
         rule.onNodeWithText("Nächste Pose").performClick()
         assertEquals("weiter", went)
         rule.mainClock.advanceTimeBy(500)
-        fun top() = rule.onNodeWithText("Neben dem Vorbild").fetchSemanticsNode().boundsInRoot.top
+        fun top() = rule.onNodeWithText("Vergleichen").fetchSemanticsNode().boundsInRoot.top
         val before = top()
-        rule.onNodeWithText("Neben dem Vorbild").performClick()
+        rule.onNodeWithText("Vergleichen").performClick()
         rule.mainClock.advanceTimeBy(500)
         rule.waitForIdle()
         shot("109_nebeneinander")
@@ -937,6 +938,71 @@ class ScreenshotTest {
         java.io.File(System.getProperty("screenshots.dir")!!).resolve("110_paar.png").outputStream().use { pair.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertTrue(pair.width.toFloat() / pair.height in 0.8f..1.91f)
         assertTrue(duo(model, Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888)).let { it.width.toFloat() / it.height } < 1.91f)
+    }
+
+    @Test
+    fun unschaerfeBleibtBeimWechseln() {
+        fun v(l: Look) = Version(l.title, null, Edit(look = l), plain = l == Look.ORIGINAL)
+        val auto = v(Look.AUTO); val original = v(Look.ORIGINAL); val cinema = v(Look.KINO)
+        val b = Backdrop()
+        // Im Editor eigene Stärke und Schärfe gewählt
+        val mine = auto.edit.copy(blur = 0.9f, focusX = 0.3f, focusY = 0.4f)
+        assertEquals(cinema.edit.soft(mine), b.pick(cinema, mine, false))
+        val bare = b.pick(original, mine, false)
+        assertEquals("Das Original ist ganz scharf", original.edit, bare)
+        assertEquals("und danach geht es weiter wie davor", cinema.edit.soft(mine), b.pick(cinema, b.pick(original, bare, true), true))
+        // Aus und wieder an
+        val off = b.flip(mine)
+        assertEquals(0f, off.blur)
+        assertEquals(mine, b.flip(off))
+        assertEquals("Aus bleibt aus", 0f, b.pick(cinema, b.pick(original, off, false), true).blur)
+        // Auf dem Original eingeschaltet, dann gewechselt: Es bleibt an. „Original“ bleibt dabei als gewählt markiert, statt „Deine“ zu überschreiben
+        val soft = b.flip(original.edit)
+        assertTrue(original.fits(soft) && b.pick(auto, soft, true).blur > 0f)
+        assertEquals(SOFT, Backdrop().flip(auto.edit).blur)
+    }
+
+    @Test
+    fun abzugMitUnschaerfe() {
+        rule.mainClock.autoAdvance = false
+        val r = reveal()
+        var edit by androidx.compose.runtime.mutableStateOf(r.versions[2].edit)
+        var ready by androidx.compose.runtime.mutableStateOf(false)
+        val t = Templates.builtIn(rule.activity).first { it.near }
+        var model by androidx.compose.runtime.mutableStateOf<Bitmap?>(null)
+        rule.show {
+            RevealScreen(
+                r.shown, r.before, r.raw, null, r.versions, edit, "Hintergrund weich", "Galaxy S25", true, true, false,
+                RevealActions(soften = { edit = edit.copy(blur = if (edit.blur > 0f) 0f else 0.6f) }.takeIf { ready }, next = {}), model, still = true,
+            )
+        }
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Unschärfe").assertDoesNotExist()
+        ready = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeBy(800)
+        rule.onNodeWithText("Unschärfe").performClick()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeBy(300)
+        assertTrue(edit.blur > 0f)
+        // Die Fassung bleibt dieselbe, nur weicher
+        assertTrue(r.versions[2].fits(edit))
+        shot("111_unschaerfe")
+        // Mit Vorbild rückt nichts, wenn der Schalter dazukommt
+        val print = runBlocking { Templates.photo(rule.activity, t) }
+        ready = false
+        model = print
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Unschärfe").assertDoesNotExist()
+        fun left() = rule.onNodeWithText("Vergleichen").fetchSemanticsNode().boundsInRoot.left
+        val before = left()
+        ready = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeBy(500)
+        assertEquals(before, left(), 1f)
+        rule.onNodeWithText("Unschärfe").assertExists()
+        shot("112_unschaerfe_vorbild")
     }
 
     @Test
@@ -2033,7 +2099,7 @@ class ScreenshotTest {
     }
 
     @Test
-    fun `Tiefe und Unschärfe werden gemerkt`() {
+    fun tiefeWirdGemerkt() {
         val uri = android.net.Uri.parse("content://media/external/images/media/77")
         assertNull(DepthStore.load(rule.activity, uri))
         val l = depthOfPhoto()
@@ -2042,8 +2108,13 @@ class ScreenshotTest {
         assertEquals(l.focus, back.focus)
         assertTrue(back.clear && back.w == l.w && back.near.indices.all { kotlin.math.abs(back.near[it] - l.near[it]) < 0.003f })
         assertNull("Karten von vor 2.3 gehen noch auf", back.subject)
-        DepthStore.save(rule.activity, uri, Layers(l.w, l.h, l.near, l.focus, true, FloatArray(l.w * l.h) { 0.5f }))
+        DepthStore.save(rule.activity, uri, Layers(l.w, l.h, l.near, l.focus, true, FloatArray(l.w * l.h) { 0.5f }, FloatArray(l.w * l.h)))
         assertEquals(0.5f, DepthStore.load(rule.activity, uri)!!.subject!![7], 0.01f)
+        assertTrue("Karten von vor 5.6 werden neu gerechnet, andere nicht", !back.looked && DepthStore.load(rule.activity, uri)!!.let { it.looked && it.person == null })
+        val matte = Matte(30, 40, FloatArray(30 * 40) { if (it % 30 < 10) 1f else 0f })
+        DepthStore.save(rule.activity, uri, Layers(l.w, l.h, l.near, l.focus, true, FloatArray(l.w * l.h), FloatArray(l.w * l.h), matte))
+        val whole = DepthStore.load(rule.activity, uri)!!
+        assertTrue(whole.looked && whole.person!!.let { it.w == 30 && it.h == 40 && it.on.contentEquals(matte.on) })
         DepthStore.forget(rule.activity, uri)
         assertNull(DepthStore.load(rule.activity, uri))
         val e = Edit(blur = 0.5f, focusX = 0.2f, focusY = 0.9f)

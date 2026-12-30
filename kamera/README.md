@@ -18,7 +18,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Geradestellen aus der Handylage, bei Galeriefotos aus dem Bild | `composer/…/Level.kt`, `Upright.kt` |
 | CameraX, Sensor, Belichtung, Auslösen | `app/…/CameraEngine.kt`, `PoseTracker.kt` |
 | Eigene Regler, Farbmischer, Kurve, Effekte | `composer/…/Retouch.kt` (`Tune`, `Retoucher`), gemeinsame Bausteine in `Pixels.kt` |
-| Nah und fern, Unschärfe wie von einer großen Linse | `composer/…/Depth.kt` (`Layers`, `LensBlur`), `app/…/DepthStore.kt` |
+| Nah und fern, Unschärfe wie von einer großen Linse | `composer/…/Depth.kt` (`Layers`, `LensBlur`), bei Menschen `Portraiture.kt`, `app/…/DepthStore.kt` |
 | Aussehen: Farben, Schrift, Stiftstrich, Menü, Knöpfe | `app/…/Design.kt` |
 | Einstellungen, Erklärung, Lizenzen | `app/…/Setup.kt` |
 | Tagebuch auf dem Handy (Suchdauer, Fehler), zum Teilen von Hand | `app/…/Journal.kt` |
@@ -558,7 +558,7 @@ Daniel: Knöpfe waren schwer zu finden, es fehlten Menü und Struktur, und es so
 Daniels Beispiel: ein halb verdecktes blaues Auto weit hinten an der Straße, davor unscharfe Blätter.
 - **Zweimal hinsehen** (`Models.confirm`): Ein schwacher Verdacht auf Mensch, Tier, Auto oder Boot zählt nur, wenn zwei verschiedene Netze ihn aus der Nähe bestätigen.
 - **Rahmen aus Nahem** (`Scene.look`, `Composer.framed`): Was viel näher ist als das Motiv, darf am Rand stehen und gibt dort einen Bonus; mitten davor kostet es. Der Fokus geht auf das Motiv, nicht auf die Bildmitte (`CameraEngine.aim`).
-- **Unschärfe** im Editor (Effekte, antippen = dort scharf) und als fertige Version „Tiefe“, wenn sich das Motiv klar abhebt (`Layers.clear`). Hintergrund und Vordergrund werden getrennt gerechnet, sonst bekommt das Motiv einen Schein.
+- **Unschärfe** im Editor (Effekte, antippen = dort scharf) und als Schalter im Abzug (im Editor als Version „Tiefe“), wenn sich das Motiv klar abhebt (`Layers.clear`). Hintergrund und Vordergrund werden getrennt gerechnet, sonst bekommt das Motiv einen Schein.
 - Aus Büchern (H. R. Poore, Pictorial Composition; Barnet Book of Photography, beide gemeinfrei) wurden 20 Regeln übersetzt und an 200 Fotos mit Noten von Menschen gemessen. Fast alles kann das Ausschnitt-Netz schon. Übrig blieb: wenig Nahes im Weg (zusätzlich +0,06), Einrahmung (allein 0,18). Eingebaut ist nur das.
 
 ### 4.5: Ein neues Auge
@@ -716,7 +716,24 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 
 - **Verworfen – aufhellen wie bei der Suche (`lit`):** für Gesichter schlechter (dunkel 15 statt 23 von 28), es verstärkt das Rauschen. **Verworfen – zweiter Versuch mit geglättetem Bild, wenn keins gefunden wurde:** nur 3 Gesichter mehr bei doppelter Rechenzeit.
 
+### 5.6: Weicher Hintergrund bei Porträts
+- **Eine Person bleibt ganz scharf** (`Portraiture.kt`): Bisher entschied allein die Entfernung. Eine Hand weit vor dem Gesicht verschwamm, beim Blick über die Schulter sogar das Gesicht, und an den Haaren blieb ein heller Saum. Jetzt stellt `person.onnx` die Person frei (`Layers.person`, viel feiner als die Tiefenkarte), und die Karte rückt an sie heran. Das gilt nur, wenn die Aufteilung in Flächen dort auch einen Menschen sieht; sonst bleibt alles wie vorher. Wer direkt daneben steht, bleibt mit scharf.
+- **Schalter „Unschärfe“ im Abzug** statt der Fassung „Tiefe“ ganz hinten in der Reihe: Er verbindet sich mit jedem Filter und merkt sich eigene Stärke und Schärfe aus dem Editor (`Backdrop`). Er steht nur da, wenn hinter der Person etwas los ist (`unrest`), vor einer glatten Wand sähe man keinen Unterschied. „Neben dem Vorbild“ heißt jetzt „Vergleichen“, damit alle drei Knöpfe in eine Zeile passen.
+- Antippen im Editor meint bei einer Person die ganze Person. Karten von vor 5.6 werden beim Öffnen einmal neu gerechnet (`Layers.looked`), dann lässt sich das Foto auch noch einmal speichern.
+- **Gemessen** an 56 Porträts (42 Vorbilder, 14 andere aus PD12M), dazu 19 Schnappschüsse nur angesehen:
+
+| | vorher | jetzt |
+|---|---|---|
+| Hand zu mindestens 30 % unscharf (20 Fotos mit Händen) | 7 | **0** |
+| Gesicht zu mindestens 30 % unscharf | 2 | **0** |
+| Unschärfe angeboten | 33 | 28 |
+
+  Angeboten wird sie seltener, weil knapp die Hälfte vor einer glatten Wand steht. Kostet am Rechner rund 0,3 Sekunden mehr, auf dem Handy nicht gemessen.
+- **Bekannte Grenze:** Sehr schmale Dinge direkt neben dem Körper, die nicht zur Person zählen (ein Stock, ein Kabel), können mit weich werden. Ist die Person ganz weggeschnitten, wird trotzdem der Rest weich.
+- **Geprüft, nichts geändert:** Schneidet „Näher“ und der Zuschnitt fürs Hochformat bei Porträts Köpfe an? Von 74 Bildern mit erkanntem Gesicht verlor eins etwas Haar, keins das Kinn. Die Suche nach dem Ausschnitt ist unverändert.
+
 ## Stand
+Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Voller Testlauf steht noch aus. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.

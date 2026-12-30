@@ -119,6 +119,8 @@ data class Edit(
     fun use(p: Palette, amount: Float = OWN_AMOUNT) = copy(look = Look.AUTO, amount = amount, palette = p)
     /** Sieht das Foto genauso aus? Das Erkannte zählt nur bei „Auto“ mit. */
     fun same(o: Edit) = settled == o.settled
+    /** Mit dem Hintergrund von [o], so weich oder scharf, wie er dort ist. */
+    fun soft(o: Edit) = copy(blur = o.blur, focusX = o.focusX, focusY = o.focusY)
     private val settled get() = if (look == Look.AUTO && palette == null) this else copy(mood = null)
 
     val plain get() = look == Look.ORIGINAL && palette == null

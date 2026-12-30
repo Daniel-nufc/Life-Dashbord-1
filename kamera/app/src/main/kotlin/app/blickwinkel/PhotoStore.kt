@@ -173,7 +173,7 @@ object PhotoStore {
     /** Doppelbelichtung mit einem zweiten Foto. */
     suspend fun double(src: Bitmap, d: DoubleExposure, second: RgbImage, s: DoubleExposure.Style): Bitmap = striped(src) { px, y -> d.apply(px, y, src.width, src.height, second, s) }
 
-    /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv, blau = Himmel. */
+    /** Dreht und schneidet die Tiefenkarte wie das Foto; [move] bekommt sie als Bild: rot = nah, grün = Motiv, blau = Himmel. Die Person braucht nur die Unschärfe, und die kommt vor dem Zuschnitt. */
     suspend fun place(l: Layers, move: suspend (Bitmap) -> Bitmap): Layers {
         fun byte(m: FloatArray?, i: Int) = ((m?.get(i) ?: 0f) * 255).roundToInt().coerceIn(0, 255)
         val px = IntArray(l.w * l.h) { i -> Color.rgb(byte(l.near, i), byte(l.subject, i), byte(l.sky, i)) }

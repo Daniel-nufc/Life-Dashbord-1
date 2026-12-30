@@ -135,6 +135,12 @@ object Library {
 
     private fun versions(context: Context, uri: Uri): List<Pair<String, String>> = prefs(context).getString(SAVED + uri, null).orEmpty().lines().chunked(2).filter { it.size == 2 }.map { (f, e) -> f to e }
 
+    /** Fassungen mit weichem Hintergrund sehen jetzt anders aus als die gespeicherten. */
+    fun changed(context: Context, uri: Uri) {
+        val left = versions(context, uri).filter { (_, e) -> Edit.decode(e)?.blur == 0f }
+        prefs(context).edit().putString(SAVED + uri, left.joinToString("\n") { (f, e) -> "$f\n$e" }).apply()
+    }
+
     /** Liegt genau diese Fassung schon in der Galerie? */
     suspend fun isSaved(context: Context, uri: Uri, edit: Edit): Boolean = withContext(Dispatchers.IO) {
         val now = Edit.decode(edit.encode())!!

@@ -3,6 +3,7 @@ package app.blickwinkel
 import android.content.Context
 import android.net.Uri
 import app.blickwinkel.composer.Layers
+import app.blickwinkel.composer.Matte
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -49,8 +50,11 @@ object DepthStore {
             val subject = ByteArray(w * h).takeIf { b -> runCatching { s.readFully(b) }.isSuccess }
             // Und bis 3.7 fehlte der Himmel
             val sky = ByteArray(w * h).takeIf { b -> subject != null && runCatching { s.readFully(b) }.isSuccess }
-            fun floats(b: ByteArray) = FloatArray(w * h) { (b[it].toInt() and 255) / 255f }
-            Layers(w, h, floats(near), focus, clear, subject?.let(::floats), sky?.let(::floats))
+            fun floats(b: ByteArray) = FloatArray(b.size) { (b[it].toInt() and 255) / 255f }
+            // Seit 5.6 die freigestellte Person, oder eine Null, wenn da keine ist
+            val wide = if (sky == null) -1 else runCatching { s.readInt() }.getOrDefault(-1)
+            val person = if (wide <= 0) null else s.readInt().let { high -> Matte(wide, high, floats(ByteArray(wide * high).also(s::readFully))) }
+            Layers(w, h, floats(near), focus, clear, subject?.let(::floats), sky?.let(::floats), person, looked = wide >= 0)
         }
     }.getOrNull()
 
@@ -64,7 +68,11 @@ object DepthStore {
                 s.writeFloat(l.focus.endInclusive)
                 s.writeBoolean(l.clear)
                 s.write(ByteArray(l.near.size) { (l.near[it] * 255).roundToInt().toByte() })
-                for (m in listOfNotNull(l.subject, l.sky)) s.write(ByteArray(m.size) { (m[it] * 255).roundToInt().toByte() })
+                fun write(m: FloatArray) = s.write(ByteArray(m.size) { (m[it] * 255).roundToInt().toByte() })
+                listOfNotNull(l.subject, l.sky).forEach(::write)
+                if (!l.looked || l.subject == null || l.sky == null) return@use
+                s.writeInt(l.person?.w ?: 0)
+                l.person?.let { s.writeInt(it.h); write(it.on) }
             }
         }
     }

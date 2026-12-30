@@ -807,7 +807,13 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         // Das Motiv muss aus einem Guss sein und darf nicht das halbe Bild füllen
         val solid = cells.sumOf { if (it.first in focus.start - 0.05f..focus.endInclusive + 0.05f) it.second.toDouble() else 0.0 } / max(total, 1e-6)
         val room = near.count { it in focus } / near.size.toFloat()
-        return Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject, sky = sky)
+        val usual = Layers(w, h, near, focus, clear = plain.spread() > 0.4f && solid > 0.7 && room in 0.03f..0.55f, subject = subject, sky = sky)
+        val seen = FloatArray(near.size) { i -> if (labels[((i / w + 0.5f) * m / h).toInt() * m + ((i % w + 0.5f) * m / w).toInt()] == PERSON) 1f else 0f }
+        if (seen.average() < Portraiture.LEAST) return usual
+        // Reicht dafür der Speicher nicht, geht es ohne, und beim nächsten Öffnen noch einmal
+        val matte = try { models.person(img).let { (pw, ph, cut) -> Matte(pw, ph, cut) } } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
+        if (matte == null) return Layers(w, h, near, focus, usual.clear, subject, sky, looked = false)
+        return Portraiture.of(img, usual, matte, seen) ?: usual
     }
 
     /**
@@ -1106,6 +1112,7 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
     private companion object {
         // Klassen aus ADE20K
         const val SKY = 2
+        const val PERSON = 12
         val PLANTS = setOf(4, 9, 17, 29, 66, 72)
         val MEAL = setOf(120)
         val SEA = setOf(21, 26, 60, 109, 128)
