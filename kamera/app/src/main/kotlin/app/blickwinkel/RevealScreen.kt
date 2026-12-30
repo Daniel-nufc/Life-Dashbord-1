@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +58,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -171,6 +174,8 @@ internal fun RevealScreen(
     var asked by remember { mutableStateOf(false) }
     /** Dein Foto und das Vorbild nebeneinander. */
     var side by remember { mutableStateOf(false) }
+    /** So hoch ist der Abzug allein. Nebeneinander bleibt der Platz, sonst springen die Knöpfe unter dem Finger weg. */
+    var tall by remember { mutableIntStateOf(0) }
     /** Der Finger liegt auf dem Bild. */
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { come.animateTo(1f, tween(420, easing = LinearOutSlowInEasing)) }
@@ -224,7 +229,7 @@ internal fun RevealScreen(
             }
         }
         val under = if (held && original != null) original else if (!done) waiting else if (part.value < 1f) before else photo
-        if (side && model != null && done) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (side && model != null && done) Row(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { tall.toDp() }), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             for ((b, name) in listOf(model to "Vorbild", photo!! to "Du")) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.background(Paper, FrameCorner).padding(5.dp)) {
                     Image(b.asImageBitmap(), name, Modifier.fillMaxWidth().aspectRatio(b.width / b.height.toFloat()), contentScale = ContentScale.Crop)
@@ -235,7 +240,7 @@ internal fun RevealScreen(
         // Wer sich im Editor einen Rahmen ausgesucht hat, bekommt keinen zweiten darum
         else Print(
             under, photo.takeIf { done && !held && part.value < 1f }, part.value, if (held && original != null) "Original" else "Dein Foto",
-            if (edit.border == Border.NONE) 9.dp else 0.dp, gestures.graphicsLayer { alpha = come.value; scaleX = 0.96f + 0.04f * come.value; scaleY = scaleX },
+            if (edit.border == Border.NONE) 9.dp else 0.dp, gestures.onSizeChanged { tall = it.height }.graphicsLayer { alpha = come.value; scaleX = 0.96f + 0.04f * come.value; scaleY = scaleX },
         ) {
             AnimatedVisibility(hint && !edit.same(ORIGINAL), Modifier.align(Alignment.BottomCenter).padding(12.dp), fadeIn(), fadeOut()) { OnPhoto("Halten zeigt das Original", Modifier) }
         }

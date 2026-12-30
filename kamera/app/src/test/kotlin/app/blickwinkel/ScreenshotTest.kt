@@ -917,10 +917,14 @@ class ScreenshotTest {
         rule.onNodeWithText("Nächste Pose").performClick()
         assertEquals("weiter", went)
         rule.mainClock.advanceTimeBy(500)
+        fun top() = rule.onNodeWithText("Neben dem Vorbild").fetchSemanticsNode().boundsInRoot.top
+        val before = top()
         rule.onNodeWithText("Neben dem Vorbild").performClick()
         rule.mainClock.advanceTimeBy(500)
         rule.waitForIdle()
         shot("109_nebeneinander")
+        // Der Knopf bleibt unter dem Finger
+        assertEquals(before, top(), 2f)
         rule.onNodeWithContentDescription("Vorbild").assertExists()
         rule.onNodeWithContentDescription("Du").assertExists()
         shot("109_nebeneinander")
