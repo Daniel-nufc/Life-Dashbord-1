@@ -46,6 +46,45 @@ class PortraitTest {
     }
 
     @Test
+    fun schieferKopfPasstNicht() {
+        fun ready(me: Head) = coach(Portrait(straight, emptyList()), Portrait(me, emptyList()), true, true).ready
+        assertTrue(ready(straight.copy(roll = straight.roll + 8)))
+        assertTrue(!ready(straight.copy(roll = straight.roll + 15)))
+        assertTrue(!ready(straight.copy(yaw = straight.yaw + 20)))
+    }
+
+    /** Verdeckt das Handy im Spiegel das halbe Gesicht, rät das Netz „ganz zur Seite“. Dazu sagt die App nichts. */
+    @Test
+    fun hinterDemHandyKeineFalscheAnsage() {
+        val hidden = Portrait(straight.copy(yaw = 65f, clear = false), emptyList())
+        assertTrue(coach(Portrait(straight, emptyList()), hidden, true, true, glass = true).ready)
+        assertNull(coach(Portrait(straight.copy(clear = false), emptyList()), hidden, true, true).cue)
+    }
+
+    /** Ein Story-Bild (9:16) mit jemandem auf einer Treppe: Früher wurden daraus Kopf und Schultern, und die Beine fehlten. */
+    @Test
+    fun werGanzZuSehenIstBehaeltSeineBeine() {
+        val story = 9f / 16
+        fun person(size: Float) = Portrait(straight.copy(size = size), emptyList(), story)
+        assertNull(person(0.11f).close(1080, 1920))
+        val near = person(0.2f).close(1080, 1920)!!
+        assertEquals(0.75f, near.width * 1080 / (near.height * 1920), 0.01f)
+        assertTrue(0.2f / near.height >= Portrait.NEAR)
+    }
+
+    /** Im Spiegel gehört das Handy zur Pose: Es bleibt am Gesicht, bewegt wird man selbst. */
+    @Test
+    fun imSpiegelBleibtDasHandyAmGesicht() {
+        fun say(want: Head) = coach(Portrait(want, emptyList()), Portrait(straight, emptyList()), mirror = true, held = true, glass = true).cue
+        assertEquals("Näher an den Spiegel", say(straight.copy(size = straight.size * 1.5f)))
+        assertEquals("Etwas weg vom Spiegel", say(straight.copy(size = straight.size * 0.6f)))
+        // Dreht sich das Handy nach links, wandert alles im Bild nach rechts; kippt es hoch, wandert alles nach unten
+        assertEquals("Handy etwas nach links drehen", say(straight.copy(x = straight.x + 0.2f)))
+        assertEquals("Handy etwas nach oben kippen", say(straight.copy(y = straight.y + 0.15f)))
+        assertNull(say(straight))
+    }
+
+    @Test
     fun handAnsagen() {
         val cheek = Portrait(straight, listOf(hand(0.63f, 0.42f)))
         val none = Portrait(straight, emptyList())

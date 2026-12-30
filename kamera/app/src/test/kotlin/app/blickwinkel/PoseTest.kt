@@ -20,6 +20,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -73,11 +74,12 @@ class PoseTest {
     @Test
     fun vorbilder() = runBlocking {
         val all = Templates.builtIn(rule.activity)
-        assertTrue(all.size >= 75)
+        assertTrue(all.size >= 70)
         // Alle Portraits stehen vorn, und fast alle kennt die App genau
         assertEquals(all.count { it.near }, all.indexOfFirst { !it.near })
-        assertTrue(all.count { it.portrait != null } >= 45)
-        assertTrue(all.all { it.known } && all.none { !it.near && it.portrait != null })
+        assertTrue(all.count { it.portrait != null } >= 40)
+        // Nah ohne Portrait hiesse: Die App vergleicht Beine, die niemand sieht
+        assertTrue(all.all { it.known && (it.portrait != null) == it.near } && all.none { !it.near && it.portrait != null })
         assertEquals(all.size, all.map { it.title }.distinct().size)
         PoseGroup.entries.forEach { g -> assertTrue("$g", all.count { it.group == g } >= 4) }
         for (t in all) {
@@ -232,6 +234,21 @@ class PoseTest {
         assertTrue(light)
         ui = ui.copy(glow = true)
         shot("39b_blitz")
+        // Solange es leuchtet, sieht man die Knoepfe nicht, also duerfen sie auch nichts tun
+        light = false
+        rule.onNodeWithContentDescription("Blitz vom Bildschirm").performTouchInput { click() }
+        assertFalse(light)
+        // Beide Haende im Bild: Das Handy muss lehnen
+        ui = ui.copy(glow = false, ghost = ghost.copy(both = true))
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Vorbild wechseln").tap()
+        rule.onNodeWithText("Handy anlehnen, 5 Sekunden Timer").assertExists()
+        shot("39c_anlehnen")
+        ui = ui.copy(ghost = ghost.copy(mirror = true))
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Allein fotografieren").assertDoesNotExist()
     }
 
     @Test

@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,9 +68,11 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -251,7 +254,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var ghost by remember { mutableStateOf<Ghost?>(null) }
     var rebind by remember { mutableIntStateOf(0) }
     /** Die Selfie-Kamera kam mit dem Vorbild und geht auch wieder mit ihm. */
-    var lent by remember { mutableStateOf(false) }
+    var lent by remember { mutableStateOf<Boolean?>(null) }
     fun styleKey(near: Boolean) = if (near) "ghostnah" else "ghost"
     var cutting by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf<List<Template>>(emptyList()) }
@@ -288,13 +291,15 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     /** Auslöser gedrückt, auf dem Bildschirm oder mit der Lautstärketaste. Mit Timer startet er erst das Zählen, ein zweiter Druck bricht ab. */
     fun press() {
         if (counting != null) return stopCounting()
-        if (timer == 0 || engine.capturing) return take()
+        // Sind beide Hände auf dem Vorbild, lehnt das Handy irgendwo, und man muss erst hinkommen
+        val wait = if (timer == 0 && engine.front && engine.template?.both == true) BOTH_SECONDS else timer
+        if (wait == 0 || engine.capturing) return take()
         engine.hold(true)
         counting = scope.launch {
             // Aus ein paar Metern hört man besser, als man liest. Ist der Medienton leise, bleibt es still
             val tones = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull()
             try {
-                for (n in timer downTo 1) {
+                for (n in wait downTo 1) {
                     count = n
                     androidView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     tones?.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
@@ -342,14 +347,17 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         scope.launch {
             val s = Templates.stencil(context, t) ?: return@launch
             val style = GhostStyle.entries.find { it.name == prefs.getString(styleKey(t.near), null) } ?: if (t.near) GhostStyle.PHOTO else GhostStyle.PERSON
+            // Mitten in der Aufnahme ließe sich die Kamera nicht wechseln
+            snapshotFlow { engine.capturing }.first { !it }
             val before = engine.template
             engine.useTemplate(t)
             // Ausgeblendet oder ganz verdeckt soll kein neues Vorbild anfangen
-            ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person?.asImageBitmap(), s.outline?.asImageBitmap(), style, prefs.getFloat("strength", 0.5f).coerceIn(0.25f, 0.75f), near = t.near, id = t.id, tip = t.tip)
+            ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person?.asImageBitmap(), s.outline?.asImageBitmap(), style, prefs.getFloat("strength", 0.5f).coerceIn(0.25f, 0.75f), near = t.near, id = t.id, tip = t.tip, both = t.both, mirror = t.mirror)
             // Porträts hält man selbst. Wer die Kamera danach von Hand wechselt, behält sie auch beim nächsten Vorbild derselben Art
-            if (before == null) lent = false
-            if (before?.selfie != t.selfie && engine.front != t.selfie && engine.flipCamera()) {
-                lent = t.selfie
+            if (before == null) lent = null
+            val front = engine.front
+            if (before?.selfie != t.selfie && front != t.selfie && engine.flipCamera()) {
+                if (lent == null) lent = front
                 rebind++
             }
             place = Place.CAMERA
@@ -357,10 +365,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
 
     fun changeGhost(g: Ghost?) {
+        if (engine.capturing) return
         if (g == null) {
             engine.useTemplate(null)
-            if (lent && engine.front && engine.flipCamera()) rebind++
-            lent = false
+            if (lent == !engine.front && engine.flipCamera()) rebind++
+            lent = null
         } else {
             if (g.flip != ghost?.flip) engine.useTemplate(engine.template, g.flip)
             prefs.edit().putString(styleKey(g.near), g.style.name).putFloat("strength", g.strength).apply()
@@ -389,6 +398,8 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 }
                 if (failed > 0) Toast.makeText(context, if (uris.size == 1) "Das Bild ließ sich nicht öffnen." else "Nicht alle Bilder ließen sich öffnen.", Toast.LENGTH_LONG).show()
             } finally {
+                // Was zu lange brauchte, kann trotzdem noch angekommen sein
+                own = withContext(NonCancellable + Dispatchers.IO) { Templates.own(context) }
                 cutting = false
             }
         }
@@ -672,7 +683,12 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
     val near = remember(ghost?.near, own) { ghost?.let { g -> own + templates.filter { it.near == g.near } }.orEmpty() }
     // Zum Leuchten gehört auch die Helligkeit; danach gilt wieder die eingestellte
-    LaunchedEffect(engine.glow) { (context as? android.app.Activity)?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = if (engine.glow) 1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } } }
+    DisposableEffect(engine.glow) {
+        fun shine(v: Float) = (context as? android.app.Activity)?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = v } }
+        if (engine.glow) shine(1f)
+        // Auch wenn gleich darauf das Ergebnis aufgeht und es den Sucher nicht mehr gibt
+        onDispose { shine(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
+    }
     CameraScreen(
         CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
         remember(engine) {

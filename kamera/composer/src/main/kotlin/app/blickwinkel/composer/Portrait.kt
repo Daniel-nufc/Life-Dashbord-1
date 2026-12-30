@@ -51,8 +51,11 @@ class Portrait(val head: Head, val hands: List<Hand>, val ratio: Float = Format.
     /** Nah genug, dass das Gesicht wichtiger ist als die Haltung? */
     val near get() = head.size >= NEAR
 
-    /** Kopf mit Haaren, Schultern und Händen, um daraus ein Vorbild zu schneiden; null = dafür ist die Person zu weit weg. */
-    fun around(): Frame? {
+    /** Der Zuschnitt auf 3:4 um Kopf und Hände in einem Bild dieser Größe; null = auch darin wäre das Gesicht zu klein für ein Porträt. */
+    fun close(width: Int, height: Int): Frame? = around()?.let { frameFor(width, height, it) }?.takeIf { head.size / it.height >= NEAR }
+
+    /** Kopf mit Haaren, Schultern und Händen; null = dafür ist die Person zu weit weg. */
+    internal fun around(): Frame? {
         if (head.size < NEAR / 2) return null
         val wide = 1.05f * head.size / ratio
         val l = min(head.x - wide, hands.minOfOrNull { h -> (0..20).minOf(h::x) } ?: 1f)
@@ -84,8 +87,9 @@ class Portrait(val head: Head, val hands: List<Hand>, val ratio: Float = Format.
 /**
  * Vergleicht ein Porträt mit dem Vorbild. Immer nur eine Ansage: erst Abstand und Platz, dann eine fehlende Hand, dann was am meisten abweicht.
  * Links und rechts aus Sicht der Person. [mirror]: Das Bild ist gespiegelt (Selfie-Kamera). [held]: Die Person hält das Handy selbst.
+ * [glass]: Foto in den Spiegel. Das Handy gehört zur Pose und bleibt am Gesicht, also bewegt sich die Person oder kippt es nur.
  */
-fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean): Coach {
+fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean, glass: Boolean = false): Coach {
     val a = want.head
     val b = me.head
     val scale = b.size / a.size
@@ -94,6 +98,13 @@ fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean): Coach {
     val dx = a.x - b.x
     val dy = a.y - b.y
     val place = when {
+        glass -> when {
+            scale > FAR -> "Etwas weg vom Spiegel"
+            scale < CLOSE -> "Näher an den Spiegel"
+            abs(dx) > SHIFT && (abs(dx) * want.ratio >= abs(dy) || abs(dy) <= SHIFT) -> "Handy etwas nach ${side(dx < 0)} drehen"
+            abs(dy) > SHIFT -> "Handy etwas nach ${if (dy > 0) "oben" else "unten"} kippen"
+            else -> null
+        }
         scale > FAR -> if (held) "Handy weiter weg" else "Geh ein Stück zurück"
         scale < CLOSE -> if (held) "Handy näher ran" else "Komm ein Stück näher"
         abs(dx) > SHIFT && abs(dx) * want.ratio >= abs(dy) -> "Kopf etwas nach " + side(dx > 0)
@@ -108,6 +119,8 @@ fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean): Coach {
     val pitch = b.pitch - a.pitch
     val turn = when {
         a.clear && b.clear -> abs(yaw)
+        // Hinter dem Handy oder auf dem Vorbild selbst nicht zu erkennen: dann lieber nichts dazu sagen
+        glass && !b.clear || !a.clear && abs(a.yaw) < ASIDE -> 0f
         // Von da an ist nur die Richtung bekannt, bei Sonnenbrille oder gesenktem Kopf manchmal nicht einmal die
         max(abs(a.yaw), abs(b.yaw)) < ASIDE || abs(a.yaw) > 30 && abs(b.yaw) > 30 && a.yaw * b.yaw > 0 -> 0f
         else -> max(abs(yaw), 30f)
@@ -137,9 +150,10 @@ fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean): Coach {
         if (sa > 0.55f && sb < 0.2f) faults += Fault(1f, "Und jetzt lächeln")
         else if (sa < 0.1f && sb > 0.6f) faults += Fault(1f, "Nicht lächeln, Mund locker zu")
     }
-    val cue = place ?: faults.maxByOrNull { it.size }?.text
-    // Eine passende Hand darf einen schiefen Kopf nicht ausgleichen
-    return Coach(match, cue, place == null && if (cue == null) match > 0.7f else min(face, match) > 0.86f)
+    val worst = faults.maxByOrNull { it.size }
+    val cue = place ?: worst?.text
+    // Eine passende Hand darf einen schiefen Kopf nicht ausgleichen, und was man deutlich sieht, ist kein „Passt“
+    return Coach(match, cue, place == null && (worst == null || worst.size < VISIBLE) && if (cue == null) match > 0.7f else min(face, match) > 0.86f)
 }
 
 /** Wohin die Hand soll, in Worten. Gemessen in Gesichtshöhen von der Mitte des Gesichts aus. */
@@ -187,6 +201,8 @@ private const val FAR = 1.28f
 private const val CLOSE = 0.78f
 private const val SHIFT = 0.09f
 private const val ASIDE = 45f
+/** Ab hier sieht man einen Fehler auch ohne Vorbild daneben, etwa 13 Grad Neigung. */
+private const val VISIBLE = 1.4f
 
 /** Findet Gesicht und Hände (MediaPipe) und verfolgt sie von Bild zu Bild, darum je Kamera ein eigenes Objekt und nur ein Thread. */
 class PortraitFinder(files: ModelFiles, threads: Int = 3) : AutoCloseable {

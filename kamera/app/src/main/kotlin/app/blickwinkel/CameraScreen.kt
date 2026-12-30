@@ -201,6 +201,8 @@ data class Ghost(
     val style: GhostStyle = GhostStyle.PERSON, val strength: Float = 0.5f, val flip: Boolean = false,
     /** Porträt: nur Gesicht und Hände. */
     val near: Boolean = false, val id: String = "", val tip: String = "",
+    /** Beide Hände sind im Bild: Das Handy muss irgendwo lehnen. [mirror]: Foto in den Spiegel, das Handy gehört zur Pose. */
+    val both: Boolean = false, val mirror: Boolean = false,
 ) {
     val shown get() = if (person == null || outline == null) GhostStyle.PHOTO else style
     val image get() = when (shown) { GhostStyle.PHOTO -> photo; GhostStyle.PERSON -> person!!; GhostStyle.OUTLINE -> outline!! }
@@ -325,10 +327,14 @@ fun motifText(m: Motif?) = when (m) {
 fun CameraScreen(ui: CameraUi, actions: CameraActions, camera: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) {
     Viewfinder(ui, actions, camera)
     // Warmes Weiß schmeichelt der Haut mehr als kaltes
-    if (ui.glow) Box(Modifier.fillMaxSize().background(GLOW))
+    // Schluckt auch Berührungen: Was darunter liegt, sieht man gerade nicht
+    if (ui.glow) Box(Modifier.fillMaxSize().background(GLOW).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
 }
 
 private val GLOW = Color(0xFFFFF3E4)
+
+/** Zeit, um nach dem Auslösen die Haltung mit beiden Händen einzunehmen. */
+internal const val BOTH_SECONDS = 5
 
 @Composable
 private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable () -> Unit) {
@@ -337,7 +343,7 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
     val preview = remember { movableContentOf { latest() } }
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     val ghost = ui.ghost
-    BackHandler(ghost != null && sheet == Sheet.NONE && ui.solo == null) { actions.ghost(null) }
+    BackHandler(ghost != null && sheet == Sheet.NONE && ui.solo == null) { if (ui.count > 0) actions.shoot() else actions.ghost(null) }
     BackHandler(sheet != Sheet.NONE) { sheet = if (sheet == Sheet.TOOLS || sheet == Sheet.GHOST) Sheet.NONE else Sheet.TOOLS }
     if (ui.solo != null) {
         SoloScreen(ui.solo, ghost, actions.solo, preview)
@@ -381,7 +387,8 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
                         // Oben, nah an der Linse: Wer es liest, schaut trotzdem in die Kamera
                         PoseHint(ghost, ui.coach, Modifier.align(Alignment.TopCenter))
                         // Solange noch niemand da ist, zählt der Ort
-                        if (ui.coach == null && sheet == Sheet.NONE) OnPhoto(ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (zoomable) 68.dp else 12.dp))
+                        val lean = ghost.both && ui.front && ui.count == 0
+                        if ((ui.coach == null || lean && !ui.coach.ready) && sheet == Sheet.NONE) OnPhoto(if (lean) "Handy anlehnen, ${if (ui.timer > 0) ui.timer else BOTH_SECONDS} Sekunden Timer" else ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (zoomable) 68.dp else 12.dp))
                     } else if (tip != null && !below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
                     ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
@@ -431,7 +438,7 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
                 else LastPhoto(ui.thumbnail) { if (!ui.gathering) actions.last() }
             }
             Shutter(if (ghost != null) ui.coach?.ready == true else ui.view.hint == Hint.READY, ui.capturing, actions.shoot)
-            Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
+            Box(Modifier.weight(1f), Alignment.Center) { if (ghost?.person != null && !ghost.mirror) SoloButton(!ui.capturing, actions.solo) else if (ghost == null) SearchButton(ui, actions.search) }
         }
         // Beim Nachtfoto würde die Aufnahme sonst abbrechen
         NavBar(Place.CAMERA) { if (!ui.gathering) actions.go(it) }

@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 /** Porträts zuerst, sie sind die Hauptsache. [near]: nur Gesicht und Hände. */
 enum class PoseGroup(val title: String, val near: Boolean = false) {
-    HAND("Mit Hand", true), CLOSE("Direkt", true), HAT("Cap und Hoodie", true), SIDE("Zur Seite", true), MIRROR("Spiegel", true),
+    HAND("Mit Hand", true), CLOSE("Direkt", true), HAT("Cap und Mütze", true), SIDE("Zur Seite", true), MIRROR("Spiegel", true),
     STAND("Stehen"), LEAN("Anlehnen"), SIT("Sitzen"), MOVE("In Bewegung"), BACK("Von hinten")
 }
 
@@ -38,6 +38,8 @@ class Template(val id: String, val group: PoseGroup?, val title: String, val tip
     val mirror get() = group == PoseGroup.MIRROR
     /** Am besten mit der Selfie-Kamera: Man hält das Handy selbst und sieht sich dabei. */
     val selfie get() = near && !mirror
+    /** Sind beide Hände im Bild, kann man das Handy nicht selbst halten. */
+    val both get() = selfie && (portrait?.hands?.size ?: 0) > 1
     /** Weiß die App, wie die Haltung aussehen soll? */
     val known get() = portrait != null || body != null
 }
@@ -129,7 +131,9 @@ object Templates {
             fun face(b: Bitmap) = runCatching { faces?.find(PhotoStore.rgb(b)) }.getOrNull()
             faces.use { BodyFinder(files, 4).use { finder ->
                 // Füllt ein Gesicht schon das Bild, rät der Körper nur, wo der Rest wäre
-                val f = frameFor(source.width, source.height, face(source)?.around() ?: finder.find(PhotoStore.rgb(source))?.box)
+                // Wird es kein Porträt, gehört alles von der Person ins Vorbild, auch die Beine
+                val close = face(source)?.close(source.width, source.height)
+                val f = close ?: frameFor(source.width, source.height, finder.find(PhotoStore.rgb(source))?.box)
                 val photo = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
                 val k = WIDTH / (f.width * source.width)
                 val left = -f.left * source.width * k

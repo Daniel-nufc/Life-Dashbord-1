@@ -307,11 +307,12 @@ Runde an Abend- und Innenbildern (114 dunkle Fotos aus allen Sammlungen): Der er
 
 ## Posen (seit 1.4)
 Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos von sich. Vorlage war ein Video, in dem ein Pinterest-Foto durchscheinend über der Kamera liegt. Posen sind **für Jungs**.
-- **Vorbilder:** 40 echte Fotos (alle CC0, Wikimedia Commons über PD12M), 720 × 960, dazu je eine Maske (`<id>m.webp`). `liste.txt`: `id|Gruppe|Titel|Haltung (wird vorgelesen)|Ort und Handy|17 Körperpunkte`. Die Punkte müssen mit demselben Modell berechnet sein, das in der App läuft (`BodyFinder.find`). Keine Prominenten, keine Kinder, nur freie Lizenz.
+- **Vorbilder:** 73 echte Fotos (alle CC0, über PD12M), davon 42 Porträts, 720 × 960, dazu je eine Maske (`<id>m.webp`). `liste.txt`: `id|Gruppe|Titel|Haltung (wird vorgelesen)|Ort und Handy|Porträt|17 Körperpunkte`. Porträt (`Portrait.encode`) und Punkte müssen mit denselben Modellen berechnet sein, die in der App laufen. Keine Prominenten, keine Kinder, nur freie Lizenz.
 - **Eigenes Vorbild:** aus der Galerie oder über „Teilen“ aus einer anderen App (`ACTION_SEND`). `Templates.add` schneidet auf 3:4 um die Person, stellt sie frei und merkt sich die Haltung.
 - **In der Kamera:** Foto, nur Person oder Umriss, Deckkraft, Spiegeln. `CameraEngine.track` vergleicht etwa siebenmal pro Sekunde, `coach` nennt immer nur das Wichtigste. Links und rechts gelten **aus Sicht der Person**; Selfie-Kamera und Rückenansicht drehen das um (`BodyTest`). Mit Vorbild ist die automatische Suche aus.
 - **„Allein“:** Handy hinstellen, Stimme (Sprachausgabe des Handys, ohne Deutsch nur Piepen und großer Text) führt in die Pose, 3-2-1, drei Runden mit je drei Bildern und kleinen Abwandlungen. Ist 60 Sekunden niemand da, hört es auf, und ohne Person im Bild wird nie ausgelöst. Die Bilder liegen bis zur Auswahl nur in der App (`files/allein`, mit Angaben daneben; beendet Android die App, kommt die Auswahl beim nächsten Start), das schärfste mit der besten Haltung steht vorn, danach öffnet sich gleich der Editor.
 - **„Shooting“ (seit 1.8):** ohne Vorbild. `Motion` sagt fünf Dinge an (auf die Kamera zugehen, quer durchs Bild laufen, über die Schulter schauen …) und macht zu jedem fünf Bilder. Bei der Auswahl liegt das beste jeder Ansage vorn (`varied`), vier sind schon gewählt. Ohne Person im Bild wird nicht ausgelöst.
+- **Porträts (seit 5.2):** siehe „5.2“. Gesicht und Hände statt Körper (`Portrait.kt`), Selfie-Kamera, Vorbild und Foto am Ende nebeneinander.
 - **„Vorbild“ unter Ideen:** gleicher Platz und gleiche Größe wie auf dem Vorbild (`align`), dazu die Farben des Vorbilds selbst (`Palette`). Schwarz-Weiß nur bei farblosem Vorbild.
 
 ## Modelle (`app/src/main/assets`)
@@ -319,6 +320,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 |---|---|---|
 | `face.onnx` | YuNet 2023mar (OpenCV Zoo) | MIT |
 | `facepoints.onnx`, `facetraits.onnx` | MediaPipe Face Landmarker, 478 Punkte und Gesichtsausdruck | Apache 2.0 |
+| `palm.onnx`, `hand.onnx` | MediaPipe Hands, Handfläche und 21 Handpunkte, huggingface.co/opencv/palm_detection_mediapipe und handpose_estimation_mediapipe | Apache 2.0 |
 | `body.onnx` | MoveNet SinglePose Lightning, huggingface.co/Xenova/movenet-singlepose-lightning | Apache 2.0 |
 | `person.onnx` | MODNet (halbe Genauigkeit), huggingface.co/Xenova/modnet; die 8-Bit-Fassung schneidet Löcher in dunkle Kleidung | Apache 2.0 |
 | `erase.onnx` | MI-GAN (Picsart AI Research), fertige Kette v2; Eingang Bild und Maske als 8-Bit-Zahlen, 0 = Loch | MIT |
@@ -668,7 +670,20 @@ Gegenprobe mit den Entscheidungen fremder Leute: Auch die helfen, nur weniger (b
 - **Fehler aus der 5.0 behoben (gefunden von einem zweiten Prüfer):** Wer unter „Fertig“ einen Vorschlag antippte, wurde meist nicht als Wahl gezählt, weil jeder Vorschlag auch einen eigenen Ausschnitt mitbringt; jetzt zählt er (`Likes.chose`), auch über „Rückgängig“ hinweg. Der „Fund des Tages“ auf der Startseite kennt jetzt auch das Weggewischte. „Schätze“ steht schon beim Öffnen richtig sortiert statt kurz danach umzuspringen, und beim ersten Mal zeigt eine Zeile, wie weit das Sortieren ist.
 - **Rundung je nach Prozessor:** Die 8-Bit-Netze laufen auf Prozessoren ohne VNNI über. Von sechs Proben bei GitHub lief eine auf so einem (EPYC 7763), und nur dort nahm die Suche im gemalten Testbild einen weiteren Rahmen (Breite 0,78 statt 0,43). Handys mit ARM sollten genau rechnen; ob das S25 es tut, zeigt der Selbsttest: `Motivsuche gut (… 0.0992 0.3005 0.4325)`.
 
+### 5.2: Porträt-Posen wie im Video
+Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Selfie-Kamera, man stellt es nach, und am Ende liegen Vorbild und Foto nebeneinander. Für Jungs, jugendlich, passend für Social Media; Ganzkörper nur nebenbei.
+- **Ablauf:** Posen öffnen, Bild antippen, die Selfie-Kamera geht von selbst an. Regler für die Deckkraft direkt unter dem Bild, Vorbild wechseln links vom Auslöser. Oben an der Linse steht immer nur eine Ansage, bis „Passt. Abdrücken!“ kommt. Ausgelöst wird nie von selbst.
+- **Beide Hände im Bild:** Halten geht dann nicht. Die App sagt „Handy anlehnen“ und zählt nach dem Auslösen 5 Sekunden.
+- **Spiegel:** hintere Kamera. Das Handy gehört zur Pose, darum heißt es „Näher an den Spiegel“ statt „Handy näher ran“. Verdeckt das Handy das halbe Gesicht, sagt die App nichts zur Drehung.
+- **Blitz bei Selfies:** Der Bildschirm leuchtet warmweiß und ganz hell, danach gilt wieder die eingestellte Helligkeit.
+- **Eigene Vorbilder:** bis zu 12 auf einmal. Zugeschnitten wird nur um Kopf und Hände, wenn das Gesicht danach groß genug ist, sonst bleibt die ganze Person.
+- **Farben vom Vorbild** wirken auf Porträts sanfter, wenn das Vorbild sehr bunt ist (`Palette.gentle`), sonst wurden weiße Wände rosa.
+- **Gemessen an den 42 Vorbildern** (jedes gegen sein eigenes Bild, die echte Selfie-Kamera kann das nicht ersetzen): „Passt“ bei 42 von 42, dunkel 40, halb so groß 41, stark verrauscht 38. Zu weit weg oder verschoben: 0. Mit 15 Grad schiefem Kopf waren es vor der Änderung 35, jetzt 9 (`VISIBLE`). Ein fremdes Vorbild passt in 78 von 1722 Paaren, meist weil beide gerade in die Kamera schauen.
+- **Suche, nebenbei geprüft, nichts geändert:** An 33 benoteten Alltagsszenen mit erkanntem Gesicht erklärt der Platz in Blickrichtung nichts mehr (r = 0,04). Angeschnittene Köpfe stören leicht (r = −0,19), aber der Sieger schneidet nur in 2 von 33 Szenen einen an, und ein Abzug änderte eine einzige Wahl. Im Lauf mit der echten Suche (27 Szenen, 73 Vorschläge) trafen 4 Rahmen ein Gesicht, davon 2 ein echtes. Zu wenig für eine neue Regel.
+- Ein zweiter Agent hat gegengelesen und 12 Punkte gefunden, darunter: Bildschirm blieb nach einem Blitz-Selfie voll hell. Behoben (dauert ein Import über 30 Sekunden, läuft er allerdings im Hintergrund zu Ende); ein Vorbild mit Wasserzeichen und vier weitere sind raus.
+
 ## Stand
+Version 5.2: Porträt-Posen, siehe oben. Voller Testlauf steht noch aus. Auf dem Handy noch nicht geprüft, vor allem: ob die Ansagen im Selfie flüssig kommen und „Passt“ erreichbar ist.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.
