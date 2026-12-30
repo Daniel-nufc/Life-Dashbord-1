@@ -306,7 +306,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         // (steht man schon richtig, kommt der Druck von einer Fernbedienung)
         val wait = if (timer == 0 && engine.front && engine.template?.both == true && engine.match?.ready != true) BOTH_SECONDS else timer
         if (wait == 0 || engine.capturing) return take()
-        engine.hold(true)
+        engine.hold(true, wait)
         counting = scope.launch {
             // Aus ein paar Metern hört man besser, als man liest. Ist der Medienton leise, bleibt es still
             val tones = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull()

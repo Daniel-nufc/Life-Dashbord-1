@@ -763,8 +763,8 @@ private fun Shutter(ready: Boolean, busy: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ZoomBar(ui: CameraUi, actions: CameraActions, modifier: Modifier) {
     val min = ui.zoomRange.start
-    val steps = remember(ui.zoomRange, ui.front) {
-        (listOf(min) + listOf(1f, 2f, 3f, 5f, 10f)).filter { it in ui.zoomRange && !(ui.front && it > 3f) }.distinctBy { (it * 10).toInt() }.sorted()
+    val steps = remember(ui.zoomRange, ui.front, ui.fitting != null) {
+        (listOf(min) + listOf(1f, 2f, 3f, 5f, 10f)).filter { it in ui.zoomRange && !((ui.front || ui.fitting != null) && it > 3f) }.distinctBy { (it * 10).toInt() }.sorted()
     }
     val z = ui.view.zoom
     val active = steps.lastOrNull { it <= z * 1.02f } ?: steps.first()

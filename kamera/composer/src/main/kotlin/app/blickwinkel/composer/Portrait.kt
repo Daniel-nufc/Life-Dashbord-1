@@ -89,8 +89,9 @@ class Portrait(val head: Head, val hands: List<Hand>, val ratio: Float = Format.
  * Vergleicht ein Porträt mit dem Vorbild. Immer nur eine Ansage: erst Abstand und Platz, dann eine fehlende Hand, dann was am meisten abweicht.
  * Links und rechts aus Sicht der Person. [mirror]: Das Bild ist gespiegelt (Selfie-Kamera). [held]: Die Person hält das Handy selbst.
  * [glass]: Foto in den Spiegel. Das Handy gehört zur Pose und bleibt am Gesicht, also bewegt sich die Person oder kippt es nur.
+ * [zooms]: Der Zoom kann ein zu kleines Gesicht noch größer machen, sobald es richtig sitzt. Dann geht der Platz vor.
  */
-fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean, glass: Boolean = false): Coach {
+fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean, glass: Boolean = false, zooms: Boolean = false): Coach {
     val a = want.head
     val b = me.head
     val scale = b.size / a.size
@@ -98,16 +99,18 @@ fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean, glass: B
     fun side(right: Boolean) = if (right == mirror) "rechts" else "links"
     val dx = a.x - b.x
     val dy = a.y - b.y
+    val off = abs(dx) > SHIFT || abs(dy) > SHIFT
+    val small = scale < CLOSE && !(zooms && off)
     val place = when {
         glass -> when {
             scale > FAR -> "Etwas weg vom Spiegel"
-            scale < CLOSE -> "Näher an den Spiegel"
+            small -> "Näher an den Spiegel"
             abs(dx) > SHIFT && (abs(dx) * want.ratio >= abs(dy) || abs(dy) <= SHIFT) -> "Handy etwas nach ${side(dx < 0)} drehen"
             abs(dy) > SHIFT -> "Handy etwas nach ${if (dy > 0) "oben" else "unten"} kippen"
             else -> null
         }
         scale > FAR -> if (held) "Handy weiter weg" else "Geh ein Stück zurück"
-        scale < CLOSE -> if (held) "Handy näher ran" else "Komm ein Stück näher"
+        small -> if (held) "Handy näher ran" else "Komm ein Stück näher"
         abs(dx) > SHIFT && abs(dx) * want.ratio >= abs(dy) -> "Kopf etwas nach " + side(dx > 0)
         abs(dy) > SHIFT -> if (dy > 0) (if (held) "Handy etwas höher halten" else "Geh etwas runter") else if (held) "Handy etwas tiefer halten" else "Richte dich etwas auf"
         abs(dx) > SHIFT -> "Kopf etwas nach " + side(dx > 0)

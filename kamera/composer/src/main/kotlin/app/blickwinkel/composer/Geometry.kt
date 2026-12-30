@@ -186,3 +186,43 @@ private class Taps(size: Int, per: Int, start: Float, step: Float, limit: Int) {
         }
     }
 }
+
+/**
+ * Kamerabild aus einem RGBA-Puffer, [step]-fach verkleinert. Gemittelt statt Punkte auszulassen: Das nimmt das halbe Rauschen weg, und
+ * im Dunkeln sind Gesichter und Hände viel öfter zu erkennen.
+ */
+fun readRgb(from: java.nio.ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int, step: Int = 1, mirrored: Boolean = false): RgbImage {
+    val w = width / step
+    val h = height / step
+    val row = ByteArray(rowStride)
+    val sum = IntArray(3 * w)
+    val n = step * step
+    val out = IntArray(w * h)
+    for (y in 0 until h) {
+        sum.fill(0)
+        for (v in 0 until step) {
+            from.position((y * step + v) * rowStride)
+            from.get(row, 0, min(row.size, from.remaining()))
+            var o = 0
+            for (x in 0 until w) {
+                var r = 0
+                var g = 0
+                var b = 0
+                repeat(step) {
+                    r += row[o].toInt() and 255
+                    g += row[o + 1].toInt() and 255
+                    b += row[o + 2].toInt() and 255
+                    o += pixelStride
+                }
+                sum[3 * x] += r
+                sum[3 * x + 1] += g
+                sum[3 * x + 2] += b
+            }
+        }
+        for (x in 0 until w) {
+            fun c(i: Int) = (sum[3 * x + i] + n / 2) / n
+            out[y * w + if (mirrored) w - 1 - x else x] = (255 shl 24) or (c(0) shl 16) or (c(1) shl 8) or c(2)
+        }
+    }
+    return RgbImage(w, h, out)
+}

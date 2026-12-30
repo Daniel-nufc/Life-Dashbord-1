@@ -699,8 +699,25 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Gemessen** mit den echten Netzen: alle 42 Porträts verkleinert, als sähe die Selfie-Kamera sie am ausgestreckten Arm (Gesicht 16 bis 24 % der Bildhöhe). Nötig waren meist 1,3- bis 3-fach, 41 von 42 landeten in ein oder zwei Schritten bei der richtigen Größe oder am Anschlag (zwei sehr nahe Vorbilder, dort sagt die App weiter „Handy näher ran“). Einmal (Gegenlicht) war das Gesicht danach nicht mehr zu erkennen.
 - Im Bericht steht bei jedem Foto mit Vorbild der Zoom und wie weit die Kamera kann („Zoom 1,8 von 8,0 auto“).
 
+### 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln
+- **Ein zweiter Prüfer fand zehn Fehler im Auto-Zoom der 5.4, alle behoben.** Der wichtigste: Nach jeder Pause, jedem Foto und jedem „Nächste Pose“ durfte der Zoom nur noch 80 % so weit wie zuvor, bis wieder „Handy näher ran“ dastand. Jetzt sinkt die Grenze nur, wenn das Gesicht durch das Heranzoomen selbst verloren ging. Die Entscheidung steckt als reine Rechnung in `FaceZoom.kt` und ist mit einer gespielten Kamera getestet (`FaceZoomTest`).
+- Ansagen: Während der Fahrt steht „Moment, ich zoome“ statt „Handy näher ran“. Sitzt das Gesicht am Rand und bremst dadurch den Zoom, kommt zuerst „höher halten“ (`zooms` in `coach`).
+- In der letzten Sekunde des Timers, beim Antippen einer Stelle, beim Zählen in „Allein“ und bei „Passt“ fährt der Zoom nicht mehr los. Meldet die Kamera nach dem Start noch einen anderen Zoom als bestellt, wartet er.
+- **Gesichter und Hände im Dunkeln:** Fürs Verfolgen wurde das Kamerabild verkleinert, indem Bildpunkte ausgelassen wurden. Jetzt werden sie gemittelt (`readRgb`), das halbiert das Rauschen. Gemessen an 41 Vorbildern, verkleinert und künstlich verdunkelt (Rauschen am Rechner nachgebildet, also nur ein Anhaltspunkt):
+
+| | Gesicht gefunden vorher | jetzt | Hände vorher | jetzt |
+|---|---|---|---|---|
+| hell | 41/41 | 41/41 | 19/19 | 19/19 |
+| Dämmerung | 41 | 41 | 18 | 18 |
+| dunkel | 37 | **40** | 13 | **15** |
+| Nacht | 18 | **32** | 3 | **10** |
+| Gegenlicht | 39 | **40** | 16 | **19** |
+| starkes Gegenlicht | 37 | **39** | 9 | **13** |
+
+- **Verworfen – aufhellen wie bei der Suche (`lit`):** für Gesichter schlechter (dunkel 15 statt 23 von 28), es verstärkt das Rauschen. **Verworfen – zweiter Versuch mit geglättetem Bild, wenn keins gefunden wurde:** nur 3 Gesichter mehr bei doppelter Rechenzeit.
+
 ## Stand
-Version 5.4: Auto-Zoom bei Porträt-Posen, siehe oben. Alle 520 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht geprüft.
+Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.

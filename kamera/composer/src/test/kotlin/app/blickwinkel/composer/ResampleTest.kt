@@ -3,6 +3,7 @@ package app.blickwinkel.composer
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 
 class ResampleTest {
     /** So langsam und einfach stand es bis 2.3 in der App. */
@@ -51,5 +52,23 @@ class ResampleTest {
             Frame((1 - w) * rng.nextFloat(), (1 - w) * rng.nextFloat(), w, w)
         }
         for (f in frames) for ((w, h) in listOf(24 to 32, 192 to 256, 97 to 31, 640 to 640)) assertContentEquals(plain(img, f, w, h), img.resample(f, w, h).pixels, "$f $w x $h")
+    }
+
+    /** Ein Kamerabild mit Auffüllung am Zeilenende, wie es Android liefert; die letzte Zeile hat keine. */
+    @Test
+    fun kamerabildWirdGemittelt() {
+        val stride = 5 * 4 + 7
+        val bytes = java.nio.ByteBuffer.allocate(stride * 4 + 5 * 4)
+        for (y in 0 until 5) for (x in 0 until 5) for (c in 0..3) bytes.put(y * stride + x * 4 + c, (10 * y + x + 50 * c).toByte())
+        fun at(i: RgbImage, x: Int, y: Int, c: Int) = i.pixels[y * i.width + x] shr (16 - 8 * c) and 255
+        val whole = readRgb(bytes, 5, 5, stride, 4)
+        assertEquals(43, at(whole, 3, 4, 0))
+        assertEquals(143, at(whole, 3, 4, 2))
+        assertEquals(43, at(readRgb(bytes, 5, 5, stride, 4, mirrored = true), 1, 4, 0))
+        val half = readRgb(bytes, 5, 5, stride, 4, 2)
+        assertEquals(2 to 2, half.width to half.height)
+        // Mittel aus 22, 23, 32, 33
+        assertEquals(28, at(half, 1, 1, 0))
+        assertEquals(78, at(readRgb(bytes, 5, 5, stride, 4, 2, true), 0, 1, 1))
     }
 }

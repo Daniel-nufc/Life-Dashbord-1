@@ -100,7 +100,8 @@ import app.blickwinkel.composer.align
 import app.blickwinkel.composer.balanced
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.coach
-import app.blickwinkel.composer.reach as reachOf
+import app.blickwinkel.composer.readRgb
+import app.blickwinkel.composer.FaceZoom
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.nightly
 import app.blickwinkel.composer.rank
@@ -346,12 +347,14 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     private var sorting: Job? = null
 
-    /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht oder herangezoomt. */
+    /** Der Selbstauslöser läuft: Bis zum Foto bleibt alles, wie es ist, nichts wird neu gesucht. Nur bei Porträt-Vorbildern folgt der Zoom noch bis kurz davor. */
     var holding = false
         private set
 
-    fun hold(on: Boolean) {
+    /** [seconds]: So lange zählt er. */
+    fun hold(on: Boolean, seconds: Int = 0) {
         holding = on
+        settleAt = SystemClock.uptimeMillis() + seconds * 1000L - SETTLE_MS
         if (!on) return
         // Auch was gerade läuft, darf nichts mehr verstellen: Sonst zoomt ein spätes Ergebnis noch während des Zählens
         searchId++
@@ -374,7 +377,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     var watching = false
         set(on) {
             field = on
-            if (!on) match = null
+            if (!on) match = null else follow.rest(SystemClock.uptimeMillis())
         }
 
     /** Einblenden statt kopieren: Die Modelle sind zusammen über 200 MB groß (dafür unkomprimiert in der APK). */
@@ -795,13 +798,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             if (widened) guide.reset(now, home)
             clearTarget()
         }
-        aim?.let { to ->
-            // In kleinen gleichen Schritten, sonst ruckt das Bild
-            val z = guide.zoom + (to - guide.zoom) * 0.12f
-            val there = abs(z / to - 1) < 0.01f
-            guide.reset(now, if (there) to else z)
-            aimedAt = now
-            if (there) aim = null
+        follow.next(guide.zoom, now)?.let { z ->
+            guide.reset(now, z)
             view = view.copy(zoom = guide.zoom)
         }
         if (view.zoom != sentZoom) {
@@ -910,7 +908,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             if (want.face != null) {
                 val me = proxy.use { it.toRgb(mirrored, 2) }.let { (faceFinder ?: PortraitFinder(files).also { finder -> faceFinder = finder }).track(it) }
                 seen = me
-                me?.let { coach(want.face, it, mirrored || want.mirror, held = !alone && !(mirrored && want.both), glass = want.mirror) }
+                me?.let { coach(want.face, it, mirrored || want.mirror, held = !alone && !(mirrored && want.both), glass = want.mirror, zooms = fitting && follow.helps(zoom, zoomRange.endInclusive)) }
             } else {
                 val me = proxy.use { it.toRgb(mirrored, 3) }.let { (finder ?: BodyFinder(files).also { finder -> this.finder = finder }).track(it) }
                 me?.let { coach(want.body!!, it, want.away, mirrored || want.mirror, alone) }
@@ -920,6 +918,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             target = null
             scope.launch(Dispatchers.Main) {
                 match = null
+                fitting = false
                 stopSolo()
                 message = "Die Haltung lässt sich hier nicht erkennen. Das Vorbild kannst du trotzdem benutzen."
             }
@@ -943,38 +942,35 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Zoomt die App bei einem Porträt-Vorbild selbst so weit heran, dass das Gesicht so groß ist wie dort? Wer selbst zoomt, schaltet es ab. */
     var fitting by mutableStateOf(true)
         private set
-
-    /** Dorthin fährt der Zoom gerade; null = er steht. */
-    private var aim: Float? = null
-    private var aimedAt = 0L
-    private var wished: Float? = null
-    private var metAt = 0L
-    /** Weiter nicht: Dort war das Gesicht schon einmal nicht mehr zu erkennen. Sonst führe der Zoom ewig hin und her. */
-    private var most = FIT_MOST
+    private val follow = FaceZoom()
+    /** Seit wann die Kamera einen anderen Zoom meldet als bestellt; 0 = tut sie nicht. */
+    private var oddSince = 0L
+    /** Kurz vor dem Ende des Timers steht der Zoom. Vorher darf er noch folgen, denn oft lehnt das Handy, und man setzt sich erst hin. */
+    private var settleAt = 0L
 
     fun fitZoom() {
         fitting = true
-        wished = null
-        most = FIT_MOST
+        follow.begin(SystemClock.uptimeMillis())
     }
 
-    /** Wahr = der Zoom fährt oder ist gerade erst angekommen: Was auf diesem Bild zu messen war, gilt nicht mehr. */
+    /** Wahr = Was auf diesem Bild zu messen war, gilt nicht: Der Zoom fährt oder ist gerade erst angekommen. */
     private fun fit(want: Portrait, me: Portrait?, zoom: Float, taken: Long, ready: Boolean): Boolean {
-        if (aim != null || taken - aimedAt < LENS_MS || zoom != sentZoom) return true
-        // Beim Auslösen, an einer angetippten Stelle und beim Stillhalten für „Allein“ bewegt sich nichts
-        if (capturing || spot != null || burst?.isActive == true || session != null && ready) return false
-        if (me != null) metAt = taken
-        val to = if (me != null) reachOf(want, me, zoom, home, minOf(most, zoomRange.endInclusive))
-        // Aus dem Bild gerutscht: wieder alles zeigen, dann findet man sich
-        else home.takeIf { zoom > home * 1.05f && taken - metAt > LOST_MS }
-        // Zweimal hintereinander dasselbe, sonst fährt er einem Ausreißer nach
-        val sure = to != null && (me == null || wished?.let { abs(it / to - 1) < 0.12f } == true)
-        wished = to
-        if (!sure) return false
-        if (me == null) most = minOf(most, zoom * 0.8f)
-        aim = to
-        wished = null
-        return true
+        if (zoom != sentZoom) return true
+        // Direkt nach dem Start zeigt die Kamera manchmal noch einen anderen Zoom. Meldet sie auf Dauer etwas anderes, zählt der Auftrag
+        val odd = realZoom > 0 && abs(realZoom / zoom.coerceIn(zoomRange) - 1) > 0.03f
+        if (!odd) oddSince = 0 else if (oddSince == 0L) oddSince = taken
+        if (odd && taken - oddSince < ODD_MS && follow.aim == null) return true
+        // Beim Auslösen, an einer angetippten Stelle, beim Zählen und wenn schon alles passt, bewegt sich nichts
+        val free = !capturing && spot == null && burst?.isActive != true && solo?.count == null && !ready && !(holding && taken > settleAt)
+        return when (follow.see(want, me, zoom, taken, home, zoomRange.endInclusive, free)) {
+            FaceZoom.Step.STILL -> false
+            // Erst eine Messung: nichts Neues anzeigen, die Sitzung „Allein“ aber weiter füttern
+            FaceZoom.Step.SOON -> session == null
+            FaceZoom.Step.MOVING -> {
+                if (follow.aim != null) match = match?.copy(cue = "Moment, ich zoome", ready = false)
+                true
+            }
+        }
     }
 
     /** Ohne Vorbild: nur schauen, ob jemand da ist. */
@@ -1682,7 +1678,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun clearTarget() {
-        aim = null
+        follow.rest(SystemClock.uptimeMillis())
         insisted = false
         stopTour()
         scouted = null
@@ -1896,6 +1892,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Diese Stelle gilt ab jetzt, mit [ev] von Hand. */
     private fun keepSpot(x: Float, y: Float, ev: Float?) {
+        follow.rest(SystemClock.uptimeMillis())
         spot = Tapped(x, y, ev)
         spotAt = SystemClock.uptimeMillis()
         spotPose = poseAt(SystemClock.elapsedRealtimeNanos() - PREVIEW_DELAY_NANOS)
@@ -2361,26 +2358,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         }
     }
 
-    /** [step]: nur jeden wievielten Bildpunkt nehmen. */
-    private fun ImageProxy.toRgb(mirrored: Boolean, step: Int = 1): RgbImage {
-        val plane = planes[0]
-        val buf = plane.buffer
-        val row = ByteArray(plane.rowStride)
-        val width = width / step
-        val height = height / step
-        val out = IntArray(width * height)
-        for (y in 0 until height) {
-            buf.position(y * step * plane.rowStride)
-            val n = minOf(row.size, buf.remaining())
-            buf.get(row, 0, n)
-            for (x in 0 until width) {
-                val o = x * step * plane.pixelStride
-                out[y * width + (if (mirrored) width - 1 - x else x)] = (255 shl 24) or ((row[o].toInt() and 255) shl 16) or
-                    ((row[o + 1].toInt() and 255) shl 8) or (row[o + 2].toInt() and 255)
-            }
-        }
-        return RgbImage(width, height, out)
-    }
+    /** [step]: so vielfach verkleinert. */
+    private fun ImageProxy.toRgb(mirrored: Boolean, step: Int = 1): RgbImage =
+        planes[0].let { readRgb(it.buffer, width, height, it.rowStride, it.pixelStride, step, mirrored) }
 
     private fun log(what: String, e: Throwable) {
         Log.e(TAG, what, e)
@@ -2412,11 +2392,9 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val STEPS = listOf(1f, 3f)
         /** Reicht, um einen Blick von 7 Grad nach oben ganz aufzurichten. Weitwinkel wirkt es damit auch weniger. */
         const val HOME = 1.1f
-        /** Bei dreifachem Zoom hat ein Selfie noch gut 1000 Punkte Breite, so viel wie Instagram zeigt. */
-        const val FIT_MOST = 3f
-        /** So lange nach einer Zoomfahrt zeigt das nächste Bild vielleicht noch den alten Zoom. */
-        const val LENS_MS = 350L
-        const val LOST_MS = 1500L
+        const val ODD_MS = 2000L
+        /** Eine Zoomfahrt dauert höchstens etwa 0,7 Sekunden. */
+        const val SETTLE_MS = 1200L
         const val SHOT_TIMEOUT_MS = 8000L
 
         /** So groß sind die kleinen Bilder der Vorschläge, auch auf einem scharfen Bildschirm noch genau genug. */
