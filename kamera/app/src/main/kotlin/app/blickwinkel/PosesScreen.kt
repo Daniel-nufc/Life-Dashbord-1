@@ -30,6 +30,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,10 @@ fun PosesScreen(
     onDelete: (Template) -> Unit,
     onMotion: () -> Unit,
     go: (Place) -> Unit,
+    /** Gemerkte Vorbilder und die, zu denen es schon ein Foto gibt. */
+    marked: Set<String> = emptySet(),
+    done: Set<String> = emptySet(),
+    onMark: (Template) -> Unit = {},
 ) {
     var group by remember { mutableStateOf<PoseGroup?>(null) }
     var asked by remember { mutableStateOf<Template?>(null) }
@@ -90,15 +96,17 @@ fun PosesScreen(
                 }
             }
 
-            fun tiles(list: List<Template>) = items(list, { it.id }) { t ->
+            // Ein gemerktes Vorbild steht zweimal da, einmal davon unter [key]
+            fun tiles(list: List<Template>, key: String = "") = items(list, { key + it.id }) { t ->
                 val image by produceState<Bitmap?>(null, t.id) { value = photo(t) }
                 Box(
                     Modifier.aspectRatio(3f / 4).background(Panel)
-                        .combinedClickable(onClickLabel = "Über die Kamera legen", onLongClickLabel = if (t.own) "Löschen" else null, onLongClick = if (t.own) ({ asked = t }) else null) { onPick(t) }
-                        .semantics { contentDescription = t.title },
+                        .combinedClickable(onClickLabel = "Über die Kamera legen", onLongClickLabel = if (t.own) "Löschen" else if (t.id in marked) "Nicht mehr merken" else "Merken", onLongClick = { if (t.own) asked = t else onMark(t) }) { onPick(t) }
+                        .semantics { contentDescription = t.title; if (t.id in done) stateDescription = "Schon nachgestellt" },
                     Alignment.BottomStart,
                 ) {
                     image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    if (t.id in done) Icon(Icons.Rounded.Check, null, tint = Green, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).background(Ink.copy(alpha = 0.62f), Corner).padding(3.dp).size(16.dp))
                     if (!t.own) Text(t.title, Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.62f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -128,6 +136,11 @@ fun PosesScreen(
                     }
                 }
                 tiles(own)
+                val kept = (own + all).filter { it.id in marked }
+                if (kept.isNotEmpty()) {
+                    head("gemerkt", "Gemerkt")
+                    tiles(kept, "gemerkt ")
+                }
             }
             PoseGroup.entries.filter { group == null || it == group }.forEach { g ->
                 // Hinter den Porträts kommen die Posen für den ganzen Körper
@@ -139,7 +152,7 @@ fun PosesScreen(
                     }
                 }
                 // Ist nur eine Gruppe gewählt, steht ihr Name schon oben
-                if (group == null) head(g.name, g.title)
+                if (group == null) head(g.name, g.title, "Lange drücken merkt ein Vorbild".takeIf { g.ordinal == 0 && marked.isEmpty() })
                 tiles(all.filter { it.group == g })
             }
         }

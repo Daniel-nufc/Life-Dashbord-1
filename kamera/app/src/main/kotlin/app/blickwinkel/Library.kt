@@ -117,6 +117,9 @@ object Library {
 
     fun template(context: Context, uri: Uri): Pair<String, Boolean>? = prefs(context).getString(MODEL + uri, null)?.split(' ')?.takeIf { it.size == 2 }?.let { it[0] to it[1].toBoolean() }
 
+    /** Alle Vorbilder, zu denen es schon ein eigenes Foto gibt. */
+    fun posed(context: Context): Set<String> = prefs(context).all.filterKeys { it.startsWith(MODEL) }.values.mapNotNullTo(mutableSetOf()) { (it as? String)?.substringBefore(' ') }
+
     /** Hat hier noch niemand einen Filter gewählt, weder die KI noch der Mensch? Dann darf die KI den ersten aussuchen. */
     fun isNew(context: Context, uri: Uri) = !prefs(context).contains(CHOSEN + uri) && edit(context, uri).let { it.look == Look.AUTO && it.palette == null && it.amount == 1f && it.tune.neutral }
 

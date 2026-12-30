@@ -124,6 +124,19 @@ class PoseTest {
         assertEquals("71" to true, Library.template(context, uri))
     }
 
+    /** „Nächste Pose“: der Reihe nach, was noch fehlt; sind alle gemacht, einfach die naechste. */
+    @Test
+    fun naechstePose() {
+        val all = Templates.builtIn(rule.activity).filter { it.near }
+        assertEquals(all[3], after(all[2], all, setOf(all[0].id, all[2].id)))
+        assertEquals(all[0], after(all.last(), all, emptySet()))
+        assertEquals(all[1], after(all[0], all, all.map { it.id }.toSet()))
+        assertNull(after(all[0], all.take(1), emptySet()))
+        val uri = android.net.Uri.parse("content://x/8")
+        Library.saveTemplate(rule.activity, uri, all[5].id, false)
+        assertTrue(all[5].id in Library.posed(rule.activity))
+    }
+
     @Test
     fun auswahlseite() {
         val context = rule.activity
@@ -131,16 +144,25 @@ class PoseTest {
         val images = runBlocking { all.associateWith { t -> Bitmap.createScaledBitmap(Templates.photo(context, t)!!, 360, 480, true) } }
         val mine = Template("e1", null, "Eigenes", "", "", null)
         var own by mutableStateOf(emptyList<Template>())
+        var marked by mutableStateOf(emptySet<String>())
         var picked: Template? = null
         var deleted: Template? = null
         var moving = false
         var imported = false
-        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, { imported = true }, { deleted = it }, { moving = true }, {}) }
+        rule.show { PosesScreen(all, own, { images[it] ?: images[all[4]] }, false, { picked = it }, { imported = true }, { deleted = it }, { moving = true }, {}, marked, setOf(all[0].id), { t -> marked = if (t.id in marked) marked - t.id else marked + t.id }) }
         shot("30_posen")
         rule.onNodeWithContentDescription("Eigenes Vorbild").tap()
         assertTrue(imported)
         rule.onNodeWithContentDescription(all[1].title).tap()
         assertEquals(all[1], picked)
+        // Lange druecken merkt sich ein Vorbild und stellt es nach oben
+        rule.onNodeWithContentDescription(all[2].title).performTouchInput { longClick() }
+        assertEquals(setOf(all[2].id), marked)
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithText("Gemerkt").assertExists()
+        shot("30c_gemerkt")
+        marked = emptySet()
         rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(androidx.compose.ui.test.hasText("Shooting starten"))
         shot("30b_ganzer_koerper")
         rule.onNodeWithText("Shooting starten").tap()

@@ -203,6 +203,13 @@ private fun Root(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     }
 }
 
+/** Das nächste Vorbild nach [now], am liebsten eins, das noch nicht in [done] ist. */
+internal fun after(now: Template, all: List<Template>, done: Set<String>): Template? {
+    val i = all.indexOfFirst { it.id == now.id }
+    val rest = all.drop(i + 1) + all.take(maxOf(i, 0))
+    return rest.firstOrNull { it.id !in done } ?: rest.firstOrNull()
+}
+
 /** Ein geöffnetes Foto. [fresh]: eben erst entstanden, dann zeigt es sich zuerst als Abzug statt im Editor. */
 private class Opened(val uri: Uri, val fresh: Boolean = false)
 
@@ -259,6 +266,11 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     var cutting by remember { mutableStateOf(false) }
     var own by remember { mutableStateOf<List<Template>>(emptyList()) }
     val templates = remember { Templates.builtIn(context) }
+    var marked by remember { mutableStateOf(prefs.getString("gemerkt", null)?.split(' ').orEmpty().toSet()) }
+    fun mark(id: String) {
+        marked = if (id in marked) marked - id else marked + id
+        prefs.edit().putString("gemerkt", marked.joinToString(" ").ifEmpty { null }).apply()
+    }
     // Zählt hoch, wenn aus einer anderen App Fotos dazugekommen sind
     var arrivals by remember { mutableIntStateOf(0) }
     var grid by remember { mutableStateOf(Grid.entries.find { it.name == prefs.getString("grid", null) } ?: Grid.GOLDEN) }
@@ -488,13 +500,17 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
     LaunchedEffect(engine) { engine.showLast(Library.last(context)) }
     val opened = open
     if (opened != null) {
-        ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), { photo, format -> engine.propose(photo, format, opened.uri) }, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück") {
+        fun close() {
             open = null
             Errands.run(context, say = { c, t -> Errands.toast(c, t) }) { if (Library.settled(context)) null else "Dein Handy ist voll. Die letzte Bearbeitung ließ sich nicht merken." }
             // Vielleicht wurde das Foto gerade gelöscht
             scope.launch { engine.showLast(Library.last(context)) }
             engine.restart()
         }
+        // Gleich weiter mit der nächsten Pose derselben Art, am liebsten einer, die noch fehlt
+        val now = engine.template?.takeIf { opened.fresh && place == Place.CAMERA }
+        val following = remember(opened, own) { now?.let { t -> after(t, own + templates.filter { it.near == t.near }, Library.posed(context)) } }
+        ResultRoute(opened.uri, engine.frozen?.asAndroidBitmap(), { photo, format -> engine.propose(photo, format, opened.uri) }, engine::layers, engine::like, engine::erase, engine::hunt, engine::bystanders, if (!opened.fresh) null else if (place == Place.CAMERA) "Zur Kamera" else "Zurück", following?.let { t -> { close(); useTemplate(t) } }, onBack = ::close)
         return
     }
     engine.picks?.let { shots ->
@@ -661,6 +677,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             },
             onMotion = { place = Place.CAMERA; changeGhost(null); engine.startMotion() },
             go = ::go,
+            marked = marked, done = remember(open) { Library.posed(context) }, onMark = { mark(it.id) },
         )
         return
     }
@@ -690,7 +707,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         onDispose { shine(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
     }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, marked, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
@@ -716,6 +733,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
                 go = ::go,
                 ghost = ::changeGhost,
                 pose = ::useTemplate,
+                mark = ::mark,
                 sample = ::sample,
                 motion = { changeGhost(null); engine.startMotion() },
                 solo = { if (engine.solo == null) engine.startSolo() else engine.stopSolo() },

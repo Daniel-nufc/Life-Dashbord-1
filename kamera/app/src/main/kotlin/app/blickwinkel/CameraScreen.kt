@@ -172,6 +172,8 @@ data class CameraUi(
     val ghost: Ghost? = null,
     /** Vorbilder, zu denen man von hier aus wechseln kann. */
     val poses: List<Template> = emptyList(),
+    /** Kennungen der gemerkten Vorbilder. */
+    val marked: Set<String> = emptySet(),
     /** Der Bildschirm leuchtet: Blitz für Selfies. */
     val glow: Boolean = false,
     val coach: Coach? = null,
@@ -250,6 +252,8 @@ class CameraActions(
     val ghost: (Ghost?) -> Unit = {},
     /** Zu einem anderen Vorbild wechseln, und dessen kleines Bild. */
     val pose: (Template) -> Unit = {},
+    /** Vorbild merken oder nicht mehr merken. */
+    val mark: (String) -> Unit = {},
     val sample: suspend (Template) -> android.graphics.Bitmap? = { null },
     /** Sitzung ohne Helfer starten oder abbrechen. */
     val solo: () -> Unit = {},
@@ -395,7 +399,7 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
                     when (sheet) {
                         Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading && zoomable, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
                         Sheet.TOOLS -> ToolSheet(ui, actions, bottom, { sheet = it })
-                        Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, ui.poses, actions, { sheet = Sheet.NONE }, bottom)
+                        Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, ui.poses, ghost.id in ui.marked, actions, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
                         Sheet.GRID -> SheetBox("Hilfslinien", { sheet = Sheet.NONE }, bottom) {
                             OptionRow { Grid.entries.forEach { g -> Option(if (g == Grid.OFF) "Aus" else g.title, g == ui.grid) { actions.grid(g) } } }
@@ -621,7 +625,7 @@ private fun PoseButton(g: Ghost, on: Boolean, onClick: () -> Unit) = Column(
 }
 
 @Composable
-private fun GhostSheet(g: Ghost, poses: List<Template>, actions: CameraActions, onDone: () -> Unit, modifier: Modifier) = SheetBox(g.title, onDone, modifier) {
+private fun GhostSheet(g: Ghost, poses: List<Template>, marked: Boolean, actions: CameraActions, onDone: () -> Unit, modifier: Modifier) = SheetBox(g.title, onDone, modifier) {
     if (g.tip.isNotEmpty()) Text(g.tip, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = Small)
     if (poses.isNotEmpty()) LazyRow(
         Modifier.fillMaxWidth().padding(bottom = 10.dp), rememberLazyListState((poses.indexOfFirst { it.id == g.id } - 1).coerceAtLeast(0)), PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -636,6 +640,7 @@ private fun GhostSheet(g: Ghost, poses: List<Template>, actions: CameraActions, 
     OptionRow {
         GhostStyle.entries.filter { it == GhostStyle.PHOTO || g.person != null }.forEach { m -> Option(m.title, m == g.shown) { actions.ghost(g.copy(style = m)) } }
         Switch("Spiegeln", g.flip) { actions.ghost(g.copy(flip = !g.flip)) }
+        Switch("Merken", marked) { actions.mark(g.id) }
     }
 }
 

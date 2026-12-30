@@ -90,6 +90,10 @@ class RevealActions(
     /** In den Editor, mit genau diesem Stand. */
     val edit: () -> Unit = {},
     val pick: (Version) -> Unit = {},
+    /** Teilen und speichern, wenn Vorbild und Foto nebeneinander liegen: dann beide zusammen. */
+    val both: (Doing) -> Unit = {},
+    /** Zurück in den Sucher mit dem nächsten Vorbild; null = hier gibt es keins. */
+    val next: (() -> Unit)? = null,
     /** Das Entwickeln war zu sehen und kommt bei diesem Foto nicht noch einmal. */
     val played: () -> Unit = {},
 )
@@ -245,7 +249,10 @@ internal fun RevealScreen(
             CircularProgressIndicator(Modifier.size(15.dp), color = Yellow, strokeWidth = 2.dp)
             Text(if (done) "Einen Moment noch …" else "Dein Foto wird entwickelt …", style = Label)
         }
-        if (model != null && done) Option("Neben dem Vorbild", side) { side = !side }
+        if (model != null && done) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Option("Neben dem Vorbild", side) { side = !side }
+            actions.next?.let { Option("Nächste Pose", false) { if (!busy) it() } }
+        }
         else if (taken != null) Text(taken, Modifier.padding(top = 2.dp), style = Small, textAlign = TextAlign.Center)
     }
 
@@ -264,8 +271,10 @@ internal fun RevealScreen(
             val m = Modifier.weight(1f)
             val free = done && !busy
             ActionButton("Bearbeiten", m, enabled = free, onClick = actions.edit)
-            ActionButton(if (actions.doing == Doing.SAVE) Doing.SAVE.text else "Speichern", m, enabled = free, onClick = actions.save)
-            ActionButton(if (actions.doing == Doing.INSTAGRAM) Doing.INSTAGRAM.text else "Instagram", m, strong = true, enabled = free, onClick = actions.instagram)
+            // Es geht genau das hinaus, was gerade zu sehen ist
+            val pair = side && model != null
+            ActionButton(if (actions.doing == Doing.SAVE) Doing.SAVE.text else if (pair) "Beide sichern" else "Speichern", m, enabled = free) { if (pair) actions.both(Doing.SAVE) else actions.save() }
+            ActionButton(if (actions.doing == Doing.INSTAGRAM) Doing.INSTAGRAM.text else "Instagram", m, strong = true, enabled = free) { if (pair) actions.both(Doing.INSTAGRAM) else actions.instagram() }
         }
     }
 

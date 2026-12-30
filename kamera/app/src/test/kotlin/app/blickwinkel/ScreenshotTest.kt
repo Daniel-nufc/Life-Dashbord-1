@@ -908,13 +908,31 @@ class ScreenshotTest {
         val t = Templates.builtIn(rule.activity).first { it.near }
         val model = runBlocking { Templates.photo(rule.activity, t)!! }
         val me = runBlocking { Templates.photo(rule.activity, Templates.builtIn(rule.activity).first { it.id == "p408" })!! }
-        rule.show { RevealScreen(me, me, me, null, r.versions, r.versions[2].edit, "Farben vom Vorbild", "Galaxy S25", true, true, false, RevealActions(), model, still = true) }
+        var went = ""
+        val actions = RevealActions(instagram = { went = "allein" }, both = { went = "beide $it" }, next = { went = "weiter" })
+        rule.show { RevealScreen(me, me, me, null, r.versions, r.versions[2].edit, "Farben vom Vorbild", "Galaxy S25", true, true, false, actions, model, still = true) }
         shot("108_vorbild_abzug")
+        rule.onNodeWithText("Instagram").performClick()
+        assertEquals("allein", went)
+        rule.onNodeWithText("Nächste Pose").performClick()
+        assertEquals("weiter", went)
+        rule.mainClock.advanceTimeBy(500)
         rule.onNodeWithText("Neben dem Vorbild").performClick()
         rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        shot("109_nebeneinander")
         rule.onNodeWithContentDescription("Vorbild").assertExists()
         rule.onNodeWithContentDescription("Du").assertExists()
         shot("109_nebeneinander")
+        // Es geht hinaus, was zu sehen ist
+        rule.onNodeWithText("Instagram").performClick()
+        assertEquals("beide INSTAGRAM", went)
+        rule.onNodeWithText("Beide sichern").performClick()
+        assertEquals("beide SAVE", went)
+        val pair = duo(model, me)
+        java.io.File(System.getProperty("screenshots.dir")!!).resolve("110_paar.png").outputStream().use { pair.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(pair.width.toFloat() / pair.height in 0.8f..1.91f)
+        assertTrue(duo(model, Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888)).let { it.width.toFloat() / it.height } < 1.91f)
     }
 
     @Test
@@ -1078,7 +1096,7 @@ class ScreenshotTest {
             androidx.compose.runtime.key(at) {
                 ResultRoute(
                     at, photo, { _, f -> asked += f; go.await(); looksFor(Mood.SKY).mapIndexed { i, (l, a) -> Proposal(l, a, f, 0f, 0f, if (i % 2 == 0) 1f else 1.4f, Mood.SKY) } },
-                    { null }, { _, _, _ -> null }, { _, _ -> null }, { _, _ -> null }, { emptyList() }, from, { _, _, _ -> picture },
+                    { null }, { _, _, _ -> null }, { _, _ -> null }, { _, _ -> null }, { emptyList() }, from, load = { _, _, _ -> picture },
                 ) { left++ }
             }
         }

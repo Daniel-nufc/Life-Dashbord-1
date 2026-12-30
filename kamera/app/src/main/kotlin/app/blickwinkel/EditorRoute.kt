@@ -49,7 +49,7 @@ private enum class Extra { VIDEO, CAPTION, CAROUSEL, DOUBLE }
 
 /** [from]: Das Foto ist eben erst entstanden und zeigt sich zuerst als Abzug; das Wort steht dort auf dem Weg zurück. null = gleich in den Editor. */
 @Composable
-internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, from: String? = null, load: suspend (Context, Uri, Int) -> Bitmap = { c, u, side -> PhotoStore.load(c, u, side) }, onBack: () -> Unit) {
+internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitmap, Format) -> List<Proposal>, depth: suspend (Bitmap) -> Layers?, like: suspend (Bitmap, Template, Boolean) -> Proposal?, erase: suspend (Bitmap, Stroke) -> Patch?, hunt: suspend (Bitmap, Int) -> List<Proposal>?, bystanders: suspend (Bitmap) -> List<Frame>, from: String? = null, onNext: (() -> Unit)? = null, load: suspend (Context, Uri, Int) -> Bitmap = { c, u, side -> PhotoStore.load(c, u, side) }, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val remover = rememberRemover { onBack() }
     val context = LocalContext.current
@@ -315,6 +315,25 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         value = if (flip) Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, true) else b
     }
 
+    /** Vorbild und Foto zusammen auf einem Bild. */
+    fun both(to: Doing) {
+        val m = model ?: return
+        if (doing != null) return
+        doing = to
+        val e = steps.now
+        suspend fun make() = withContext(Dispatchers.Default) { duo(m, Darkroom.open(context, uri, 2000).render(e, border = false)) }
+        if (to == Doing.SAVE) Errands.run(context, { doing = null }) {
+            PhotoStore.savePage(context, make(), "Vorbild_${System.currentTimeMillis()}")
+            Errands.SAVED
+        } else scope.launch {
+            try {
+                Errands.attempt(Errands.NOT_SHARED) { sendPhoto(context, PhotoStore.share(context, make()), "com.instagram.android"); null }?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            } finally {
+                doing = null
+            }
+        }
+    }
+
     // Der Abzug: Was zur Wahl steht, bleibt dort liegen, auch wenn der Editor danach neu rechnet
     var reel by remember(uri) { mutableStateOf<List<Version>?>(null) }
     var soft by remember(uri) { mutableStateOf<Version?>(null) }
@@ -359,7 +378,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         raw?.let { storyOf(edit, it.width, it.height, tilt) }.orEmpty(), info?.let { takenText(it) }, developed, played, busy = doing != null || wiping,
         RevealActions(
             back = onBack, backTo = from.orEmpty(), delete = { remover.remove(listOf(Shot(uri, 0, imported))) }, save = ::save, instagram = { share(Doing.INSTAGRAM, "com.instagram.android") }, doing = doing,
-            edit = { editing = true }, pick = { change(it.edit) }, played = { played = true },
+            edit = { editing = true }, pick = { change(it.edit) }, played = { played = true }, both = ::both, next = onNext,
         ),
         model,
     ) else ResultScreen(
