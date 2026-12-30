@@ -113,6 +113,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
@@ -188,6 +189,8 @@ data class CameraUi(
     /** Nachtfoto bei wenig Licht; null = dieses Handy bietet es nicht an. [gathering]: Es entsteht gerade eins. */
     val night: Boolean? = null,
     val gathering: Boolean = false,
+    /** Folgt der Zoom dem Gesicht, damit es so groß ist wie im Vorbild? null = hier gibt es das nicht. */
+    val fitting: Boolean? = null,
     /** Gerade angetippte Stelle; null = keine. */
     val spot: Tapped? = null,
 )
@@ -227,6 +230,7 @@ class CameraActions(
     /** Den Vorschlag enger (true) oder mit mehr drumherum. */
     val size: (Boolean) -> Unit = {},
     val zoom: (Float) -> Unit = {},
+    val fit: () -> Unit = {},
     val flash: () -> Unit = {},
     val focus: (Float, Float) -> Unit = { _, _ -> },
     val ownFrame: (Frame) -> Unit = {},
@@ -369,8 +373,6 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
             val w = minOf(maxWidth, maxHeight * 3 / 4)
             // Auf dem Weg zum Rahmen bleibt das Bild frei: keine Zoomleiste, und der Tipp steht darunter, wenn dort Platz ist
             val leading = ghost == null && (ui.view.phase == Phase.GUIDING || ui.view.phase == Phase.ZOOMING)
-            // Am ausgestreckten Arm wird nicht gezoomt, und das Vorbild bleibt frei
-            val zoomable = !(ghost?.near == true && ui.front)
             val tip = ui.tip?.takeIf { ghost == null && sheet == Sheet.NONE && !ui.capturing && (leading || ui.view.phase == Phase.READY) }
             val free = maxHeight - w * 4 / 3
             val tall = if (tip == Tip.NIGHT) 48.dp else 34.dp
@@ -392,12 +394,12 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
                         PoseHint(ghost, ui.coach, Modifier.align(Alignment.TopCenter))
                         // Solange noch niemand da ist, zählt der Ort
                         val lean = ghost.both && ui.front && ui.count == 0
-                        if ((ui.coach == null || lean && !ui.coach.ready) && sheet == Sheet.NONE) OnPhoto(if (lean) "Handy anlehnen, ${if (ui.timer > 0) ui.timer else BOTH_SECONDS} Sekunden Timer" else ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (zoomable) 68.dp else 12.dp))
+                        if ((ui.coach == null || lean && !ui.coach.ready) && sheet == Sheet.NONE) OnPhoto(if (lean) "Handy anlehnen, ${if (ui.timer > 0) ui.timer else BOTH_SECONDS} Sekunden Timer" else ghost.setup, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 68.dp))
                     } else if (tip != null && !below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = if (leading) 12.dp else 68.dp))
                     ui.tour?.let { TourCard(it, actions.tour, Modifier.align(Alignment.TopCenter)) }
                     val bottom = Modifier.align(Alignment.BottomCenter)
                     when (sheet) {
-                        Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading && zoomable, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions.zoom, Modifier.padding(bottom = 12.dp)) }
+                        Sheet.NONE -> androidx.compose.animation.AnimatedVisibility(!leading, bottom, fadeIn(tween(250)), fadeOut(tween(150))) { ZoomBar(ui, actions, Modifier.padding(bottom = 12.dp)) }
                         Sheet.TOOLS -> ToolSheet(ui, actions, bottom, { sheet = it })
                         Sheet.GHOST -> if (ghost != null) GhostSheet(ghost, ui.poses, ghost.id in ui.marked, actions, { sheet = Sheet.NONE }, bottom)
                         Sheet.PRO -> ProSheet(ui, actions.pro, { sheet = Sheet.NONE }, bottom)
@@ -759,21 +761,26 @@ private fun Shutter(ready: Boolean, busy: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ZoomBar(ui: CameraUi, onZoom: (Float) -> Unit, modifier: Modifier) {
+private fun ZoomBar(ui: CameraUi, actions: CameraActions, modifier: Modifier) {
     val min = ui.zoomRange.start
-    val steps = remember(ui.zoomRange) {
-        (listOf(min) + listOf(1f, 2f, 3f, 5f, 10f)).filter { it in ui.zoomRange }.distinctBy { (it * 10).toInt() }.sorted()
+    val steps = remember(ui.zoomRange, ui.front) {
+        (listOf(min) + listOf(1f, 2f, 3f, 5f, 10f)).filter { it in ui.zoomRange && !(ui.front && it > 3f) }.distinctBy { (it * 10).toInt() }.sorted()
     }
     val z = ui.view.zoom
     val active = steps.lastOrNull { it <= z * 1.02f } ?: steps.first()
     fun label(v: Float) = if (v in 0.95f..1.105f || abs(v - Math.round(v)) < 0.05f) "${Math.round(v)}" else "%.1f".format(java.util.Locale.GERMANY, v)
     Row(modifier.background(Ink.copy(alpha = 0.6f), Corner).padding(2.dp), Arrangement.spacedBy(2.dp)) {
+        ui.fitting?.let { on ->
+            Box(Modifier.height(44.dp).clip(Corner).clickable(onClickLabel = "Zoom passend zum Vorbild", onClick = actions.fit).semantics { selected = on }.padding(horizontal = 10.dp), Alignment.Center) {
+                Text("Auto", color = if (on) Yellow else Paper, style = Label, maxLines = 1)
+            }
+        }
         steps.forEach { s ->
             val on = s == active
             Box(
-                Modifier.size(44.dp).clip(Corner).clickable(onClickLabel = "Zoom") { onZoom(s) },
+                Modifier.size(44.dp).clip(Corner).clickable(onClickLabel = "Zoom") { actions.zoom(s) },
                 contentAlignment = Alignment.Center,
-            ) { Text(if (on) label(z) + "×" else label(s), color = if (on) Yellow else Paper, style = Label, maxLines = 1) }
+            ) { Text(if (on) label(z) + "×" else label(s), color = if (on && ui.fitting != true) Yellow else Paper, style = Label, maxLines = 1) }
         }
     }
 }

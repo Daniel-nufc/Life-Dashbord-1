@@ -72,6 +72,21 @@ class PortraitTest {
         assertTrue(0.2f / near.height >= Portrait.NEAR)
     }
 
+    /** Die Selfie-Kamera zeigt am ausgestreckten Arm viel mehr als das Vorbild: Der Zoom gleicht das aus. */
+    @Test
+    fun zoomtBisDasGesichtSoGrossIstWieImVorbild() {
+        fun to(size: Float, zoom: Float = 1f, x: Float = 0.5f, y: Float = 0.45f, want: Float = 0.35f) = reach(Portrait(straight.copy(size = want), emptyList()), Portrait(straight.copy(x = x, y = y, size = size), emptyList()), zoom, 1f, 3f)
+        assertEquals(1.75f, to(0.2f)!!, 0.01f)
+        assertEquals(3f, to(0.08f)!!, 0.01f)
+        // Zu nah herangekommen: wieder heraus, aber nie weiter als ganz
+        assertEquals(1.4f, to(0.5f, 2f)!!, 0.01f)
+        assertNull(to(0.6f))
+        assertNull(to(0.33f, 1.6f))
+        // Am Rand nur so weit, dass der Kopf ganz im Bild bleibt
+        val z = to(0.2f, x = 0.72f)!!
+        assertTrue(z in 1.2f..1.6f && 0.5f + (0.22f + 0.1f) * z <= 1f, "$z")
+    }
+
     /** Im Spiegel gehört das Handy zur Pose: Es bleibt am Gesicht, bewegt wird man selbst. */
     @Test
     fun imSpiegelBleibtDasHandyAmGesicht() {

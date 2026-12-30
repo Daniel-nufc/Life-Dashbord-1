@@ -100,6 +100,7 @@ import app.blickwinkel.composer.align
 import app.blickwinkel.composer.balanced
 import app.blickwinkel.composer.bestShot
 import app.blickwinkel.composer.coach
+import app.blickwinkel.composer.reach as reachOf
 import app.blickwinkel.composer.looksFor
 import app.blickwinkel.composer.nightly
 import app.blickwinkel.composer.rank
@@ -722,6 +723,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         flash = false
         pro = Pro()
         zoomTo(home)
+        fitZoom()
         // Bis die neue Kamera läuft, sucht und fotografiert die alte nicht mehr
         wantFrame.set(false)
         camera = null
@@ -792,6 +794,15 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         if (view.phase == Phase.IDLE && before == Phase.GUIDING) {
             if (widened) guide.reset(now, home)
             clearTarget()
+        }
+        aim?.let { to ->
+            // In kleinen gleichen Schritten, sonst ruckt das Bild
+            val z = guide.zoom + (to - guide.zoom) * 0.12f
+            val there = abs(z / to - 1) < 0.01f
+            guide.reset(now, if (there) to else z)
+            aimedAt = now
+            if (there) aim = null
+            view = view.copy(zoom = guide.zoom)
         }
         if (view.zoom != sentZoom) {
             camera?.cameraControl?.setZoomRatio(view.zoom.coerceIn(zoomRange))
@@ -892,9 +903,13 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     private fun track(proxy: ImageProxy, want: Target) {
         val mirrored = front
         val alone = session != null
+        val taken = SystemClock.uptimeMillis()
+        val zoom = sentZoom
+        var seen: Portrait? = null
         val c = try {
             if (want.face != null) {
                 val me = proxy.use { it.toRgb(mirrored, 2) }.let { (faceFinder ?: PortraitFinder(files).also { finder -> faceFinder = finder }).track(it) }
+                seen = me
                 me?.let { coach(want.face, it, mirrored || want.mirror, held = !alone && !(mirrored && want.both), glass = want.mirror) }
             } else {
                 val me = proxy.use { it.toRgb(mirrored, 3) }.let { (finder ?: BodyFinder(files).also { finder -> this.finder = finder }).track(it) }
@@ -913,6 +928,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         scope.launch(Dispatchers.Main) {
             if (target !== want) return@launch
             val now = SystemClock.uptimeMillis()
+            // Solange die App selbst heranzoomt, ist „Handy näher ran“ der falsche Rat
+            if (want.face != null && fitting && fit(want.face, seen, zoom, taken, c?.ready == true)) return@launch
             // Eine Ansage bleibt kurz stehen, sonst flackert sie an der Grenze zwischen zweien
             if (c?.cue == match?.cue || c == null || match == null || c.ready || now - cued > CUE_MS) {
                 if (c?.cue != match?.cue) cued = now
@@ -921,6 +938,43 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             val s = session ?: return@launch
             s.update(now, c, voice?.speaking == true)?.let(::perform)
         }
+    }
+
+    /** Zoomt die App bei einem Porträt-Vorbild selbst so weit heran, dass das Gesicht so groß ist wie dort? Wer selbst zoomt, schaltet es ab. */
+    var fitting by mutableStateOf(true)
+        private set
+
+    /** Dorthin fährt der Zoom gerade; null = er steht. */
+    private var aim: Float? = null
+    private var aimedAt = 0L
+    private var wished: Float? = null
+    private var metAt = 0L
+    /** Weiter nicht: Dort war das Gesicht schon einmal nicht mehr zu erkennen. Sonst führe der Zoom ewig hin und her. */
+    private var most = FIT_MOST
+
+    fun fitZoom() {
+        fitting = true
+        wished = null
+        most = FIT_MOST
+    }
+
+    /** Wahr = der Zoom fährt oder ist gerade erst angekommen: Was auf diesem Bild zu messen war, gilt nicht mehr. */
+    private fun fit(want: Portrait, me: Portrait?, zoom: Float, taken: Long, ready: Boolean): Boolean {
+        if (aim != null || taken - aimedAt < LENS_MS || zoom != sentZoom) return true
+        // Beim Auslösen, an einer angetippten Stelle und beim Stillhalten für „Allein“ bewegt sich nichts
+        if (capturing || spot != null || burst?.isActive == true || session != null && ready) return false
+        if (me != null) metAt = taken
+        val to = if (me != null) reachOf(want, me, zoom, home, minOf(most, zoomRange.endInclusive))
+        // Aus dem Bild gerutscht: wieder alles zeigen, dann findet man sich
+        else home.takeIf { zoom > home * 1.05f && taken - metAt > LOST_MS }
+        // Zweimal hintereinander dasselbe, sonst fährt er einem Ausreißer nach
+        val sure = to != null && (me == null || wished?.let { abs(it / to - 1) < 0.12f } == true)
+        wished = to
+        if (!sure) return false
+        if (me == null) most = minOf(most, zoom * 0.8f)
+        aim = to
+        wished = null
+        return true
     }
 
     /** Ohne Vorbild: nur schauen, ob jemand da ist. */
@@ -945,13 +999,16 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Vorbild über die Kamera legen; null = wieder normal. */
     fun useTemplate(t: Template?, flip: Boolean = false) {
         stopSolo()
+        // Herangezoomt wurde nur für das Porträt
+        val leaving = template?.near == true && t?.near != true
+        if (t?.id != template?.id) fitZoom()
         template = t
         flipped = flip
         target = t?.target(flip)
         match = null
         searchId++
         guide.forget()
-        val zoom = if (widened) home else guide.baseZoom
+        val zoom = if (widened || leaving) home else guide.baseZoom
         clearTarget()
         guide.reset(SystemClock.uptimeMillis(), zoom)
     }
@@ -1603,6 +1660,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     fun zoomTo(wanted: Float) {
         val ratio = if (wanted == 1f) home else wanted
+        fitting = false
         searchId++
         guide.reset(SystemClock.uptimeMillis(), ratio.coerceIn(zoomRange))
         clearTarget()
@@ -1624,6 +1682,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun clearTarget() {
+        aim = null
         insisted = false
         stopTour()
         scouted = null
@@ -2029,7 +2088,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Zu früh abgedrückt ist kein Fehler: Der Rahmen wird unter dem Foto als Fassung angeboten
         val aiming = template == null && (view.phase == Phase.GUIDING || view.phase == Phase.ZOOMING)
         val how = when {
-            template != null -> "mit Vorbild"
+            template != null -> "mit Vorbild, Zoom %.1f von %.1f%s".format(Locale.GERMANY, zoom, zoomRange.endInclusive, if (fitting) " auto" else "")
             view.phase != Phase.READY && view.phase != Phase.GUIDING -> "frei, Zoom %.1f".format(Locale.GERMANY, zoom)
             suggestions.isEmpty() -> "eigener Rahmen"
             else -> "Vorschlag ${suggestionIndex + 1}, ${motifName ?: motif}, " + if (view.phase == Phase.READY) "getroffen" else "unterwegs"
@@ -2353,6 +2412,11 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val STEPS = listOf(1f, 3f)
         /** Reicht, um einen Blick von 7 Grad nach oben ganz aufzurichten. Weitwinkel wirkt es damit auch weniger. */
         const val HOME = 1.1f
+        /** Bei dreifachem Zoom hat ein Selfie noch gut 1000 Punkte Breite, so viel wie Instagram zeigt. */
+        const val FIT_MOST = 3f
+        /** So lange nach einer Zoomfahrt zeigt das nächste Bild vielleicht noch den alten Zoom. */
+        const val LENS_MS = 350L
+        const val LOST_MS = 1500L
         const val SHOT_TIMEOUT_MS = 8000L
 
         /** So groß sind die kleinen Bilder der Vorschläge, auch auf einem scharfen Bildschirm noch genau genug. */

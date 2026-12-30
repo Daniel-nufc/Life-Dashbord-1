@@ -9,6 +9,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -195,6 +196,19 @@ fun align(want: Portrait, me: Portrait): Triple<Float, Float, Float> {
     val size = 1 / zoom
     fun at(t: Float, m: Float) = (2 * (m - t * size) / (1 - size) - 1).coerceIn(-1f, 1f)
     return Triple(at(want.head.x, me.head.x), at(want.head.y, me.head.y), zoom)
+}
+
+/**
+ * Zoom, mit dem das Gesicht so groß ist wie im Vorbild. Viele Vorbilder sind aus zwei, drei Metern herangezoomt, die Selfie-Kamera zeigt am
+ * ausgestreckten Arm viel mehr drumherum. [zoom]: womit [me] zu sehen ist. Ganz im Bild bleibt das Gesicht immer, auch wenn es am Rand sitzt.
+ * null = passt schon so gut, dass sich das Bild nicht noch einmal bewegen muss.
+ */
+fun reach(want: Portrait, me: Portrait, zoom: Float, least: Float, most: Float): Float? {
+    val h = me.head
+    val room = 0.5f / (max(abs(h.x - 0.5f), abs(h.y - 0.5f)) + 0.55f * h.size)
+    val by = min(want.head.size / h.size, max(1f, room))
+    val to = (zoom * by).coerceIn(least, max(least, most))
+    return to.takeIf { abs(ln(it / zoom)) > 0.14f }
 }
 
 private const val FAR = 1.28f

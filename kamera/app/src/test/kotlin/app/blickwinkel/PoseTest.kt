@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -237,17 +238,28 @@ class PoseTest {
         val me = runBlocking { Templates.photo(context, all[3])!! }
         val s = runBlocking { Templates.stencil(context, t)!! }
         val ghost = Ghost(t.title, t.setup, s.photo.asImageBitmap(), s.person!!.asImageBitmap(), s.outline!!.asImageBitmap(), GhostStyle.PHOTO, near = true, id = t.id, tip = t.tip)
-        var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.POINT, 1f), zoomRange = 0.8f..4f, front = true, ghost = ghost, poses = all))
+        var ui by mutableStateOf(CameraUi(GuideView(Phase.IDLE, Hint.POINT, 1f), zoomRange = 0.8f..4f, front = true, ghost = ghost, poses = all, fitting = true))
         var picked: Template? = null
+        var zoomed = 0f
+        var fit = false
         var light = false
         rule.show {
-            CameraScreen(ui, CameraActions(ghost = { ui = ui.copy(ghost = it) }, pose = { picked = it }, sample = { Templates.photo(context, it) }, flash = { light = true })) {
+            CameraScreen(ui, CameraActions(ghost = { ui = ui.copy(ghost = it) }, pose = { picked = it }, sample = { Templates.photo(context, it) }, flash = { light = true }, zoom = { zoomed = it }, fit = { fit = true })) {
                 Image(me.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
         rule.onNodeWithText("Komm mit dem Gesicht ins Bild").assertExists()
         ui = ui.copy(coach = Coach(0.5f, "Gesicht weiter nach links", false))
+        // Der Zoom folgt dem Gesicht, von Hand geht es trotzdem
+        ui = ui.copy(view = ui.view.copy(zoom = 1.8f))
         shot("38_selfie")
+        rule.onNodeWithText("Auto").assertIsSelected()
+        rule.onNodeWithText("5").assertDoesNotExist()
+        rule.onNodeWithText("3").tap()
+        assertEquals(3f, zoomed)
+        ui = ui.copy(fitting = false)
+        rule.onNodeWithText("Auto").tap()
+        assertTrue(fit)
         rule.onNodeWithContentDescription("Vorbild ausblenden").tap()
         assertEquals(0f, ui.ghost!!.strength)
         rule.onNodeWithContentDescription("Vorbild ganz zeigen").tap()

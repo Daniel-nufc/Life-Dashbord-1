@@ -692,8 +692,15 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - Zum Nachmachen: Das ATD-Abbild zeichnet erst nach `setprop debug.hwui.drawing_enabled 1`; `hide_error_dialogs` muss 0 bleiben, sonst beendet Android jede App nach 5 Sekunden Rechnen; `thread=multi` hängt sich auf; ohne `*.onnx` ist die Testfassung 33 MB groß.
 - **Suche, gemessen ohne Änderung: Springt der Vorschlag, wenn das Handy ein bisschen wackelt?** 60 gewöhnliche Fotos, jedes zweimal gesucht, um 3 % verschoben: 23-mal fast derselbe Ausschnitt, 23-mal derselbe Ort etwas anders geschnitten, 14-mal ein ganz anderer. Von diesen 14 sind angesehen (nicht blind) in 12 beide gut, etwa Turmspitze oder ganzes Haus, Statue oder Türmchen; in 7 steht der andere als zweiter oder dritter Vorschlag da. Zwei Fälle sind beide schwach (Baggersee, Kirchendach). Es ist also Wahl unter Gleichwertigem. Über verschobene Ausschnitte zu mitteln hat schon früher nichts verbessert (siehe Messwerte), darum bleibt es so.
 
+### 5.4: Der Zoom kommt zum Vorbild (Daniels Rückmeldung vom Handy, 30.12.2026)
+- Viele Vorbilder sind herangezoomt aufgenommen. In der Selfie-Kamera hätte Daniel dafür rund dreifach zoomen müssen, die Zoomleiste war dort aber absichtlich ausgeblendet. Das war falsch.
+- **Auto-Zoom (`reach` in `Portrait.kt`, `fit` in `CameraEngine.kt`):** Bei jedem Porträt-Vorbild fährt der Zoom so weit, bis das Gesicht so groß ist wie dort, höchstens dreifach (gut 1000 Punkte Breite, so viel wie Instagram zeigt). Er bewegt sich nur bei mehr als 15 % Unterschied und nach zwei gleichen Messungen, hält das Gesicht ganz im Bild und zeigt wieder alles, wenn es verschwunden ist. Danach zoomt er nicht mehr ganz so weit, damit er nicht pendelt. Beim Auslösen, an einer angetippten Stelle und beim Stillhalten für „Allein“ steht er.
+- **Zoomleiste auch bei Selfies**, „Auto“ ganz vorn. Wer selbst zoomt (Leiste oder zwei Finger), behält das bis zum nächsten Vorbild.
+- **Gemessen** mit den echten Netzen: alle 42 Porträts verkleinert, als sähe die Selfie-Kamera sie am ausgestreckten Arm (Gesicht 16 bis 24 % der Bildhöhe). Nötig waren meist 1,3- bis 3-fach, 41 von 42 landeten in ein oder zwei Schritten bei der richtigen Größe oder am Anschlag (zwei sehr nahe Vorbilder, dort sagt die App weiter „Handy näher ran“). Einmal (Gegenlicht) war das Gesicht danach nicht mehr zu erkennen.
+- Im Bericht steht bei jedem Foto mit Vorbild der Zoom und wie weit die Kamera kann („Zoom 1,8 von 8,0 auto“).
+
 ## Stand
-Version 5.3: Porträt-Posen am Stück, siehe oben. Alle 519 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob die Ansagen im Selfie flüssig kommen und „Passt“ erreichbar ist.
+Version 5.4: Auto-Zoom bei Porträt-Posen, siehe oben. Alle 520 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht geprüft.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 4.9: jedes Feature überdacht, siehe oben. Alle 476 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: ob „Rahmen“ genau dort liegt, wo der gelbe Rahmen war, und ob man das Piepen aus ein paar Metern hört.

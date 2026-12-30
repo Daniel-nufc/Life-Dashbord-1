@@ -711,13 +711,14 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         onDispose { shine(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
     }
     CameraScreen(
-        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, marked, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.spot),
+        CameraUi(engine.view, engine.motif, engine.zoomRange, engine.auto, engine.flash, engine.capturing, engine.choices, engine.chosen, thumb, engine.frozen, engine.format, engine.front, engine.pro, engine.limits, engine.tip, engine.motifName, engine.tourView, engine.lines, engine.heart, grid, ghost, near, marked, engine.glow, engine.match, engine.solo, timer, count, engine.wish, engine.tighter != null, engine.looser != null, engine.night, engine.gathering, engine.fitting.takeIf { engine.eye != CameraEngine.Eye.SIMPLE && engine.template?.let { it.near && it.portrait != null } == true }, engine.spot),
         remember(engine) {
             CameraActions(
                 shoot = ::press,
                 choose = engine::choose,
                 size = engine::changeSize,
                 zoom = engine::zoomTo,
+                fit = engine::fitZoom,
                 flash = engine::toggleFlash,
                 focus = { x, y -> engine.tapFocus(x, y) },
                 bright = engine::brighten,
