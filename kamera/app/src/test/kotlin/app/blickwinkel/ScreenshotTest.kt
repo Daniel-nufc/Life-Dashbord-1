@@ -1145,6 +1145,49 @@ class ScreenshotTest {
         shot("110_abzug_querformat")
     }
 
+    /** Alte Fotos bleiben, wie sie sind, bis jemand den Filter wechselt. Neue bekommen das Licht gleich, auch wenn der Filter schon vorher gewählt war. */
+    @Test
+    fun lichtAufsGesicht() {
+        val c = rule.activity
+        val picture = scene()
+        val file = File(c.cacheDir, "Blickwinkel_20261230_120000.jpg").also { f -> f.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(android.provider.MediaStore.AUTHORITY, FakeGallery().apply {
+            attachInfo(c, android.content.pm.ProviderInfo().apply { authority = android.provider.MediaStore.AUTHORITY })
+            for (i in 601L..602L) items += FakeGallery.Item(i, file, "Pictures/Blickwinkel/", 0)
+        })
+        fun uri(i: Int) = android.net.Uri.parse("content://media/external/images/media/$i")
+        val light = app.blickwinkel.composer.FaceLight(0.3f, 0.12f)
+        Library.saveEdit(c, uri(601), Edit(look = Look.FILM))
+        Library.chosen(c, uri(601))
+        var go = kotlinx.coroutines.CompletableDeferred(Unit)
+        var at by mutableStateOf(uri(601))
+        rule.show {
+            androidx.compose.runtime.key(at) {
+                ResultRoute(
+                    at, photo, { _, f -> go.await(); looksFor(Mood.PEOPLE).map { (l, a) -> Proposal(l, a, f, 0f, 0f, 1f, Mood.PEOPLE, face = light) } },
+                    { null }, { _, _, _ -> null }, { _, _ -> null }, { _, _ -> null }, { emptyList() }, null, load = { _, _, _ -> picture },
+                ) { }
+            }
+        }
+        until { Library.edit(c, uri(601)).mood != null }
+        assertNull("nicht ungefragt", Library.edit(c, uri(601)).face)
+        rule.onNodeWithText("Filter").performClick()
+        rule.onNodeWithText("Gold").performSemanticsAction(SemanticsActions.OnClick)
+        until { Library.edit(c, uri(601)).look == Look.GOLD }
+        assertEquals(light, Library.edit(c, uri(601)).face)
+        // Schneller als die Vorschläge: Das Licht kommt nach
+        go = kotlinx.coroutines.CompletableDeferred()
+        at = uri(602)
+        rule.waitForIdle()
+        rule.onNodeWithText("Filter").performClick()
+        rule.onNodeWithText("Gold").performSemanticsAction(SemanticsActions.OnClick)
+        until { Library.edit(c, uri(602)).look == Look.GOLD }
+        assertNull(Library.edit(c, uri(602)).face)
+        go.complete(Unit)
+        until { Library.edit(c, uri(602)).face == light }
+        assertEquals(Look.GOLD, Library.edit(c, uri(602)).look)
+    }
+
     /** Vom Auslösen bis in den Editor und zurück, mit der echten Rechnung und einem nachgemachten Vorschlag. */
     @Test
     fun abzugVonAnfangBisEnde() {

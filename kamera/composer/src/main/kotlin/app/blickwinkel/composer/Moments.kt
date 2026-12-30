@@ -44,7 +44,8 @@ class Moments(private val composer: Composer, private val faces: ((RgbImage) -> 
             if (out.any { abs(it.second - t) < APART }) return@forEachIndexed
             val img = film.straight(t, LARGE) ?: return@forEachIndexed
             val (p, worth) = composer.moment(img, (film.side / 1080f).coerceIn(1f, 3f))
-            out += Moment(t, p, worth)
+            val light = faces?.invoke(img)?.let { all -> FaceLight.of(img, all.map { it.box }) }
+            out += Moment(t, p.copy(face = light), worth)
         }
         val order = out.sortedByDescending { it.worth }
         // Nur Verwackeltes: lieber nichts. Sonst alles, was gegen das Beste nicht deutlich abfällt

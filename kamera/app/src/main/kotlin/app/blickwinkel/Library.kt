@@ -225,7 +225,7 @@ object Library {
 
     /** Unter „Fotos“, aber noch nie bearbeitet, etwa weil es in einem Ausflug lag. Die Stimmung trägt der Editor schon beim bloßen Ansehen ein. */
     fun isPlain(context: Context, uri: Uri) =
-        isImported(context, uri) && !prefs(context).contains(CHOSEN + uri) && edit(context, uri).copy(mood = null).let { it == Edit(look = Look.ORIGINAL) || it == Edit() }
+        isImported(context, uri) && !prefs(context).contains(CHOSEN + uri) && edit(context, uri).copy(mood = null, face = null).let { it == Edit(look = Look.ORIGINAL) || it == Edit() }
 
     fun isImported(context: Context, uri: Uri) = prefs(context).contains(IMPORT + uri)
 

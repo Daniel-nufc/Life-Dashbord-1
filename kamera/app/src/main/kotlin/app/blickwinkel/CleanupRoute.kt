@@ -642,13 +642,13 @@ private fun ReviseRoute(m: Media, copies: Int, freshen: suspend (Bitmap) -> Fres
             before = raw, motion = Gallery.isMotionPhoto(context, m.uri),
             lost = listOfNotNull(
                 "Auf einem HDR-Bildschirm leuchtet das Original heller. Das neue Foto kann das nicht.".takeIf { Gallery.isHdr(context, m.uri) },
-                "Dein Filter und dein Zuschnitt aus „Fotos“ stecken nicht im neuen Foto.".takeIf { Library.edit(context, m.uri).let { it.copy(mood = null, straight = true) !in listOf(Edit(), Edit(look = Look.ORIGINAL)) } },
+                "Dein Filter und dein Zuschnitt aus „Fotos“ stecken nicht im neuen Foto.".takeIf { Library.edit(context, m.uri).let { it.copy(mood = null, face = null, straight = true) !in listOf(Edit(), Edit(look = Look.ORIGINAL)) } },
             ),
         )
         launch {
             val k = 900f / maxOf(raw.width, raw.height, 900)
             val f = freshen(Bitmap.createScaledBitmap(raw, maxOf(8, (raw.width * k).toInt()), maxOf(8, (raw.height * k).toInt()), true))
-            ui = ui.copy(fresh = f, edit = f.looks.first().let { (look, amount) -> ui.edit.copy(look = look, amount = amount, mood = f.mood) })
+            ui = ui.copy(fresh = f, edit = f.looks.first().let { (look, amount) -> ui.edit.copy(look = look, amount = amount, mood = f.mood, face = f.face) })
         }
         val room = Darkroom(raw, null, PhotoStore.Info("", Date(m.time)))
         snapshotFlow { ui.edit }.conflate().collect { e ->

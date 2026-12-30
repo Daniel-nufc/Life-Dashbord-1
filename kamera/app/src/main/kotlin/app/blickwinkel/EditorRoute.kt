@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
+import app.blickwinkel.composer.FaceLight
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Layers
@@ -59,8 +60,17 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     /** Die Filter, die sich hier jemand selbst ausgesucht hat, siehe [Likes.chose]. */
     var picked by rememberSaveable(uri) { mutableStateOf(emptySet<String>()) }
     var offers by remember(uri) { mutableStateOf(emptyList<Proposal>()) }
+    /** Licht auf die Gesichter in diesem Foto, sobald die Vorschläge da sind. */
+    var light by remember(uri) { mutableStateOf<FaceLight?>(null) }
+    /** Filter gewählt, bevor [light] bekannt war: Es kommt dann still nach. */
+    var unlit by remember(uri) { mutableStateOf(false) }
+    var ready by remember(uri) { mutableStateOf<List<Pair<Proposal, Bitmap>>?>(null) }
     /** Jede Änderung von Hand ist ein Schritt, den man zurücknehmen kann. */
-    fun change(e: Edit) {
+    fun change(to: Edit) {
+        // Wer an einem älteren Foto den Filter wechselt, bekommt auch das Licht aufs Gesicht. Nur die Stärke zu ändern ist kein Wechsel
+        val fresh = to.face == null && !to.plain && (to.look != steps.now.look || to.palette != steps.now.palette)
+        if (fresh && ready == null) unlit = true
+        val e = if (fresh) to.copy(face = light) else to
         picked = Likes.chose(picked, steps.now, e, offers)
         // Selbst gewähltes Original bleibt eins, auch in Collage und Beitrag, siehe [shared]
         if (e.look == Look.ORIGINAL && steps.now.look != Look.ORIGINAL) Library.chosen(context, uri)
@@ -110,19 +120,20 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             value = it
         }
     }
-    val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.tall, edit.mood) {
+    val previews by produceState(emptyMap<Look, Bitmap>(), pic, placed, edit.format, edit.tall, edit.mood, edit.face, edit.look, edit.palette, light) {
         val r = pic ?: return@produceState
         val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom, tall = edit.tall))
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
-        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood))
+        // Der gerade gewählte sieht aus wie das Foto, die anderen so, wie es nach dem Antippen wäre
+        for (l in Look.entries) value = value + (l to PhotoStore.applyLook(small, l, mood = edit.mood, face = edit.face ?: light.takeIf { l != edit.look || edit.palette != null }))
     }
     var own by remember { mutableStateOf(Library.filters(context)) }
-    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, placed, edit.format, edit.tall) {
+    val ownPreviews by produceState(emptyMap<OwnFilter, Bitmap>(), pic, own, placed, edit.format, edit.tall, edit.face, edit.palette, light) {
         val r = pic ?: return@produceState
         if (own.isEmpty()) return@produceState
         val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed.copy(format = edit.format, cropX = edit.cropX, cropY = edit.cropY, cropZoom = edit.cropZoom, tall = edit.tall))
         val small = Bitmap.createScaledBitmap(b, 200, max(1, 200 * b.height / b.width), true)
-        for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette))
+        for (f in own) value = value + (f to PhotoStore.applyLook(small, Look.AUTO, palette = f.palette, face = edit.face ?: light.takeIf { f.palette != edit.palette }))
     }
     var learning by remember { mutableStateOf(false) }
     val learn = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { from ->
@@ -144,26 +155,29 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
     // So, wie fotografiert wurde. Instagram zeigt 3:4 inzwischen ganz, dafür muss nichts mehr weg
     // Hochkant aus einem Querfoto kennen die Vorschläge nicht, sie kämen als schmaler Querstreifen
     val target = remember(uri) { edit.format.takeUnless { edit.tall } ?: Format.CLASSIC }
-    val ready by produceState<List<Pair<Proposal, Bitmap>>?>(null, pic, placed) {
-        value = null
-        val r = pic ?: return@produceState
+    LaunchedEffect(pic, placed) {
+        ready = null
+        val r = pic ?: return@LaunchedEffect
         val b = PhotoStore.cut(PhotoStore.level(r, tilt, placed), placed)
         val small = Bitmap.createScaledBitmap(b, max(1, b.width / 3), max(1, b.height / 3), true)
         // Mit Vorbild fotografiert: Zuschnitt und Farben von dort stehen ganz vorn
         val model = Library.template(context, uri)?.let { (id, flip) -> withContext(Dispatchers.IO) { Templates.find(context, id) }?.let { like(b, it, flip) } }
-        val found = listOfNotNull(model) + propose(b, target)
+        val usual = propose(b, target)
+        light = usual.firstNotNullOfOrNull { it.face }
+        val found = listOfNotNull(model?.copy(face = light)) + usual
         offers = found
         // Neue Aufnahme: den passendsten Filter gleich anlegen, außer man hat schon selbst einen gewählt
         if (isNew) {
             if (found.isNotEmpty()) {
-                steps = steps.quiet { e -> if (e.look == Look.AUTO && e.palette == null && e.amount == 1f) e.lookOf(found.first()) else e }
+                steps = steps.quiet { e -> if (e.look == Look.AUTO && e.palette == null && e.amount == 1f) e.lookOf(found.first()) else e.copy(face = e.face ?: light) }
                 Library.saveEdit(context, uri, steps.now)
                 Library.chosen(context, uri)
             }
             // Ohne Vorschlag, etwa wenn die KI fehlt, darf „Ich suche …“ nicht für immer stehen bleiben
             isNew = false
-        }
-        value = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette, p.mood) }
+        } else if (unlit) steps = steps.quiet { it.copy(face = it.face ?: light) }
+        unlit = false
+        ready = found.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(small, Edit().with(p)), p.look, p.amount, p.palette, p.mood, p.face) }
     }
     // „Auto“ richtet sich nach dem Erkannten. Fotos, die schon mit dem alten „Auto“ bearbeitet sind, ändern sich nicht von selbst
     LaunchedEffect(ready, edit.look, edit.palette) {
@@ -186,7 +200,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
         scope.launch {
             val b = PhotoStore.cut(PhotoStore.level(r, tilt, lying), lying)
             val found = hunt(b, PhotoStore.longSide(context, uri))
-            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount, mood = p.mood) }
+            val shown = found?.map { p -> p to PhotoStore.applyLook(PhotoStore.cut(b, Edit().with(p)), p.look, p.amount, mood = p.mood, face = p.face) }
             if (hunting != id) return@launch
             hunting = 0
             finds = shown
@@ -363,7 +377,7 @@ internal fun ResultRoute(uri: Uri, placeholder: Bitmap?, propose: suspend (Bitma
             val p = pic ?: return@LaunchedEffect
             if (reel != null) return@LaunchedEffect
             val small = small(p)
-            reel = versionsOf(steps.now, r, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood) }
+            reel = versionsOf(steps.now, r, small) { e -> PhotoStore.applyLook(PhotoStore.cut(PhotoStore.level(small, tilt, e), e), e.look, e.amount, e.palette, e.mood, e.face) }
         }
         LaunchedEffect(isNew, reel, shownAs, editing) {
             if (reel == null || isNew || shownAs != steps.now) return@LaunchedEffect
@@ -443,7 +457,7 @@ private fun crooked(tilt: Tilt?) = tilt?.let { Leveling.of(it.wanted(straight = 
 
 /** Sieht die Datei schon genau so aus wie das Foto in der App? Auch „Original“ zeigt nur, was im Sucher war; die Reserve drumherum darf nicht hinaus. */
 internal fun untouched(tilt: Tilt?, e: Edit) = tilt?.let { Leveling.of(it.wanted(e.straight, e.upright)) } == null &&
-    e.copy(straight = false, mood = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)
+    e.copy(straight = false, mood = null, face = null) == Edit(look = Look.ORIGINAL, straight = false, amount = e.amount)
 
 /** Volle Auflösung; ganz ohne Bearbeitung ist das Original schon die beste Datei. */
 internal suspend fun export(context: Context, uri: Uri, e: Edit, insta: Boolean, share: Boolean): Uri {

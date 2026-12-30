@@ -88,6 +88,13 @@ class LogicTest {
         val got = mine.colorsOf(e)
         assertEquals(e.look to e.zones, got.look to got.zones)
         assertEquals(listOf(mine.tilt, mine.format, mine.cropZoom, mine.turns, mine.border), listOf(got.tilt, got.format, got.cropZoom, got.turns, got.border))
+        // Licht aufs Gesicht: Fotos von vor 5.7 bleiben, wie sie waren
+        val lit = Edit(face = app.blickwinkel.composer.FaceLight(0.3f, 0.1f))
+        assertEquals(lit, Edit.decode(lit.encode()))
+        assertFalse("face" in Edit().encode())
+        assertNull(Edit.decode("{\"look\":\"FILM\"}")!!.face)
+        assertFalse(lit.same(Edit()))
+        assertTrue("beim Original gibt es nichts aufzuhellen", lit.use(Look.ORIGINAL).same(Edit(look = Look.ORIGINAL)))
         assertEquals("Vor 3.8 bearbeitet", 0f, Edit.decode("{\"look\":\"FILM\"}")!!.tilt)
         assertTrue(Edit.decode("{\"look\":\"FILM\",\"tilt\":900}")!!.tilt <= Edit.MAX_TILT)
     }

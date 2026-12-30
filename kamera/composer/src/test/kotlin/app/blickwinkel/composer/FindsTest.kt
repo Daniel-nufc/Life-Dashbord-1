@@ -69,4 +69,18 @@ class FindsTest {
             }
         }
     }
+
+    @Test
+    fun unscharfeStellenSindKeinFund() {
+        val face = ImageIO.read(javaClass.getResource("/gesichter/151.jpg")).toRgb()
+        fun soft(img: RgbImage, by: Int) = img.resample(Frame.FULL, img.width / by, img.height / by).resample(Frame.FULL, img.width, img.height)
+        val clear = crispness(face)!!
+        assertTrue(clear > CRISP + 0.1f, "$clear")
+        assertTrue(crispness(soft(face, 6))!! < CRISP)
+        // Weniger Kontrast ist nicht unschärfer
+        val pale = RgbImage(face.width, face.height, IntArray(face.pixels.size) { i -> face.pixels[i].let { p -> (0xFF shl 24) or ((128 + ((p shr 16 and 255) - 128) / 2) shl 16) or ((128 + ((p shr 8 and 255) - 128) / 2) shl 8) or (128 + ((p and 255) - 128) / 2) } })
+        assertEquals(clear, crispness(pale)!!, 0.12f)
+        assertEquals(null, crispness(RgbImage(200, 200, IntArray(40_000) { 0xFF808080.toInt() })))
+        assertEquals(null, crispness(face, Frame(0.5f, 0.5f, 0.01f, 0.01f)))
+    }
 }

@@ -732,7 +732,24 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Bekannte Grenze:** Sehr schmale Dinge direkt neben dem Körper, die nicht zur Person zählen (ein Stock, ein Kabel), können mit weich werden. Ist die Person ganz weggeschnitten, wird trotzdem der Rest weich.
 - **Geprüft, nichts geändert:** Schneidet „Näher“ und der Zuschnitt fürs Hochformat bei Porträts Köpfe an? Von 74 Bildern mit erkanntem Gesicht verlor eins etwas Haar, keins das Kinn. Die Suche nach dem Ausschnitt ist unverändert.
 
+### 5.7: Licht aufs Gesicht, keine unscharfen Funde
+- **Gesichter werden durch Filter nicht mehr dunkler** (`FaceLight.kt`): Ein Filter richtet sich nach dem ganzen Bild. Vor heller Wand oder Himmel drehte er alles herunter und das Gesicht gleich mit. Jetzt misst die App das Gesicht im unbearbeiteten Foto und hebt genau die Tonwerte drumherum an; Schwarz, Weiß und der helle Hintergrund bleiben. Mit „Auto“ wird es nie dunkler als aufgenommen (bis zu einer mittleren Helligkeit), bei Gegenlicht höchstens 0,16 heller, andere Filter dürfen 0,04 darunter bleiben. Es zählt nur der Abstand zum Hintergrund, nicht, wie hell die Haut ist. Fast schwarze Gesichter gelten als gewollter Schattenriss.
+- **Gemessen** an 161 Fotos mit nahem Gesicht (PD12M und Vorbilder), Filter „Auto“:
+
+| | vorher | jetzt |
+|---|---|---|
+| Gesicht dunkler als aufgenommen (111 nicht schon helle Gesichter) | 19 | **0** |
+| Gesicht danach unter Helligkeit 0,5 | 21 | 13 |
+| Gesicht oder Hintergrund fast ausgebrannt | 5 / 6 | 5 / 6 |
+
+- Der Wert steht in der Bearbeitung (`Edit.face`), wie die Stimmung. **Alte Fotos ändern sich nicht von selbst**, erst wenn jemand dort den Filter wechselt; nur die Stärke zu ändern zählt nicht. Bei „Im Foto suchen“ und „Schätze“ zählt nur, wer im Ausschnitt zu sehen ist (`FaceLight.NONE`). Beim Vorbild und bei eigenen Filtern höchstens 0,12, sonst würde aus einem dunklen Look ein flacher.
+- **Noch ohne Licht aufs Gesicht:** Kurzfilme, Galerie-Fotos, die ungeöffnet in Collage oder Beitrag landen, und „Gleicher Look“ auf nie geöffnete Fotos.
+- **Suche in fertigen Fotos: nichts Unscharfes mehr** (`crispness`, `CRISP`): „Schätze“ und „Im Foto suchen“ zoomten manchmal in den unscharfen Hintergrund. Die Kamera stellt dort neu scharf, ein fertiges Foto kann das nicht. Verglichen wird an den deutlichsten Kanten der Sprung zum Nachbarpunkt mit dem über vier Punkte, das hängt nicht vom Kontrast ab. Schwelle an 119 frischen Szenen gesucht: alle 4 Ausschnitte darunter sichtbar unscharf. Verwischte Bewegung vor scharfem Boden (ein auffliegender Vogel) erkennt sie nicht. **Schlussprobe an 120 nie angesehenen Szenen: genau die 2 unscharfen Ausschnitte fallen heraus (0,39 und 0,40).** Knapp wird es bei einem Gewölbe mit weichen, runden Kanten (0,50), danach kommt lange nichts (0,54). Kostet 15 ms je Fund. Die Suche in der Kamera ist unverändert.
+- **Verworfen – Reste am Rand wegrücken:** Farbflächen finden, die der Rand nur anschneidet, und den Rahmen um bis zu 6 % rücken, bis sie weg sind. 32 von 92 Szenen ändern sich. In 16 angesehenen Paaren wurden etwa zwei etwas sauberer, mehr verloren dafür ein Stück vom Motiv (Fahrrad, Blüte, Baumkrone). Der gelernte Feinschliff wägt das schon besser ab. Nicht blind bewertet, das Bild war deutlich genug.
+- **Die Suche an 119 frischen Alltagsszenen durchgesehen:** kaum klare Fehlgriffe (`rd084` unscharf, ein leerer Aufzug, eine kahle Wüste).
+
 ## Stand
+Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Voller Testlauf läuft noch. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
 Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.

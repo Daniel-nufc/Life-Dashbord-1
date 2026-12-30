@@ -657,6 +657,8 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
             val x = place(f.centerX, whole.width)
             val cut = format.cut(img.width, img.height, x, y, zoom)
             if (out.any { it.second.nested(cut) > SAME_PLACE }) continue
+            // Die Kamera stellt am neuen Ausschnitt neu scharf, ein fertiges Foto kann das nicht mehr
+            if (zoom > BLUR_SHOWS && (crispness(img, cut) ?: 1f) < CRISP) continue
             val t = traitsOf(img.resample(cut, 300, 400))
             val mood = when (s.motif) {
                 Motif.FOOD -> Mood.FOOD
@@ -1265,6 +1267,8 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
 
         /** Ein Fund im fertigen Foto muss sich lohnen, ein Hauch näher ist keiner. */
         const val NEW_ZOOM = 1.35f
+        /** Darunter fällt weicher Hintergrund kaum auf, und oft ist er dort gewollt. */
+        const val BLUR_SHOWS = 1.6f
 
         /** So viel besser muss ein Zuschnitt beim Auffrischen mindestens sein. */
         const val SURE_GAIN = 1f

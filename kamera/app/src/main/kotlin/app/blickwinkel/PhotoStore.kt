@@ -21,6 +21,7 @@ import android.provider.MediaStore
 import app.blickwinkel.composer.Developer
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.DoubleExposure
+import app.blickwinkel.composer.FaceLight
 import app.blickwinkel.composer.Format
 import kotlinx.coroutines.CancellationException
 import app.blickwinkel.composer.Leveling
@@ -133,7 +134,8 @@ object PhotoStore {
     }
 
     /** Rechnet einen Look für genau dieses Foto vor; [develop] wendet ihn dann schnell an. */
-    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null, mood: Mood? = null, side: Int = max(src.width, src.height)): Developer = withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette, mood, side) }
+    suspend fun prepare(src: Bitmap, look: Look, palette: Palette? = null, mood: Mood? = null, side: Int = max(src.width, src.height), face: FaceLight? = null): Developer =
+        withContext(Dispatchers.Default) { Developer(look, small(src), src.width, src.height, palette, mood, side, face) }
 
     suspend fun develop(src: Bitmap, dev: Developer, amount: Float = 1f): Bitmap = striped(src) { px, y -> dev.apply(px, y, amount) }
 
@@ -261,8 +263,8 @@ object PhotoStore {
     /** Legt eine fertige Aufnahme unverändert in die Galerie. */
     suspend fun publish(context: Context, file: File, name: String): Uri = insert(context, name) { out -> file.inputStream().use { it.copyTo(out) } }
 
-    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null, mood: Mood? = null): Bitmap =
-        if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood), amount)
+    suspend fun applyLook(src: Bitmap, look: Look, amount: Float = 1f, palette: Palette? = null, mood: Mood? = null, face: FaceLight? = null): Bitmap =
+        if (look == Look.ORIGINAL && palette == null) src else develop(src, prepare(src, look, palette, mood, face = face), amount)
 
     /** Stellt das Foto so gerade, wie es in der Bearbeitung steht. */
     suspend fun level(src: Bitmap, tilt: Tilt?, e: Edit): Bitmap = straighten(src, lying(src.width, src.height, tilt, e))

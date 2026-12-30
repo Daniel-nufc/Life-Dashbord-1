@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Eine fertige Version zum Antippen. Lage und Zoom des Ausschnitts wie bei [Format.cut]. [mood]: wofür der Filter gewählt wurde. */
 data class Proposal(
@@ -16,10 +17,12 @@ data class Proposal(
     val palette: Palette? = null,
     /** Was die Suche in diesem Foto entdeckt hat; null = normaler Vorschlag. */
     val find: Suggestion? = null,
+    /** Licht aufs Gesicht, null = niemand nah genug. */
+    val face: FaceLight? = null,
 )
 
 /** Vorschlag zum Auffrischen eines alten Fotos: vier Filter und vielleicht ein vorsichtiger Zuschnitt. */
-data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?, val mood: Mood? = null) {
+data class Fresh(val looks: List<Pair<Look, Float>>, val crop: Crop?, val mood: Mood? = null, val face: FaceLight? = null) {
     /** Lage und Zoom wie bei [Format.cut], aber im Seitenverhältnis des Fotos. */
     data class Crop(val x: Float, val y: Float, val zoom: Float, val frame: Frame)
 }
@@ -126,6 +129,51 @@ fun sharpness(img: RgbImage): Float {
     val each = FloatArray(sum.size) { sum[it] / max(1, n[it]) }.apply { sort() }
     return each.takeLast(tiles * tiles / 5).average().toFloat()
 }
+
+/**
+ * Liegt dieser Ausschnitt eines fertigen Fotos in der Schärfe? Vergleicht an den deutlichsten Kanten den Sprung von einem Punkt zum nächsten mit dem
+ * über vier Punkte: Bei scharfen Kanten ist er fast so groß, bei weichen ein Bruchteil. Anders als bei [sharpness] ist egal, wie viel Kontrast
+ * das Motiv hat. Unter [CRISP] war in der Messung alles sichtbar unscharf, darüber alles brauchbar. Null = keine Kanten da, etwa nur Himmel.
+ */
+fun crispness(img: RgbImage, f: Frame = Frame.FULL): Float? {
+    val k = min(1f, 1440f / max(img.width, img.height))
+    val w = (f.width * img.width * k).roundToInt()
+    val h = (f.height * img.height * k).roundToInt()
+    if (min(w, h) < 48) return null
+    val part = img.resample(f, w, h)
+    val g = IntArray(w * h) { i -> part.pixels[i].let { p -> 30 * (p shr 16 and 255) + 59 * (p shr 8 and 255) + 11 * (p and 255) } }
+    // Gemittelt über 4 × 4 Punkte, einmal waagerecht, einmal senkrecht
+    val row = IntArray(w * h)
+    for (y in 0 until h) for (x in 2 until w - 1) { val i = y * w + x; row[i] = g[i - 2] + g[i - 1] + g[i] + g[i + 1] }
+    val soft = FloatArray(w * h)
+    for (y in 2 until h - 1) for (x in 2 until w - 1) { val i = y * w + x; soft[i] = (row[i - 2 * w] + row[i - w] + row[i] + row[i + w]) / 1600f }
+    val coarse = FloatArray(w * h)
+    val steps = IntArray(1024)
+    var n = 0
+    for (y in 4 until h - 4) for (x in 4 until w - 4) {
+        val i = y * w + x
+        coarse[i] = max(abs(soft[i + 2] - soft[i - 2]), abs(soft[i + 2 * w] - soft[i - 2 * w]))
+        steps[(coarse[i] * 4).toInt().coerceAtMost(1023)]++
+        n++
+    }
+    // Nur die stärksten 3 Prozent zählen, sonst mischt Rauschen mit
+    var left = n * 3 / 100
+    var top = 1023
+    while (top > 0 && left > steps[top]) left -= steps[top--]
+    val least = max(top / 4f, 4f)
+    val all = ArrayList<Float>()
+    for (y in 4 until h - 4) for (x in 4 until w - 4) {
+        val i = y * w + x
+        if (coarse[i] < least) continue
+        var fine = 0
+        for (v in -2..2) for (u in -2..2) { val j = i + v * w + u; fine = max(fine, max(abs(g[j + 1] - g[j]), abs(g[j + w] - g[j]))) }
+        all += fine / 100f / coarse[i]
+    }
+    return if (all.size < 30) null else all.apply { sort() }[all.size / 2]
+}
+
+/** Siehe [crispness]. */
+const val CRISP = 0.48f
 
 /** Schärft nach dem Verkleinern nach, wie es Instagram nicht tut. Begrenzt, damit keine weißen Säume entstehen. */
 fun sharpen(img: RgbImage, amount: Float): RgbImage {

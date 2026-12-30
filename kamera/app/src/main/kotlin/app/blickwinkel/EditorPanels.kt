@@ -165,7 +165,7 @@ internal fun Ready(ready: List<Pair<Proposal, Bitmap>>?, hunt: Hunt, plain: Bitm
                 Picture(image, p.find?.let { it.name ?: motifText(it.motif) } ?: if (p.model) "Vorbild" else if (p.blur > 0f) "Tiefe" else if (p.close) "${p.look.title}, näher" else p.look.title, edit.matches(p), Modifier.size(84.dp, 112.dp), if (p.find != null) "Fund" else "Tipp".takeIf { p == best }, "Version wählen") { onEdit(edit.with(p)) }
             }
             // Ganz am Ende der Weg zurück zum unberührten Foto
-            val untouched = Edit(look = Look.ORIGINAL, straight = false, mood = edit.mood)
+            val untouched = Edit(look = Look.ORIGINAL, straight = false, mood = edit.mood, face = edit.face)
             Picture(plain, "Original", edit == untouched, Modifier.size(84.dp, 112.dp), label = "Alles auf Anfang") { onEdit(untouched) }
         }
     }

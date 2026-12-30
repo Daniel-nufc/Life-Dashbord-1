@@ -1,6 +1,7 @@
 package app.blickwinkel
 
 import app.blickwinkel.composer.Air
+import app.blickwinkel.composer.FaceLight
 import app.blickwinkel.composer.Format
 import app.blickwinkel.composer.Frame
 import app.blickwinkel.composer.Leveling
@@ -54,6 +55,8 @@ data class Edit(
     val zones: Map<Zone, Tune> = emptyMap(),
     /** Hochkant aus einem Querfoto geschnitten. Bei Hochkant-Fotos ohne Wirkung. */
     val tall: Boolean = false,
+    /** Licht aufs Gesicht. null = niemand da, oder die Bearbeitung ist von vor 5.7 und bleibt, wie sie war. */
+    val face: FaceLight? = null,
 ) {
     /** Nur die Lage des ganzen Fotos, noch ohne Zuschnitt und Farben. */
     val placed get() = Edit(straight = straight, upright = upright, tilt = tilt, turns = turns, flip = flip)
@@ -121,15 +124,15 @@ data class Edit(
     fun same(o: Edit) = settled == o.settled
     /** Mit dem Hintergrund von [o], so weich oder scharf, wie er dort ist. */
     fun soft(o: Edit) = copy(blur = o.blur, focusX = o.focusX, focusY = o.focusY)
-    private val settled get() = if (look == Look.AUTO && palette == null) this else copy(mood = null)
+    private val settled get() = if (look == Look.AUTO && palette == null) this else copy(mood = null, face = face.takeIf { !plain })
 
     val plain get() = look == Look.ORIGINAL && palette == null
 
     /** Übernimmt eine fertige Version; Drehung, Rahmen und eigene Regler bleiben. */
-    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, tall = false, blur = p.blur, palette = p.palette, mood = p.mood ?: mood)
+    fun with(p: Proposal) = copy(look = p.look, amount = p.amount, format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom, tall = false, blur = p.blur, palette = p.palette, mood = p.mood ?: mood, face = p.face ?: face)
 
     /** Nur der Filter, der Ausschnitt bleibt: Den hat man beim Fotografieren ja selbst gewählt. */
-    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette, mood = p.mood ?: mood)
+    fun lookOf(p: Proposal) = copy(look = p.look, amount = p.amount, palette = p.palette, mood = p.mood ?: mood, face = p.face ?: face)
 
     /** Dieselben Farben, aber der engere Ausschnitt von [p]; null, wenn der gar nicht deutlich enger ist als das, was man schon hat. */
     fun nearer(p: Proposal, width: Int, height: Int): Edit? =
@@ -142,7 +145,7 @@ data class Edit(
         mood = if (o.look == Look.AUTO && o.palette == null) o.mood else mood,
     )
 
-    fun matches(p: Proposal) = with(p).copy(mood = mood) == this
+    fun matches(p: Proposal) = with(p).copy(mood = mood, face = face) == this
 
     /** Welche Stelle im unbearbeiteten Foto ([width] × [height]) liegt an dieser Stelle des fertigen? [tilt]: wie das Handy lag. Alles 0..1. */
     fun original(x: Float, y: Float, width: Int, height: Int, tilt: Tilt? = null): Pair<Float, Float> {
@@ -164,7 +167,7 @@ data class Edit(
         .put("tilt", tilt.toDouble()).put("zones", JSONObject().also { o -> zones.forEach { (z, t) -> o.put(z.name, t.encode()) } })
         .put("spots", spots.joinToString(";") { it.encode() }.ifEmpty { null })
         // Nur wenn es an ist: So bleibt alles andere Buchstabe für Buchstabe wie bisher gespeichert
-        .put("tall", if (tall) true else null).toString()
+        .put("tall", if (tall) true else null).put("face", face?.encode()).toString()
 
     companion object {
         /** Fehlende oder unbekannte Werte fallen auf den Standard zurück. */
@@ -185,7 +188,7 @@ data class Edit(
                 o.optDouble("upright").takeIf { !it.isNaN() }?.toFloat()?.coerceIn(-Leveling.MAX_PITCH, Leveling.MAX_PITCH),
                 num("tilt", 0f).coerceIn(-MAX_TILT, MAX_TILT),
                 o.optJSONObject("zones")?.let { m -> Zone.entries.associateWith { Tune.decode(m.optString(it.name)) }.filterValues { !it.neutral } }.orEmpty(),
-                o.optBoolean("tall"),
+                o.optBoolean("tall"), FaceLight.decode(o.optString("face")),
             )
         }
 

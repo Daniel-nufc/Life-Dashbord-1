@@ -349,9 +349,9 @@ private val PLAIN = Grade(shadows = 0.35f, highlights = 0.4f, clarity = 0.15f)
  * Wendet einen Look auf ein Foto an. [small] ist eine kleine Fassung (etwa 256 px) des ganzen Fotos,
  * daraus entstehen die örtlichen Anpassungen; [apply] kann dann zeilenweise und parallel laufen.
  * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen. [mood]: siehe [Look.autoGrade].
- * [side]: lange Seite, die das Foto in dieser Auflösung ohne Zuschnitt hätte. Danach richtet sich das Korn, damit es gespeichert so grob ist wie gezeigt.
+ * [face]: siehe [FaceLight]. [side]: lange Seite, die das Foto in dieser Auflösung ohne Zuschnitt hätte. Danach richtet sich das Korn, damit es gespeichert so grob ist wie gezeigt.
  */
-class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null, private val side: Int = max(width, height)) {
+class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null, private val side: Int = max(width, height), private val face: FaceLight? = null) {
     private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small, mood) else look.grade
     private val sw = small.width
     private val sh = small.height
@@ -363,6 +363,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
     private val castA: Float
     private val castB: Float
     private val cube: Cube
+    private val raise: Float
 
     init {
         // Zu dunkle oder zu helle Fotos halb in Richtung Mitte holen
@@ -394,6 +395,35 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
             val to = Recolour(Palette.measure(RgbImage(sw, sh, px)), palette)
             Cube { lab -> recolour(to, lab) }
         }
+        raise = if (face == null || grade == null) 0f else raiseFor(face, face.goal(look == Look.AUTO && palette == null), if (palette == null) MOST_RAISE else PALETTE_RAISE)
+    }
+
+    /** Wie weit die Töne um das Gesicht herum hochmüssen, damit es am Ende so hell ist wie [goal]. */
+    private fun raiseFor(f: FaceLight, goal: Float, most: Float): Float {
+        val c = FloatArray(3)
+        fun after(up: Float): Float {
+            val from = f.from.coerceIn(0.02f, 0.98f)
+            val gain = tone(from, up) / from
+            roll(from * gain, from * gain, from * gain, c)
+            cube.at(c[0], c[1], c[2], c)
+            return 0.30f * c[0] + 0.59f * c[1] + 0.11f * c[2]
+        }
+        if (after(0f) >= goal) return 0f
+        var low = 0f
+        var high = most
+        repeat(8) { ((low + high) / 2).let { if (after(it) < goal) low = it else high = it } }
+        return high
+    }
+
+    /** Die Tonwerte im Großen. [up]: siehe [raiseFor]; ganz Schwarz und ganz Weiß bleiben, wo sie sind. */
+    private fun tone(base: Float, up: Float): Float {
+        val g = grade!!
+        var t = base.pow(gamma)
+        val inv = 1 - t
+        t += g.shadows * 1.7f * t * inv * inv * inv - g.highlights * 1.0f * t * t * t * inv
+        if (up <= 0f || face == null) return t
+        val from = face.from.coerceIn(0.1f, 0.6f)
+        return t + up * (if (base < from) base / from else ((1 - base) / (1 - from)).pow(1.4f))
     }
 
     private fun recolour(to: Recolour, lab: FloatArray) {
@@ -487,9 +517,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
             c[2] = b0
             grade?.let { g ->
                 val lum = (0.30f * r0 + 0.59f * g0 + 0.11f * b0).coerceIn(0.004f, 1f)
-                var t = lum.pow(gamma)
-                val inv = 1 - t
-                t += g.shadows * 1.7f * t * inv * inv * inv - g.highlights * 1.0f * t * t * t * inv
+                val t = tone(lum, raise)
                 val gain = (t / lum).coerceIn(0.35f, 3.2f)
                 roll(r0 * gain, g0 * gain, b0 * gain, c)
                 cube.at(c[0], c[1], c[2], c)
@@ -542,9 +570,7 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
                 // Örtliche Tonwerte: Grundhelligkeit anpassen, feine Zeichnung behalten oder verstärken
                 val lum = 0.30f * r0 + 0.59f * g0 + 0.11f * b0
                 val base = (at(slope) * lum + at(offset)).coerceIn(0.004f, 1f)
-                var t = base.pow(gamma)
-                val inv = 1 - t
-                t += g.shadows * 1.7f * t * inv * inv * inv - g.highlights * 1.0f * t * t * t * inv
+                val t = tone(base, raise)
                 val detail = (lum - base) * (1 + g.clarity)
                 var gain = max(0.002f, t + detail * (t / base).coerceIn(0.6f, 1.8f)) / max(lum, 0.004f)
                 gain = gain.coerceIn(0.35f, 3.2f)
@@ -586,5 +612,11 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
                     (byte(g0 + (ng - g0) * amount + dither) shl 8) or byte(b0 + (nb - b0) * amount + dither)
             }
         }
+    }
+
+    private companion object {
+        const val MOST_RAISE = 0.3f
+        /** Die Farben eines dunklen Vorbilds sollen dunkel bleiben. */
+        const val PALETTE_RAISE = 0.12f
     }
 }

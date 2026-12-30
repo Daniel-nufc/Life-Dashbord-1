@@ -144,7 +144,7 @@ internal suspend fun versionsOf(applied: Edit, ready: List<Pair<Proposal, Bitmap
     val (aimed, usual) = ready.partition { it.first.find != null }
     return buildList {
         add(Version("Auto", sample(first), first))
-        add(Version("Original", whole, Edit(look = Look.ORIGINAL, straight = false, mood = applied.mood), plain = true))
+        add(Version("Original", whole, Edit(look = Look.ORIGINAL, straight = false, mood = applied.mood, face = applied.face), plain = true))
         aimed.firstOrNull()?.first?.let { p -> applied.copy(format = p.format, cropX = p.cropX, cropY = p.cropY, cropZoom = p.cropZoom) }?.let { add(Version("Rahmen", sample(it), it)) }
         if (!own) add(Version(if (applied.palette != null) "Vorbild" else applied.look.title, sample(applied), applied))
         for ((p, _) in usual) if (p != auto && !(p.look == applied.look && p.palette == applied.palette)) applied.lookOf(p).let { add(Version(if (p.model) "Vorbild" else p.look.title, sample(it), it)) }
@@ -166,6 +166,7 @@ internal fun storyOf(e: Edit, width: Int, height: Int, tilt: Tilt?): String {
         "Geputzt".takeIf { e.spots.isNotEmpty() },
         "Hintergrund weich".takeIf { e.blur > 0f },
         if (e.plain || e.amount < 0.02f) null else if (e.palette != null) "Farben vom Vorbild" else if (e.look == Look.AUTO) "Farben automatisch" else e.look.title,
+        "Gesicht heller".takeIf { !e.plain && (e.face?.gain(e.look == Look.AUTO && e.palette == null, e.amount) ?: 0f) > 0.03f },
         "Angepasst".takeIf { !e.tune.neutral || e.zones.isNotEmpty() || e.air != null || e.splash > 0f || e.border != Border.NONE || e.stamp },
     ).joinToString(" · ").ifEmpty { "Genau so, wie es aufgenommen wurde" }
 }

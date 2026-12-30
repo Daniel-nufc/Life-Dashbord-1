@@ -128,7 +128,7 @@ class MomentHunt(
         val small = film.small(m.second, 1300) ?: return@withContext null
         val tilt = film.tilt(m.second)
         val edit = Edit().with(m.proposal)
-        Still(m.second, PhotoStore.applyLook(PhotoStore.cut(PhotoStore.leveled(small, tilt, edit), edit), edit.look, edit.amount, mood = edit.mood), edit, tilt)
+        Still(m.second, PhotoStore.applyLook(PhotoStore.cut(PhotoStore.leveled(small, tilt, edit), edit), edit.look, edit.amount, mood = edit.mood, face = edit.face), edit, tilt)
     }
 
     fun toggle(s: Still) {

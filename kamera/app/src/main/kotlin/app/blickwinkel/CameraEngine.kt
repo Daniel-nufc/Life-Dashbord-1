@@ -58,6 +58,7 @@ import app.blickwinkel.composer.Composer
 import app.blickwinkel.composer.Critic
 import app.blickwinkel.composer.Director
 import app.blickwinkel.composer.Eraser
+import app.blickwinkel.composer.FaceLight
 import app.blickwinkel.composer.FaceReader
 import app.blickwinkel.composer.Footage
 import app.blickwinkel.composer.Format
@@ -1705,7 +1706,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         // Nur einmal: Danach kann das Foto gedreht oder gespiegelt sein, und der Rahmen läge falsch
         val sight = sights.remove(uri) ?: return found
         val auto = found.firstOrNull { it.look == Look.AUTO && it.palette == null }
-        return found + if (auto == null) sight else sight.copy(amount = auto.amount, mood = auto.mood)
+        return found + if (auto == null) sight else sight.copy(amount = auto.amount, mood = auto.mood, face = auto.face)
     }
 
     /** Den Rahmen, der beim Abdrücken zu sehen war, für das fertige Foto merken. [seen]: wo er in dem Bild liegt, das die Kamera aufgenommen hat. */
@@ -1723,7 +1724,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         val k = 900f / maxOf(photo.width, photo.height)
         val small = Bitmap.createScaledBitmap(photo, (photo.width * k).roundToInt().coerceAtLeast(1), (photo.height * k).roundToInt().coerceAtLeast(1), true)
         try {
-            ai()?.propose(PhotoStore.rgb(small), format).orEmpty()
+            val img = PhotoStore.rgb(small)
+            ai()?.propose(img, format).orEmpty().lit(img)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             log("Versionen", e)
@@ -1734,7 +1736,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     /** Was steckt noch in diesem Foto? [side]: lange Seite des Originals in Pixeln, so weit lässt sich hineinzoomen. Null = Fehler. */
     suspend fun hunt(photo: Bitmap, side: Int): List<Proposal>? = withContext(Dispatchers.Default) {
         try {
-            ai()?.finds(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+            val img = PhotoStore.rgb(photo)
+            ai()?.finds(img, (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))?.lit(img, each = true)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             log("Suche im Foto", e)
@@ -1752,7 +1755,26 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
 
     /** Der eine starke Ausschnitt in einem alten Foto mit seiner Note, null = hier ist keiner. [side] wie bei [hunt]. */
     suspend fun treasure(photo: Bitmap, side: Int): Pair<Proposal, Float>? = withContext(Dispatchers.Default) {
-        checkNotNull(ai()) { "Die KI fehlt" }.treasure(PhotoStore.rgb(photo), (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))
+        val img = PhotoStore.rgb(photo)
+        checkNotNull(ai()) { "Die KI fehlt" }.treasure(img, (side / 1300f).coerceIn(1.5f, Edit.MAX_CROP_ZOOM))?.let { (p, note) -> listOf(p).lit(img, each = true).first() to note }
+    }
+
+    /**
+     * Dieselben Vorschläge mit Licht auf den Gesichtern dieses Fotos. Klappt das nicht, bleiben sie, wie sie sind.
+     * [each]: Jeder zeigt eine andere Stelle, dann zählt nur, wer darin zu sehen ist.
+     */
+    private suspend fun List<Proposal>.lit(img: RgbImage, each: Boolean = false): List<Proposal> {
+        val faces = (if (isEmpty()) null else facesIn(img)) ?: return this
+        val whole = FaceLight.of(img, faces)
+        return map { p -> p.copy(face = if (each) FaceLight.of(img, faces, p.format.cut(img.width, img.height, p.cropX, p.cropY, p.cropZoom)) ?: FaceLight.NONE else whole) }
+    }
+
+    private suspend fun facesIn(img: RgbImage): List<Frame>? = try {
+        looking.withLock { faces()?.read(img) }?.map { it.box }
+    } catch (e: Throwable) {
+        if (e is CancellationException) throw e
+        log("Licht aufs Gesicht", e)
+        null
     }
 
     /** Die besten Einzelbilder eines Videos. */
@@ -1861,7 +1883,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
     suspend fun freshen(photo: Bitmap): Fresh = withContext(Dispatchers.Default) {
         val img = PhotoStore.rgb(photo)
         try {
-            ai()?.freshen(img)
+            ai()?.freshen(img)?.copy(face = facesIn(img)?.let { FaceLight.of(img, it) })
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             log("Auffrischen", e)
