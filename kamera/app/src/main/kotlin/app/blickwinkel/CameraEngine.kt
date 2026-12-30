@@ -1246,7 +1246,8 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
                 want != null -> BodyFinder(files, 4).use { it.find(img) }?.let { align(want.body!!, it) }
                 else -> null
             } ?: Triple(0f, 0f, 1f)
-            Proposal(Look.AUTO, Edit.OWN_AMOUNT, Format.CLASSIC, x, y, zoom, model = true, palette = Palette.of(PhotoStore.rgb(model)))
+            val colors = Palette.of(PhotoStore.rgb(model))
+            Proposal(Look.AUTO, Edit.OWN_AMOUNT * if (t.near) colors.gentle else 1f, Format.CLASSIC, x, y, zoom, model = true, palette = colors)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             log("Wie das Vorbild", e)

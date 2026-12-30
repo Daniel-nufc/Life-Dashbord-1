@@ -368,21 +368,26 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
         ghost = g
     }
 
-    fun addTemplate(uri: Uri) {
-        if (cutting) return
+    /** Eins: gleich über die Kamera damit. Mehrere auf einmal kommen in die Sammlung unter „Posen“. */
+    fun addTemplates(uris: List<Uri>) {
+        if (cutting || uris.isEmpty()) return
         cutting = true
         page = null
         place = Place.POSES
         scope.launch {
             try {
-                // Antwortet die andere App nicht, darf das Hereinholen nicht für immer klemmen
-                val load = scope.async(Dispatchers.IO) { runCatching { Templates.add(context, uri, engine.files) } }
-                val t = withTimeoutOrNull(30_000) { load.await() }?.getOrThrow() ?: error("keine Antwort")
-                own = withContext(Dispatchers.IO) { Templates.own(context) }
-                useTemplate(t)
-            } catch (e: Throwable) { // auch ein zu großes Bild
-                if (e is CancellationException) throw e
-                Toast.makeText(context, "Das Bild ließ sich nicht öffnen.", Toast.LENGTH_LONG).show()
+                var failed = 0
+                for (uri in uris) try {
+                    // Antwortet die andere App nicht, darf das Hereinholen nicht für immer klemmen
+                    val load = scope.async(Dispatchers.IO) { runCatching { Templates.add(context, uri, engine.files) } }
+                    val t = withTimeoutOrNull(30_000) { load.await() }?.getOrThrow() ?: error("keine Antwort")
+                    own = withContext(Dispatchers.IO) { Templates.own(context) }
+                    if (uris.size == 1) useTemplate(t)
+                } catch (e: Throwable) { // auch ein zu großes Bild
+                    if (e is CancellationException) throw e
+                    failed++
+                }
+                if (failed > 0) Toast.makeText(context, if (uris.size == 1) "Das Bild ließ sich nicht öffnen." else "Nicht alle Bilder ließen sich öffnen.", Toast.LENGTH_LONG).show()
             } finally {
                 cutting = false
             }
@@ -456,7 +461,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             moves = false
             living = false
             short = false
-            addTemplate(s.images[0])
+            addTemplates(s.images.take(1))
         }
         onShared()
     }
@@ -601,7 +606,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
             var turn by remember { mutableIntStateOf(0) }
             val all by produceState<List<Finding>?>(null, turn) {
                 value = null
-                value = Check.run(context, engine.eye) { engine.brain() }.also { journal.add("Selbsttest", Check.line(it)) }
+                value = Check.run(context, engine.eye, engine.files) { engine.brain() }.also { journal.add("Selbsttest", Check.line(it)) }
             }
             CheckScreen(all, { turn++ }, { shareReport(context, journal) }) { page = Page.SETTINGS }
             return
@@ -634,7 +639,7 @@ private fun CameraRoute(shared: Shared?, keys: Keys, onShared: () -> Unit) {
 
     if (place == Place.POSES) {
         BackHandler { go(Place.CAMERA) }
-        val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::addTemplate) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12), ::addTemplates)
         PosesScreen(
             templates, own, ::sample, cutting,
             onPick = ::useTemplate,

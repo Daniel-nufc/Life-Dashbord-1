@@ -902,6 +902,22 @@ class ScreenshotTest {
     }
 
     @Test
+    fun abzugNebenDemVorbild() {
+        rule.mainClock.autoAdvance = false
+        val r = reveal()
+        val t = Templates.builtIn(rule.activity).first { it.near }
+        val model = runBlocking { Templates.photo(rule.activity, t)!! }
+        val me = runBlocking { Templates.photo(rule.activity, Templates.builtIn(rule.activity).first { it.id == "p408" })!! }
+        rule.show { RevealScreen(me, me, me, null, r.versions, r.versions[2].edit, "Farben vom Vorbild", "Galaxy S25", true, true, false, RevealActions(), model, still = true) }
+        shot("108_vorbild_abzug")
+        rule.onNodeWithText("Neben dem Vorbild").performClick()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithContentDescription("Vorbild").assertExists()
+        rule.onNodeWithContentDescription("Du").assertExists()
+        shot("109_nebeneinander")
+    }
+
+    @Test
     fun abzug() {
         rule.mainClock.autoAdvance = false
         val r = reveal()

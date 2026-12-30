@@ -65,4 +65,12 @@ class PaletteTest {
         assertNull(Palette.decode("1,2,NaN"))
         assertNotNull(Palette.decode(p.encode()))
     }
+
+    @Test
+    fun bunteVorbilderSanfterAufPortraits() {
+        fun of(c: Int) = Palette.of(RgbImage(60, 80, IntArray(4800) { if (it % 60 < 40) c else 0xFF808080.toInt() }))
+        assertEquals(1f, of(0xFF8A8580.toInt()).gentle, "fast neutral")
+        assertEquals(1f, of(0xFF404040.toInt()).gentle, "Schwarz-Weiß ganz")
+        assertEquals(0.4f, of(0xFFFF20A0.toInt()).gentle, "pinkes Licht")
+    }
 }

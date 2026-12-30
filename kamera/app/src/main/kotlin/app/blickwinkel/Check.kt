@@ -29,7 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Composer
+import app.blickwinkel.composer.ModelFiles
 import app.blickwinkel.composer.PROBED
+import app.blickwinkel.composer.PortraitFinder
+import app.blickwinkel.composer.coach
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -46,9 +49,9 @@ data class Finding(val title: String, val text: String, val state: State = State
  * neues Android etwas, sieht man hier, woran es liegt.
  */
 object Check {
-    /** [eye]: wie es der Kamera zuletzt ging; [ai]: die KI, null oder ein Fehler = sie startet nicht. */
-    suspend fun run(context: Context, eye: CameraEngine.Eye, ai: suspend () -> Composer?): List<Finding> = withContext(Dispatchers.Default) {
-        listOf(search(ai), camera(context, eye), sensor(context), gallery(context), space(context))
+    /** [eye]: wie es der Kamera zuletzt ging; [ai]: die KI, null oder ein Fehler = sie startet nicht. [files]: die Modelle, null = Posen nicht prüfen. */
+    suspend fun run(context: Context, eye: CameraEngine.Eye, files: ModelFiles? = null, ai: suspend () -> Composer?): List<Finding> = withContext(Dispatchers.Default) {
+        listOfNotNull(search(ai), files?.takeIf { !Starts.careful }?.let { poses(context, it) }, camera(context, eye), sensor(context), gallery(context), space(context))
     }
 
     private suspend fun search(ai: suspend () -> Composer?): Finding {
@@ -71,6 +74,27 @@ object Check {
             throw e
         } catch (e: Throwable) {
             Finding(title, BROKEN, Finding.State.BAD, Journal.trace(e).take(300))
+        }
+    }
+
+    /** Erkennt die App auf einem mitgelieferten Vorbild Gesicht und Hand so wie beim Bauen? */
+    private suspend fun poses(context: Context, files: ModelFiles): Finding {
+        val title = "Posen"
+        return try {
+            val t = Templates.builtIn(context).first { it.portrait?.hands?.isNotEmpty() == true }
+            val img = PhotoStore.rgb(checkNotNull(Templates.photo(context, t)) { "Vorbild fehlt" })
+            PortraitFinder(files, 4).use { f ->
+                f.find(img)
+                val start = SystemClock.elapsedRealtime()
+                val me = f.find(img)
+                val detail = "${SystemClock.elapsedRealtime() - start} ms, " + (me?.let { "${it.hands.size} Hand" + String.format(Locale.ROOT, ", %.2f", coach(t.portrait!!, it, mirror = true, held = true).match) } ?: "niemand")
+                if (me != null && coach(t.portrait!!, me, mirror = true, held = true).ready) Finding(title, "Erkennt Gesicht und Hände.", detail = detail)
+                else Finding(title, "Gesicht oder Hände werden nicht richtig erkannt. Die Vorbilder kannst du trotzdem benutzen.", Finding.State.HINT, detail)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Finding(title, "Die Ansagen gehen gerade nicht. Die Vorbilder kannst du trotzdem benutzen.", Finding.State.HINT, Journal.trace(e).take(300))
         }
     }
 

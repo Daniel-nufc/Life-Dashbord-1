@@ -1,6 +1,7 @@
 package app.blickwinkel.composer
 
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -13,12 +14,20 @@ class Palette(val mean: FloatArray, val spread: FloatArray) {
     /** Schwarz-Weiß-Bild. */
     val gray get() = abs(mean[1]) + abs(mean[2]) + sqrt(max(0f, spread[4])) + sqrt(max(0f, spread[8])) < 0.016f
 
+    /**
+     * Wie viel davon auf ein Porträt passt, 0..1: Bei buntem Licht oder einem roten Pulli füllt eine Farbe das ganze Vorbild. In voller Stärke
+     * wäre dann auch eine weiße Wand rosa.
+     */
+    val gentle get() = if (gray) 1f else (CALM / hypot(mean[1], mean[2])).coerceIn(0.4f, 1f)
+
     fun encode() = (mean + spread).joinToString(",")
 
     override fun equals(other: Any?) = other is Palette && mean.contentEquals(other.mean) && spread.contentEquals(other.spread)
     override fun hashCode() = 31 * mean.contentHashCode() + spread.contentHashCode()
 
     companion object {
+        private const val CALM = 0.03f
+
         fun decode(s: String?): Palette? {
             val v = s?.split(',')?.map { it.toFloatOrNull()?.takeIf(Float::isFinite) ?: return null }?.takeIf { it.size == 12 } ?: return null
             return Palette(v.take(3).toFloatArray(), v.drop(3).toFloatArray())

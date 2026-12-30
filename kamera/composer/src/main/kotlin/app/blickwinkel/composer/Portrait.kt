@@ -138,7 +138,8 @@ fun coach(want: Portrait, me: Portrait, mirror: Boolean, held: Boolean): Coach {
         else if (sa < 0.1f && sb > 0.6f) faults += Fault(1f, "Nicht lächeln, Mund locker zu")
     }
     val cue = place ?: faults.maxByOrNull { it.size }?.text
-    return Coach(match, cue, place == null && match > if (cue == null) 0.7f else 0.86f)
+    // Eine passende Hand darf einen schiefen Kopf nicht ausgleichen
+    return Coach(match, cue, place == null && if (cue == null) match > 0.7f else min(face, match) > 0.86f)
 }
 
 /** Wohin die Hand soll, in Worten. Gemessen in Gesichtshöhen von der Mitte des Gesichts aus. */

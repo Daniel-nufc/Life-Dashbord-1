@@ -352,6 +352,8 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
             val used = sheet != Sheet.NONE || ui.pro != Pro() || ui.tour != null || ui.timer > 0
             TopTool(if (sheet == Sheet.NONE) Icons.Rounded.Tune else Icons.Rounded.Close, "Werkzeuge", "Werkzeuge", used, m) { sheet = if (sheet == Sheet.NONE) Sheet.TOOLS else Sheet.NONE }
         }
+        var slider by remember { mutableStateOf(false) }
+        val close = { sheet = Sheet.NONE; actions.ghost(null) }
         // Vorschau genau im Fotoformat 3:4, damit Rahmen und Foto übereinstimmen
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val w = minOf(maxWidth, maxHeight * 3 / 4)
@@ -363,6 +365,9 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
             val free = maxHeight - w * 4 / 3
             val tall = if (tip == Tip.NIGHT) 48.dp else 34.dp
             val below = free >= maxOf(44.dp, tall)
+            // Der Regler sitzt direkt unter dem Bild, wenn dort Platz ist
+            slider = ghost != null && ui.count == 0 && free >= 48.dp
+            if (ghost != null && slider) GhostBar(ghost, actions.ghost, close, Modifier.align(Alignment.TopCenter).padding(top = w * 4 / 3))
             if (tip != null && below) Advice(tip, actions, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = (free - tall) / 2))
             Box(Modifier.size(w, w * 4 / 3).clipToBounds().background(Panel)) {
                 preview()
@@ -406,7 +411,7 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
             }
         }
         if (ui.count > 0) Text("Tippe, um abzubrechen", Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, color = Yellow, textAlign = TextAlign.Center)
-        else if (ghost != null) GhostBar(ghost, { actions.ghost(it) }) { sheet = Sheet.NONE; actions.ghost(null) }
+        else if (ghost != null) { if (!slider) GhostBar(ghost, actions.ghost, close) }
         // Solange sucht die App nicht, „kurz still halten“ wäre dann falsch
         else if (ui.spot?.ev != null && ui.view.phase == Phase.IDLE && !ui.capturing) Text(
             "Sonne ziehen: heller oder dunkler", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), style = Heading, textAlign = TextAlign.Center,
@@ -592,7 +597,7 @@ private fun GhostImage(g: Ghost) = Image(
 
 /** Direkt unter dem Bild: wie stark das Vorbild durchscheint, mit dem Daumen zu erreichen. */
 @Composable
-private fun GhostBar(g: Ghost, onGhost: (Ghost) -> Unit, close: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun GhostBar(g: Ghost, onGhost: (Ghost) -> Unit, close: () -> Unit, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     IconButton(Icons.Rounded.VisibilityOff, "Vorbild ausblenden") { onGhost(g.copy(strength = 0f)) }
     Scale(g.strength, { onGhost(g.copy(strength = it)) }, "Deckkraft", Modifier.weight(1f))
     IconButton(Icons.Rounded.Visibility, "Vorbild ganz zeigen") { onGhost(g.copy(strength = 1f)) }

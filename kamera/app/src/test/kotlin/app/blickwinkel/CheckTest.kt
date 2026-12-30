@@ -17,7 +17,7 @@ import org.robolectric.Shadows.shadowOf
 class CheckTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val before = room
-    private fun run(eye: CameraEngine.Eye = CameraEngine.Eye.GOOD, ai: suspend () -> app.blickwinkel.composer.Composer? = { null }) = runBlocking { Check.run(context, eye, ai) }.associateBy { it.title }
+    private fun run(eye: CameraEngine.Eye = CameraEngine.Eye.GOOD, ai: suspend () -> app.blickwinkel.composer.Composer? = { null }) = runBlocking { Check.run(context, eye, ai = ai) }.associateBy { it.title }
 
     @After
     fun zurueck() {

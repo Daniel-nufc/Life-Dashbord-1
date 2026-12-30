@@ -106,4 +106,42 @@ class PortraitTest {
         val hits = portraits.sumOf { a -> portraits.count { b -> a !== b && coach(a.second!!, b.second!!, true, true).ready } }
         assertTrue(hits < portraits.size * (portraits.size - 1) / 10, "$hits von ${portraits.size * (portraits.size - 1)}")
     }
+
+    /** Echte Bilder durch die echten Netze: Das Vorbild passt zu sich selbst, auch dunkel, klein und gespiegelt, und nicht zu den anderen. */
+    @Test
+    fun echteBilder() {
+        val stored = File(System.getProperty("models.dir"), "vorbilder/liste.txt").readLines().filter { it.isNotBlank() }.associate { l -> l.split('|').let { it[0] to Portrait.decode(it[5]) } }
+        val all = listOf("p1386", "p29", "p194").associateWith { id ->
+            javaClass.getResourceAsStream("/vorbild_$id.jpg")!!.use { javax.imageio.ImageIO.read(it) }.let { b -> RgbImage(b.width, b.height, IntArray(b.width * b.height).also { b.getRGB(0, 0, b.width, b.height, it, 0, b.width) }) }
+        }
+        fun RgbImage.each(f: (Int) -> Int) = RgbImage(width, height, IntArray(pixels.size) { f(it) })
+        fun dim(p: Int) = (0..2).fold(255 shl 24) { a, c -> a or (((p shr 8 * c and 255) * 0.45f).toInt() shl 8 * c) }
+        PortraitFinder(ModelFiles { name -> java.io.RandomAccessFile(File(System.getProperty("models.dir"), name), "r").use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, it.length()) } }, 4).use { f ->
+            for ((id, img) in all) {
+                val want = assertNotNull(stored[id])
+                fun check(what: String, w: Portrait, i: RgbImage) = coach(w, assertNotNull(f.find(i), "$id $what"), true, true).let { assertTrue(it.ready, "$id $what $it") }
+                check("gleich", want, img)
+                check("dunkel", want, img.each { dim(img.pixels[it]) })
+                check("klein", want, img.resample(Frame.FULL, 270, 360))
+                check("gespiegelt", want.mirrored(), img.each { img.pixels[it / img.width * img.width + img.width - 1 - it % img.width] })
+                // Zweimal hintereinander verfolgt: wie in der Kamera
+                f.track(img)
+                assertTrue(coach(want, assertNotNull(f.track(img)), true, true).ready, id)
+                for (other in all.keys) if (other != id) assertTrue(!coach(assertNotNull(stored[other]), assertNotNull(f.find(img)), true, true).ready, "$id passt nicht zu $other")
+            }
+            assertNull(f.find(RgbImage(480, 640, IntArray(480 * 640) { 0xFF336699.toInt() })))
+        }
+    }
+
+    @Test
+    fun ausschnittUmsGesicht() {
+        // Bildschirmfoto: Das Gesicht sitzt oben, die Hand gehört mit hinein
+        val p = Portrait(Head(0.5f, 0.3f, 0.15f, 0f, 0f, 0f, null), listOf(hand(0.7f, 0.42f)), 1080f / 2340)
+        val f = assertNotNull(p.around())
+        val cut = frameFor(1080, 2340, f)
+        assertTrue(f.top > 0.1f && f.bottom < 0.62f && f.right > 0.7f, "$f")
+        assertEquals(1f, cut.width, 0.001f)
+        assertTrue(0.3f in cut.top..cut.bottom && 0.42f in cut.top..cut.bottom, "$cut")
+        assertNull(Portrait(Head(0.5f, 0.3f, 0.05f, 0f, 0f, 0f, null), emptyList()).around())
+    }
 }
