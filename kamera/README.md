@@ -733,7 +733,7 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Geprüft, nichts geändert:** Schneidet „Näher“ und der Zuschnitt fürs Hochformat bei Porträts Köpfe an? Von 74 Bildern mit erkanntem Gesicht verlor eins etwas Haar, keins das Kinn. Die Suche nach dem Ausschnitt ist unverändert.
 
 ## Stand
-Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Voller Testlauf steht noch aus. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
+Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.
 Version 5.1: „Schätze“ besser sortiert, Selbsttest, siehe oben. 501 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 5.0: lernt Filter und Geschmack bei „Schätze“ auf dem Handy, siehe oben. Alle 494 Tests grün. Auf dem Handy noch nicht geprüft.
