@@ -756,7 +756,7 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Suche, geprüft, nichts geändert:** Braucht die Fassung „Näher“ auch die Schärfeprüfung aus 5.7? 107 Ausschnitte aus gewöhnlichen Szenen: Keiner zoomt in Unscharfes, die drei niedrigsten Werte (0,43 bis 0,49) sind fast ganze Fotos, die überall weich sind. „Beste Momente“ benutzt die Prüfung schon über `finds`.
 
 ## Stand
-Version 5.8: neues App-Symbol (Glaskugel), sonst wie 5.7. Voller Testlauf läuft noch.
+Version 5.8: neues App-Symbol (Glaskugel), sonst wie 5.7. Alle 548 Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
 Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.
