@@ -780,6 +780,7 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Suche, angesehen, nichts geändert:** 41 weitere neue Szenen (Winter, Nacht, Tiere). Fast alle Ausschnitte sitzen; schwach sind ein Baumstamm, ein Zaun und ein rechts angeschnittenes Haus, ein Opossum heißt „Hase“.
 
 ## Stand
+Version 6.0: Lichtschrift, siehe oben. Alle 559 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: eine echte Wunderkerze und wie lange es rechnet.
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
 Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
