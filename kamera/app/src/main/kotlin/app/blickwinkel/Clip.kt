@@ -36,7 +36,7 @@ interface Clip : Closeable {
     val cut: Boolean get() = false
 }
 
-/** Nimmt höchstens zehn Sekunden aus der Mitte des Videos, gleichmäßig verteilt. [fluent]: lieber ein kürzeres Stück, dafür flüssig, etwa 30 Bilder je Sekunde. */
+/** Nimmt höchstens 13 Sekunden aus der Mitte des Videos, gleichmäßig verteilt. [fluent]: lieber ein kürzeres Stück, dafür flüssig, etwa 30 Bilder je Sekunde. */
 class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
     private val video = MediaMetadataRetriever()
     private val picked: List<Int>
@@ -60,8 +60,7 @@ class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
             val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             check(millis > 0 && w > 0 && h > 0) { "kein Video" }
-            // Ein paar Bilder mehr als zehn Sekunden sind nicht der Rede wert
-            cut = millis > 11_000
+            cut = millis > LONG
             // Nicht jedes Video verrät, wie viele Bilder es hat; dann wird nach der Zeit gesucht
             counted = frames > 0
             val all = if (counted) frames else (millis * GUESSED_FPS / 1000).toInt().coerceAtLeast(1)
@@ -132,9 +131,12 @@ class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
     companion object {
         private const val GUESSED_FPS = 30L
 
-        /** Welche Bilder: höchstens zehn Sekunden aus der Mitte, höchstens [LongShot.MOST] Stück. */
+        /** So viele Millisekunden. Selbst gefilmt sind es höchstens zwölf Sekunden: Da darf nichts fehlen, sonst fehlt bei „Lichtschrift“ eine Ziffer. */
+        private const val LONG = 13_000L
+
+        /** Welche Bilder: höchstens 13 Sekunden aus der Mitte, höchstens [LongShot.MOST] Stück. */
         internal fun pick(frames: Int, millis: Long): List<Int> {
-            val use = if (millis <= 10_000) frames else (frames * 10_000L / millis).toInt().coerceAtLeast(1)
+            val use = if (millis <= LONG) frames else (frames * LONG / millis).toInt().coerceAtLeast(1)
             val start = (frames - use) / 2
             val step = (use + LongShot.MOST - 1) / LongShot.MOST
             return (0 until use step step).map { start + it }

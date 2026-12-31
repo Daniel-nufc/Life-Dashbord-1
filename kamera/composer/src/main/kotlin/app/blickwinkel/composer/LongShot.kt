@@ -20,7 +20,10 @@ internal class Drift(val a: Float = 0f, val b: Float = 0f, val x: Float = 0f, va
  */
 class LongShot private constructor(private val small: List<RgbImage>, internal val drifts: List<Drift?>) {
     enum class Kind(/** Das Hellste zählt. */ val bright: Boolean, /** Nur die Stücke mit Feuerwerk. */ val fire: Boolean = false) {
-        SOFT(false), LIGHTS(true), EMPTY(false), BURST(true, true), SHOW(true, true)
+        SOFT(false), LIGHTS(true), EMPTY(false), BURST(true, true), SHOW(true, true),
+
+        /** Mit einem Licht in die Luft geschrieben, siehe [LightWriting]. */
+        WRITE(true)
     }
 
     val width = small[0].width
@@ -208,6 +211,17 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
         IntStream.range(0, small.size).parallel().forEach { out[it] = RgbImage(width, height, warp(small[it], lay[it])) }
         return out.map { it!! }
     }
+
+    /** Auch die Bilder, die nicht passten, dürfen mit: Sie liegen zwischen ihren Nachbarn. Nur gut, wenn es wenige sind. */
+    internal fun filled(): LongShot = laid(small, drifts.mapIndexed { i, d ->
+        if (d != null) return@mapIndexed d
+        val a = good.lastOrNull { it < i } ?: good.first()
+        val b = good.firstOrNull { it > i } ?: a
+        val p = drifts[a]!!
+        val q = drifts[b]!!
+        val k = if (a >= b) 0f else (i - a) / (b - a).toFloat()
+        Drift(p.a + k * (q.a - p.a), p.b + k * (q.b - p.b), p.x + k * (q.x - p.x), p.y + k * (q.y - p.y))
+    })
 
     private fun warp(img: RgbImage, d: Drift): IntArray = IntArray(width * height).also { out ->
         for (y in 0 until height) for (x in 0 until width) {

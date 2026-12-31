@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.blickwinkel.composer.Burst
 import app.blickwinkel.composer.Fireworks
+import app.blickwinkel.composer.LightWriting
 import app.blickwinkel.composer.LongShot
 import app.blickwinkel.composer.RgbImage
 import kotlin.math.roundToInt
@@ -63,6 +64,7 @@ val LongShot.Kind.title get() = when (this) {
     LongShot.Kind.EMPTY -> "Ohne Leute"
     LongShot.Kind.BURST -> "Feuerwerk"
     LongShot.Kind.SHOW -> "Mehrere Raketen"
+    LongShot.Kind.WRITE -> "Lichtschrift"
 }
 
 private val LongShot.Kind.hint get() = when (this) {
@@ -71,6 +73,7 @@ private val LongShot.Kind.hint get() = when (this) {
     LongShot.Kind.EMPTY -> "Wer durchs Bild läuft, verschwindet. Wer stehen bleibt, bleibt drauf."
     LongShot.Kind.BURST -> "Raketen ziehen lange Linien. Ich suche den schönsten Moment im Video."
     LongShot.Kind.SHOW -> "Die schönsten Momente aus dem Video in einem Bild."
+    LongShot.Kind.WRITE -> "Schreib im Dunkeln mit Wunderkerze oder Handylicht in die Luft."
 }
 
 /**
@@ -85,13 +88,13 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
     BackHead("Langzeit", onBack)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(18.dp)) {
         Text("Zehn Sekunden Video, ein Foto. Ein Stativ brauchst du nicht.", Modifier.padding(top = 8.dp), style = Title)
-        listOf(LongShot.Kind.BURST, LongShot.Kind.LIGHTS, LongShot.Kind.SOFT, LongShot.Kind.EMPTY).forEach { k ->
+        listOf(LongShot.Kind.BURST, LongShot.Kind.WRITE, LongShot.Kind.LIGHTS, LongShot.Kind.SOFT, LongShot.Kind.EMPTY).forEach { k ->
             Column {
                 Text(k.title, style = Heading)
                 Text(k.hint, Modifier.padding(top = 2.dp))
             }
         }
-        Text("Halt das Handy möglichst still und lass Häuser, Steine oder Bäume mit drauf. Daran richte ich die Bilder aus. Nur bei Feuerwerk geht es auch ohne.", style = Small)
+        Text("Halt das Handy möglichst still und lass Häuser, Steine oder Bäume mit drauf. Daran richte ich die Bilder aus. Nur bei Feuerwerk und Lichtschrift geht es auch ohne.", style = Small)
     }
     Column(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp)) {
         ActionButton("Video aufnehmen", Modifier.fillMaxWidth(), strong = true, onClick = onRecord)
@@ -101,7 +104,7 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
 
 /** [state]: was gerade läuft, null = fertig. */
 @Composable
-fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Was mit diesem Video geht. */ kinds: List<LongShot.Kind> = LongShot.Kind.entries.filter { !it.fire }, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
+fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Was mit diesem Video geht. */ kinds: List<LongShot.Kind> = LongShot.Kind.entries.filter { !it.fire && it != LongShot.Kind.WRITE }, /** Das Video war länger als das Stück, das zählt. */ cut: Boolean = false, /** Dreht das Bild um, null = geht hier nicht. */ onMirror: (() -> Unit)? = null, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         BackHead("Langzeit", onBack) { if (photo != null || kind != null) QuietButton("Anderes Video", onClick = onOther) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
@@ -113,7 +116,10 @@ fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Was mit
             else Image(photo.asImageBitmap(), "Langzeitfoto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
         if (kind != null && (photo != null || onRetry != null)) {
-            Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(state ?: if (onMirror != null && cut) "Fehlt ein Stück? Kürz das Video auf zwölf Sekunden." else if (onMirror != null) "Seitenverkehrt? Dann tipp auf „Spiegeln“." else kind.hint, Modifier.weight(1f).padding(vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
+                if (onMirror != null) QuietButton("Spiegeln", onClick = onMirror)
+            }
             OptionRow { kinds.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
             Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und ansehen", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
         }
@@ -143,6 +149,10 @@ internal fun LongRoute(
     var clip by remember { mutableStateOf<Clip?>(null) }
     var shot by remember { mutableStateOf<LongShot?>(null) }
     var bursts by remember { mutableStateOf(emptyList<Burst>()) }
+    // Die Bilder für eine Lichtschrift, und ob sie seitenverkehrt ist
+    var writing by remember { mutableStateOf<LongShot?>(null) }
+    var written by remember { mutableStateOf(false) }
+    var backwards by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf<LongShot.Kind?>(null) }
     var state by remember { mutableStateOf<String?>("Ich lese das Video …") }
     val made = remember { mutableStateMapOf<LongShot.Kind, Bitmap>() }
@@ -156,6 +166,7 @@ internal fun LongRoute(
     fun use(uri: Uri?) {
         if (uri == null) return
         shot = null
+        writing = null
         bursts = emptyList()
         kind = null
         shown = null
@@ -200,13 +211,21 @@ internal fun LongRoute(
                     job.ensureActive()
                     state = "Ich lege die Bilder aufeinander, ${percent(p)}"
                 }
-                state = "Ich suche nach Raketen …"
+                state = "Ich suche nach Lichtern …"
+                val path = LightWriting.find(small, laid) { job.ensureActive() }
+                job.ensureActive()
                 val found = Fireworks.find(small, c.fps.toFloat(), laid)
                 job.ensureActive()
                 shot = laid
                 // Vor einer Stadt blinkt auch mal etwas anderes: Lässt sich das Video normal verrechnen, muss es deutlich Feuerwerk sein, damit es zuerst kommt
                 bursts = if (laid == null || Fireworks.maybe(found)) found else emptyList()
-                kind = if (bursts.isNotEmpty() && (laid == null || laid.best == LongShot.Kind.LIGHTS && Fireworks.sure(found))) LongShot.Kind.BURST else laid?.best
+                // Nicht sicher erkannt, aber dunkel mit Funken: Dann ist es wenigstens antippbar
+                val way = path ?: if (laid == null && bursts.isNotEmpty()) LightWriting.guess(small) else null
+                written = path != null
+                backwards = way?.backwards == true
+                writing = way?.let { LightWriting.lay(small, laid, it) { job.ensureActive() } }
+                job.ensureActive()
+                kind = if (path != null) LongShot.Kind.WRITE else if (bursts.isNotEmpty() && (laid == null || laid.best == LongShot.Kind.LIGHTS && Fireworks.sure(found))) LongShot.Kind.BURST else laid?.best
             } }
             clip = open
             if (kind == null) {
@@ -236,12 +255,14 @@ internal fun LongRoute(
                 withContext(Dispatchers.Default) {
                     val job = currentCoroutineContext()
                     var stack: LongShot.Stack? = null
-                    val s = if (k.fire) null else shot ?: return@withContext
-                    s?.preview(k)?.bitmap()?.let { job.ensureActive(); shown = it }
+                    val s = if (k.fire) null else (if (k == LongShot.Kind.WRITE) writing else shot) ?: return@withContext
+                    // Die Schrift gleich lesbar zeigen
+                    fun RgbImage.right() = bitmap().let { if (k == LongShot.Kind.WRITE && backwards) it.mirrored() else it }
+                    s?.preview(k)?.right()?.let { job.ensureActive(); shown = it }
                     synchronized(c) {
                         // Ging es inzwischen zurück, ist das Video schon zu
                         job.ensureActive()
-                        if (s != null) c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
+                        if (s != null) c.each(FULL, all = k == LongShot.Kind.LIGHTS || k == LongShot.Kind.WRITE) { i, b ->
                             job.ensureActive()
                             val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
                             t.add(i, b.pixels)
@@ -260,7 +281,7 @@ internal fun LongRoute(
                             }
                         }
                     }
-                    stack!!.image().bitmap().let { job.ensureActive(); made[k] = it; shown = it }
+                    stack!!.image().right().let { job.ensureActive(); made[k] = it; shown = it }
                 }
                 state = null
             } catch (e: Throwable) {
@@ -272,7 +293,8 @@ internal fun LongRoute(
     if (from == null) LongStart(::start, ::choose, onBack)
     else LongScreen(
         shown, kind, state, onRetry = { again++; Unit }.takeIf { state == null && kind != null && made[kind] == null && clip != null }, onKind = { kind = it },
-        kinds = LongShot.Kind.entries.filter { k -> if (k.fire) bursts.size > if (k == LongShot.Kind.SHOW) 1 else 0 else shot != null }.sortedBy { it.fire != (shot == null || Fireworks.sure(bursts)) },
+        kinds = LongShot.Kind.entries.filter { k -> if (k.fire) bursts.size > if (k == LongShot.Kind.SHOW) 1 else 0 else if (k == LongShot.Kind.WRITE) writing != null else shot != null }.sortedBy { if (it == LongShot.Kind.WRITE) !written else it.fire != (shot == null || Fireworks.sure(bursts)) }.sortedBy { !(written && it == LongShot.Kind.WRITE) },
+        cut = clip?.cut == true, onMirror = { made[LongShot.Kind.WRITE]?.mirrored()?.let { made[LongShot.Kind.WRITE] = it; shown = it }; Unit }.takeIf { state == null && kind == LongShot.Kind.WRITE && made[LongShot.Kind.WRITE] != null },
         onSave = {
             val k = kind
             val b = made[k]
@@ -288,7 +310,7 @@ internal fun LongRoute(
                 }
             }
         },
-        onOther = { from = null; shot = null; bursts = emptyList(); kind = null; shown = null; made.clear() }, onBack = onBack,
+        onOther = { from = null; shot = null; writing = null; bursts = emptyList(); kind = null; shown = null; made.clear() }, onBack = onBack,
     )
 }
 
@@ -299,5 +321,7 @@ internal const val FULL = 2880
 
 /** So groß werden die Bilder vom Feuerwerk ausgerichtet: Es sind bis zu 140, alle auf einmal im Speicher. */
 private const val SKY = 360
+
+private fun Bitmap.mirrored(): Bitmap = Bitmap.createBitmap(this, 0, 0, width, height, android.graphics.Matrix().apply { setScale(-1f, 1f) }, true)
 
 internal fun RgbImage.bitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)

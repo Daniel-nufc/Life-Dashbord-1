@@ -532,7 +532,7 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
     Row {
         val w = Modifier.weight(1f)
         BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Ganzer Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
-        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Feuerwerk, Wasser", false, w) { leave(actions.long) }
+        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Feuerwerk, Lichter", false, w) { leave(actions.long) }
         BigTool(Icons.AutoMirrored.Rounded.DirectionsRun, "Bewegung", "Sprung, Wurf", false, w) { leave(actions.moves) }
         BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Mit Ansage", false, w) { leave(actions.motion) }
     }

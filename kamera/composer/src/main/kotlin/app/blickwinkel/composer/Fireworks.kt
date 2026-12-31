@@ -49,16 +49,7 @@ object Fireworks {
         val safe = laid?.safe ?: Frame.FULL
         val w = all[0].w
         val h = all[0].h
-        val some = (0 until all.size step max(1, all.size / 40)).map { all[it].v }
-        val usual = FloatArray(w * h)
-        IntStream.range(0, h).parallel().forEach { y ->
-            val seen = FloatArray(some.size)
-            for (i in y * w until (y + 1) * w) {
-                for (k in some.indices) seen[k] = some[k][i]
-                seen.sort()
-                usual[i] = seen[seen.size / 2]
-            }
-        }
+        val usual = usual(all)
         if (usual.average() > DARK) return emptyList()
         // Straßenlaternen flimmern und wackeln: Erst was neben ihnen aufleuchtet, sind Funken
         val lamps = spread(usual, w, h, 2)
@@ -115,6 +106,24 @@ object Fireworks {
         return (dark / bright).toFloat()
     }
 
+    internal fun lights(small: List<RgbImage>) = small.map { light(it, SIDE) }
+
+    /** Was an jeder Stelle meistens zu sehen ist; mit [part] unter 0,5 eher das Dunklere davon. */
+    internal fun usual(all: List<LongShot.Companion.Gray>, part: Float = 0.5f): FloatArray {
+        val w = all[0].w
+        val some = (0 until all.size step max(1, all.size / 40)).map { all[it].v }
+        val usual = FloatArray(w * all[0].h)
+        IntStream.range(0, all[0].h).parallel().forEach { y ->
+            val seen = FloatArray(some.size)
+            for (i in y * w until (y + 1) * w) {
+                for (k in some.indices) seen[k] = some[k][i]
+                seen.sort()
+                usual[i] = seen[(seen.size * part).toInt()]
+            }
+        }
+        return usual
+    }
+
     /** Wie kräftig es im Ganzen leuchtet, 0 bis 1, im üblichen Bild. */
     private fun vivid(small: List<RgbImage>) = (0 until small.size step max(1, small.size / 9)).map { k ->
         val px = small[k].pixels
@@ -152,7 +161,7 @@ object Fireworks {
     }
 
     /** Nur die feinen hellen Punkte, ohne das breite Leuchten drumherum. */
-    private fun fine(g: LongShot.Companion.Gray) = g.blurred(4f).v.let { b -> LongShot.Companion.Gray(g.w, g.h, FloatArray(b.size) { max(0f, g.v[it] - b[it] - 0.03f) }) }
+    internal fun fine(g: LongShot.Companion.Gray) = g.blurred(4f).v.let { b -> LongShot.Companion.Gray(g.w, g.h, FloatArray(b.size) { max(0f, g.v[it] - b[it] - 0.03f) }) }
 
     /** Die Bilder der Stücke [parts], jedes für sich lückenlos hintereinander, so zurechtgerückt, dass sie sich übereinanderlegen lassen. */
     fun still(parts: List<List<RgbImage>>, onStep: (Float) -> Unit = {}): LongShot {
@@ -162,7 +171,7 @@ object Fireworks {
         // Sonst jedes Stück für sich; stehen unten Lichter, rücken die Stücke danach noch zueinander
         val low = parts.map { p -> p.map { light(it, SIDE) }.let { g -> marks(g).let { LongShot.Companion.Gray(g[0].w, it.size / g[0].w, it) } } }
         return LongShot.laid(all, parts.flatMapIndexed { k, p ->
-            val (dx, dy) = if (k == 0) 0f to 0f else step(low[0], low[k])
+            val (dx, dy) = if (k == 0) 0f to 0f else step(low[0], low[k]) ?: (0f to 0f)
             shake(p).map { Drift(x = it.x + dx / low[0].w, y = it.y + dy / low[0].w) }
         })
     }
@@ -173,7 +182,7 @@ object Fireworks {
         val x = FloatArray(all.size)
         val y = FloatArray(all.size)
         for (i in 1 until all.size) {
-            val (dx, dy) = step(all[i - 1], all[i])
+            val (dx, dy) = step(all[i - 1], all[i]) ?: (0f to 0f)
             x[i] = x[i - 1] + dx
             y[i] = y[i - 1] + dy
         }
@@ -203,16 +212,16 @@ object Fireworks {
     /** Über so viele Bilder gemittelt gilt eine Bewegung als gewollt. */
     private const val CALM = 7
 
-    /** Wie weit [b] gegen [a] verrutscht ist, in Punkten. Null, wenn die Funken nicht zusammenpassen. */
-    private fun step(a: LongShot.Companion.Gray, b: LongShot.Companion.Gray): Pair<Float, Float> {
+    /** Wie weit [b] gegen [a] verrutscht ist, in Punkten, höchstens [reach]. Null, wenn die Funken nicht zusammenpassen. */
+    internal fun step(a: LongShot.Companion.Gray, b: LongShot.Companion.Gray, reach: Int = REACH): Pair<Float, Float>? {
         val w = a.w
         val h = a.h
-        val spots = a.v.indices.filter { a.v[it] > 0.05f && it % w in REACH until w - REACH && it / w in REACH until h - REACH }.let { s -> if (s.size > 6000) s.filterIndexed { k, _ -> k % (s.size / 6000 + 1) == 0 } else s }
-        if (spots.size < 12) return 0f to 0f
-        val n = 2 * REACH + 1
+        val spots = a.v.indices.filter { a.v[it] > 0.05f && it % w in reach until w - reach && it / w in reach until h - reach }.let { s -> if (s.size > 6000) s.filterIndexed { k, _ -> k % (s.size / 6000 + 1) == 0 } else s }
+        if (spots.size < 12) return null
+        val n = 2 * reach + 1
         val fit = FloatArray(n * n)
         IntStream.range(0, n * n).parallel().forEach { k ->
-            val d = (k / n - REACH) * w + k % n - REACH
+            val d = (k / n - reach) * w + k % n - reach
             var sum = 0f
             for (i in spots) sum += a.v[i] * b.v[i + d]
             fit[k] = sum
@@ -220,13 +229,13 @@ object Fireworks {
         val best = fit.indices.maxBy { fit[it] }
         val u = best % n
         val v = best / n
-        val d = (v - REACH) * w + u - REACH
+        val d = (v - reach) * w + u - reach
         val own = spots.sumOf { (a.v[it] * a.v[it]).toDouble() }
         val other = spots.sumOf { (b.v[it + d] * b.v[it + d]).toDouble() }
-        if (u !in 1 until n - 1 || v !in 1 until n - 1 || fit[best] < 0.35f * sqrt(own * other)) return 0f to 0f
+        if (u !in 1 until n - 1 || v !in 1 until n - 1 || fit[best] < 0.35f * sqrt(own * other)) return null
         // Zwischen den Punkten: Scheitel der Parabel
         fun peak(l: Float, m: Float, r: Float) = (l - 2 * m + r).let { if (abs(it) < 1e-9f) 0f else (0.5f * (l - r) / it).coerceIn(-0.5f, 0.5f) }
-        return u - REACH + peak(fit[best - 1], fit[best], fit[best + 1]) to v - REACH + peak(fit[best - n], fit[best], fit[best + n])
+        return u - reach + peak(fit[best - 1], fit[best], fit[best + 1]) to v - reach + peak(fit[best - n], fit[best], fit[best + n])
     }
 
     private const val REACH = 9
@@ -247,7 +256,7 @@ object Fireworks {
         return LongShot.Companion.Gray(w, h, FloatArray(w * h) { sum[it] / max(1, n[it]) })
     }
 
-    private fun LongShot.Companion.Gray.blurred(s: Float): LongShot.Companion.Gray {
+    internal fun LongShot.Companion.Gray.blurred(s: Float): LongShot.Companion.Gray {
         val r = (2.5f * s).roundToInt()
         val k = FloatArray(2 * r + 1) { exp(-(it - r) * (it - r) / (2 * s * s)) }.let { k -> val t = k.sum(); FloatArray(k.size) { k[it] / t } }
         val row = FloatArray(w * h)

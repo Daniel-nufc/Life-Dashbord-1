@@ -7,7 +7,7 @@ Nicht im Play Store. Die APK wird per Datei geschickt und von Hand installiert (
 **Code:** `main` enthält den aktuellen Stand (Version 29, auf Daniels Wunsch übernommen). Gearbeitet wurde auf `ccr-4b9f7b2a-x8cb8a` (baut auf `claude/life-dashboard-android-1h4pmk` = Version 23 auf). Neue Updates: auf dem Arbeits-Branch der Sitzung entwickeln und nur mit Daniels OK nach `main` übernehmen.
 
 **Zweite App im Repo:** `kamera/` = **Blickwinkel**, eine eigenständige Kamera-App mit eigenem Gradle-Projekt, eigener Signatur und eigener Versionszählung. Hat mit dem Life Dashboard nichts zu tun – alles Wichtige steht in `kamera/README.md`.
-**Stand Blickwinkel:** Version 5.9 (versionCode 60) auf `claude/confident-sagan-3bpi0e`. Daniels Abo endet am 6.1.2027; die App ist darauf ausgelegt, ohne Updates zu laufen. **Wer hier wieder anfängt:** zuerst Daniel nach dem „Bericht teilen“ aus den Einstellungen und nach dem Alltag mit der App fragen, denn fast nichts ist auf dem echten Handy bestätigt.
+**Stand Blickwinkel:** Version 6.0 (versionCode 61) auf `claude/confident-sagan-3bpi0e`. Daniels Abo endet am 6.1.2027; die App ist darauf ausgelegt, ohne Updates zu laufen. **Wer hier wieder anfängt:** zuerst Daniel nach dem „Bericht teilen“ aus den Einstellungen und nach dem Alltag mit der App fragen, denn fast nichts ist auf dem echten Handy bestätigt.
 **Bauen ohne Claude Code:** Beide Apps werden bei jedem Push auf GitHub getestet (`.github/workflows/android.yml` und `kamera.yml`). Das Life Dashboard liegt danach fertig signiert unter „Releases“; für Blickwinkel muss Daniel erst zwei Schlüssel hinterlegen. Schritte in `kamera/README.md` unter „Ohne eigenen Rechner bauen“.
 
 ## Wie mit Daniel arbeiten

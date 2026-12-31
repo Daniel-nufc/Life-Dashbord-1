@@ -76,7 +76,7 @@ internal fun motionHint(shot: MotionShot, amount: MotionShot.Amount, cut: Boolea
     val full = (less != null && shot.count(less) >= n || amount == MotionShot.Amount.FEW && n < 3) && MotionShot.Amount.entries.none { shot.count(it) > n }
     return listOfNotNull(
         if (full) "Mehr als $n passen hier nicht nebeneinander." else "$n-mal im Bild.",
-        "Das Video ist lang, ich habe zehn Sekunden aus der Mitte genommen.".takeIf { cut },
+        "Das Video ist lang, ich habe 13 Sekunden aus der Mitte genommen.".takeIf { cut },
     ).joinToString(" ")
 }
 
@@ -89,7 +89,7 @@ fun MotionStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = 
         listOf(
             "Handy still halten" to "Nicht mitschwenken. Angelehnt oder abgestellt wird es am besten.",
             "Quer durchs Bild" to "Sprung, Wurf, Sprint oder Skateboard, von einer Seite zur anderen.",
-            "Kurz filmen" to "Drei bis fünf Sekunden reichen. Von langen Videos nehme ich zehn Sekunden aus der Mitte.",
+            "Kurz filmen" to "Drei bis fünf Sekunden reichen. Von langen Videos nehme ich 13 Sekunden aus der Mitte.",
         ).forEach { (title, text) ->
             Column {
                 Text(title, style = Heading)

@@ -1645,7 +1645,8 @@ class ScreenshotTest {
     @Test
     fun langzeit() {
         assertEquals("ganz, jedes zweite", (0 until 240 step 2).toList(), VideoClip.pick(240, 8_000))
-        VideoClip.pick(1800, 60_000).let { assertEquals("zehn Sekunden aus der Mitte", listOf(750, 753, 1047), listOf(it[0], it[1], it.last())) }
+        VideoClip.pick(1800, 60_000).let { assertEquals("13 Sekunden aus der Mitte", listOf(705, 709, 1093), listOf(it[0], it[1], it.last())) }
+        assertEquals("selbst gefilmt fehlt nichts", (0 until 360 step 3).toList(), VideoClip.pick(360, 12_000))
         assertEquals((0 until 30).toList(), VideoClip.pick(30, 1_000))
         // Das Foto als Film: Die Kamera wackelt, ein heller Fleck wandert durch
         class Fake(val bad: Boolean = false) : Clip {
@@ -1694,6 +1695,40 @@ class ScreenshotTest {
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
         rule.await(5_000) { clip.closed }
+    }
+
+    @Test
+    fun lichtschrift() {
+        // Schwarze Nacht, eine helle Spitze malt eine 7, für die Kamera seitenverkehrt: erst nach links, dann schräg nach unten
+        val clip = object : Clip {
+            override val count = 48
+            override val fps = 12
+            override fun each(side: Int, all: Boolean, step: (Float, app.blickwinkel.composer.RgbImage) -> Unit) = repeat(count) { i ->
+                val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(b)
+                c.drawColor(Color.rgb(8, 8, 14))
+                val x = if (i < 20) 240f - 8f * i else 80f + 2.5f * (i - 20)
+                val y = if (i < 20) 110f + 4 * kotlin.math.sin(i * 0.5f) else 110f + 7f * (i - 20)
+                c.drawCircle(x, y, 8f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 240, 200) })
+                step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
+            }
+            override fun close() {}
+        }
+        var kept: Bitmap? = null
+        val done = mutableListOf<android.net.Uri>()
+        rule.setContent { BlickwinkelTheme { LongRoute({ _, _ -> clip }, { _, b -> kept = b; android.net.Uri.parse("content://fertig") }, { _, _ -> }, android.net.Uri.parse("content://film"), { done += it }) {} } }
+        fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        shot("84f_lichtschrift")
+        // Gleich lesbar: Der Strich oben beginnt links und die 7 endet unten links davon
+        fun hell(x: Int, y: Int) = kept!!.getPixel(x, y).let { Color.red(it) > 180 }
+        fun save() { val n = done.size; rule.onNodeWithText("Speichern und ansehen").performClick(); rule.await(5_000) { done.size > n }; ready() }
+        save()
+        assertTrue("Ecke oben rechts", hell(218, 112))
+        assertTrue("Ende unten links davon", hell(154, 294) && !hell(146, 294 - 40))
+        rule.onNodeWithText("Spiegeln").performClick()
+        save()
+        assertTrue("wie gefilmt", hell(82, 112) && hell(146, 294) && !hell(218, 180))
     }
 
     @Test
@@ -1796,7 +1831,7 @@ class ScreenshotTest {
         fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ready()
         assertTrue("nur die nötigen Bilder groß: ${clip.big}", clip.big in 3..6)
-        rule.onNodeWithText("zehn Sekunden aus der Mitte", substring = true).assertExists()
+        rule.onNodeWithText("13 Sekunden aus der Mitte", substring = true).assertExists()
         shot("86_bewegungsbild")
         rule.onNodeWithText("Wenige").performClick()
         ready()

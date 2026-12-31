@@ -768,6 +768,17 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Gegengeprüft** von einem zweiten Agenten, zehn Funde, alle behoben oder bewusst gelassen: endloser Ladekreis nach einem Fehler, wandernde Laternen als „Funken“, Videos mit fehlenden Bildern.
 - **Nicht auf dem Handy geprüft:** Feuerwerk-Videos vom S25 und wie lange es dort rechnet.
 
+### 6.0: Lichtschrift (Silvester 2026)
+- **Mit Wunderkerze oder Handylicht „2027“ in die Luft schreiben, ein Freund filmt:** Kamera → Werkzeuge → „Langzeit“ macht daraus ein Foto mit der ganzen Schrift. `LightWriting.find` verfolgt das hellste neue Licht von Bild zu Bild. Eine Hand bewegt sich weiter, wie sie gerade unterwegs war; Funken, Reklame und Autos leuchten mal hier, mal da.
+- **Von selbst lesbar:** Für die Kamera steht die Schrift seitenverkehrt. Wandert das Licht im Bild von rechts nach links, dreht die App das Foto um. „Spiegeln“ dreht es zurück.
+- **Ausgerichtet ohne das Licht:** Die normale Ausrichtung (`LongShot.of`) ließ sich vom Licht mitziehen und warf 16 bis 40 von 90 Bildern weg, dann fehlte eine Ziffer. `LightWriting.still` blendet das Licht aus und richtet sich nach den Lampen dahinter. Erst von Bild zu Bild, damit die Hand auch langsam wandern darf, dann noch zweimal jedes Bild gegen das Übliche in dieser Lage. Ohne den ersten Schritt fiel die Ausrichtung bei langsamem Wandern still ganz aus.
+- **Gemessen an 12 selbst gerechneten Videos** (Wunderkerze oder Handylicht vor echten Nachtvideos, mit Wackeln, verschieden schnell, auch gespiegelt und als Herz): 10 erkannt, bei allen 10 sind alle Ziffern da. In einem davon rutscht die erste Ziffer, weil dort der Hintergrund schwenkt und die aufgemalte Schrift nicht mit. Nicht erkannt: „2027“ in 2,5 Sekunden (dann ist „Lichtschrift“ nur antippbar) und Schrift vor einer Straße voller Autos (dort zeigt „Lichtspuren“ dasselbe Bild).
+- **Gegenprobe:** 42 echte Videos ohne Schrift (20 Feuerwerk, 20 Nacht, 2 Wunderkerzen unscharf): kein Fehlalarm. Der erste Versuch hatte 7.
+- **Kein echtes Video:** Frei lizenzierte Aufnahmen von Lichtschrift ließen sich nicht finden. Wie es mit einer echten Wunderkerze und dem S25 aussieht, ist offen.
+- **Alle Videos für „Langzeit“ und „Bewegung“ zählen jetzt bis 13 statt 10 Sekunden:** Selbst gefilmt sind es bis zu zwölf, bei zehn fehlten Anfang und Ende und damit vielleicht eine Ziffer. Ist ein Video aus der Galerie länger, sagt die App das dazu.
+- **Gegengeprüft** von einem zweiten Agenten, acht Funde, sieben behoben: Ausrichtung bei wandernder Hand, ein Test, der das gar nicht prüfte, fehlende Sekunden, doppelte Rechnerei, unstimmige Texte. Gelassen: Bei Feuerwerk ohne festen Halt bleiben rund 60 MB mehr im Speicher.
+- **Suche, angesehen, nichts geändert:** 41 weitere neue Szenen (Winter, Nacht, Tiere). Fast alle Ausschnitte sitzen; schwach sind ein Baumstamm, ein Zaun und ein rechts angeschnittenes Haus, ein Opossum heißt „Hase“.
+
 ## Stand
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
