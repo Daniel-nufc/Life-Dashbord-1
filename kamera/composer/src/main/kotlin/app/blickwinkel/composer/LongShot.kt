@@ -14,14 +14,20 @@ internal class Drift(val a: Float = 0f, val b: Float = 0f, val x: Float = 0f, va
 /**
  * Langzeitbelichtung aus einem kurzen Video, aus der Hand: Die Bilder werden aufeinandergelegt, bis alles Feste stillsteht,
  * und dann verrechnet. Was sich bewegt, verschwimmt ([Kind.SOFT]), zieht Lichtspuren ([Kind.LIGHTS]) oder verschwindet ([Kind.EMPTY]).
+ * [Kind.BURST] und [Kind.SHOW] sind Lichtspuren nur aus den Stücken, die [Fireworks] aussucht: das schönste oder bis zu drei.
  *
  * Erst alle Bilder klein ([of]), das gibt die Lage und eine Vorschau. Danach jedes noch einmal groß durch [Stack].
  */
 class LongShot private constructor(private val small: List<RgbImage>, internal val drifts: List<Drift?>) {
-    enum class Kind { SOFT, LIGHTS, EMPTY }
+    enum class Kind(/** Das Hellste zählt. */ val bright: Boolean, /** Nur die Stücke mit Feuerwerk. */ val fire: Boolean = false) {
+        SOFT(false), LIGHTS(true), EMPTY(false), BURST(true, true), SHOW(true, true)
+    }
 
     val width = small[0].width
     val height = small[0].height
+
+    /** So viele Bilder waren es. */
+    val count get() = drifts.size
 
     /** Welche Bilder brauchbar sind. Verrissene und fremde fallen weg. */
     val good = drifts.indices.filter { drifts[it] != null }
@@ -75,7 +81,7 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
     inner class Stack(private val kind: Kind, val width: Int, val height: Int) {
         private val sum = IntArray(3 * width * height)
         private val count = IntArray(width * height)
-        private val brightest = if (kind == Kind.LIGHTS) IntArray(width * height) else null
+        private val brightest = if (kind.bright) IntArray(width * height) else null
 
         /** [index]: das wievielte Bild von denen aus [of]. */
         fun add(index: Int, px: IntArray) = add(index.toFloat(), px)
@@ -231,6 +237,9 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
             val kept = drifts.count { it != null }
             return if (kept < max(LEAST, small.size / 2)) null else LongShot(small, drifts.toList())
         }
+
+        /** Die Lage steht schon fest. */
+        internal fun laid(small: List<RgbImage>, drifts: List<Drift>) = LongShot(small, drifts)
 
         private const val TILES = 6
 

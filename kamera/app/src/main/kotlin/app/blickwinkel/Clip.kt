@@ -26,6 +26,9 @@ interface Clip : Closeable {
     /** Nur die Bilder [which] aus [each], der Reihe nach. */
     fun some(which: Collection<Int>, side: Int, step: (Int, RgbImage) -> Unit) = each(side) { i, b -> if (i.roundToInt() in which) step(i.roundToInt(), b) }
 
+    /** Alle Bilder des Videos zwischen den Bildern [from] und [to] aus [each], auch die ausgelassenen, etwa 30 je Sekunde. */
+    fun span(from: Int, to: Int, side: Int, step: (RgbImage) -> Unit) = each(side, all = true) { i, b -> if (i >= from && i <= to) step(b) }
+
     /** So viele von [count] gehören zu einer Sekunde. */
     val fps: Int get() = 30
 
@@ -87,6 +90,9 @@ class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
         val order = which.sorted()
         read(order.map { holes[picked[it]] ?: picked[it] }, side) { k, b -> step(order[k], b) }
     }
+
+    override fun span(from: Int, to: Int, side: Int, step: (RgbImage) -> Unit) =
+        read((picked[from]..picked[to] step (fps * every / 30f).roundToInt().coerceAtLeast(1)).toList(), side) { _, b -> step(b) }
 
     /** Holt die Bilder [picked] der Reihe nach; [step] bekommt, das wievielte es ist. */
     private fun read(picked: List<Int>, side: Int, step: (Int, RgbImage) -> Unit) {

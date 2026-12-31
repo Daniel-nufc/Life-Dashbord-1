@@ -1655,7 +1655,7 @@ class ScreenshotTest {
                 val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
                 val c = android.graphics.Canvas(b)
                 val dx = 4 * kotlin.math.sin(i * 0.8f)
-                if (bad) c.drawColor(if (i % 2 == 0) Color.RED else Color.BLUE)
+                if (bad) c.drawColor(if (i % 2 == 0) Color.YELLOW else Color.CYAN)
                 else c.drawBitmap(photo, null, android.graphics.RectF(-20 + dx, -20f, 320 + dx, 420f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 c.drawCircle(14f * i + dx, 250f, 7f, android.graphics.Paint().apply { color = Color.WHITE })
                 step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
@@ -1694,6 +1694,48 @@ class ScreenshotTest {
         rule.onNodeWithText("Anderes Video").performClick()
         rule.onNodeWithText("Video aufnehmen").assertExists()
         rule.await(5_000) { clip.closed }
+    }
+
+    @Test
+    fun feuerwerk() {
+        // Dunkler Himmel, zwei Raketen, dazwischen nichts: ausrichten geht da nicht
+        val clip = object : Clip {
+            override val count = 40
+            override val fps = 12
+            override fun each(side: Int, all: Boolean, step: (Float, app.blickwinkel.composer.RgbImage) -> Unit) = repeat(count) { i ->
+                val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(b)
+                c.drawColor(Color.rgb(8, 8, 14))
+                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 4f; strokeCap = android.graphics.Paint.Cap.ROUND }
+                for ((at, x, y, tint) in listOf(listOf(3, 100, 130, Color.rgb(255, 120, 60)), listOf(22, 205, 200, Color.rgb(120, 200, 255)))) if (i - at in 0..13) repeat(26) { k ->
+                    val d = 6f * (i - at)
+                    val u = kotlin.math.cos(k * 0.2417f)
+                    val v = kotlin.math.sin(k * 0.2417f)
+                    c.drawLine(x + d * u, y + d * v, x + (d + 7) * u, y + (d + 7) * v, p.apply { color = tint })
+                }
+                step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
+            }
+            override fun close() {}
+        }
+        val said = mutableListOf<String>()
+        val done = mutableListOf<android.net.Uri>()
+        var kept: Bitmap? = null
+        rule.setContent { BlickwinkelTheme { LongRoute({ _, _ -> clip }, { _, b -> kept = b; android.net.Uri.parse("content://fertig") }, { _, t -> said += t }, android.net.Uri.parse("content://film"), { done += it }) {} } }
+        fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ready()
+        rule.onNodeWithText("Feuerwerk").assertExists()
+        // Seidig und Ohne Leute gehen hier nicht, also stehen sie auch nicht da
+        rule.onNodeWithText("Seidig").assertDoesNotExist()
+        shot("84b_feuerwerk")
+        rule.onNodeWithText("Mehrere Raketen").performClick()
+        ready()
+        shot("84c_raketen")
+        rule.onNodeWithText("Speichern und ansehen").performClick()
+        rule.await(5_000) { done.isNotEmpty() }
+        assertEquals(emptyList<String>(), said)
+        // Beide Raketen sind drauf
+        fun bright(x: Int, y: Int) = (-14..14).any { d -> Color.red(kept!!.getPixel(x + d, y)) + Color.blue(kept!!.getPixel(x + d, y)) > 250 }
+        assertTrue(bright(100, 105) && bright(205, 175))
     }
 
     @Test

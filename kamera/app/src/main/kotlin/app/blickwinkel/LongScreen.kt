@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.blickwinkel.composer.Burst
+import app.blickwinkel.composer.Fireworks
 import app.blickwinkel.composer.LongShot
 import app.blickwinkel.composer.RgbImage
 import kotlin.math.roundToInt
@@ -59,12 +61,16 @@ val LongShot.Kind.title get() = when (this) {
     LongShot.Kind.SOFT -> "Seidig"
     LongShot.Kind.LIGHTS -> "Lichtspuren"
     LongShot.Kind.EMPTY -> "Ohne Leute"
+    LongShot.Kind.BURST -> "Feuerwerk"
+    LongShot.Kind.SHOW -> "Mehrere Raketen"
 }
 
 private val LongShot.Kind.hint get() = when (this) {
     LongShot.Kind.SOFT -> "Wasser und Wolken werden weich, alles Feste bleibt scharf."
     LongShot.Kind.LIGHTS -> "Lichter von Autos und Fahrrädern ziehen Linien. Am besten abends."
     LongShot.Kind.EMPTY -> "Wer durchs Bild läuft, verschwindet. Wer stehen bleibt, bleibt drauf."
+    LongShot.Kind.BURST -> "Raketen ziehen lange Linien. Ich suche den schönsten Moment im Video."
+    LongShot.Kind.SHOW -> "Die schönsten Momente aus dem Video in einem Bild."
 }
 
 /**
@@ -79,13 +85,13 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
     BackHead("Langzeit", onBack)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(18.dp)) {
         Text("Zehn Sekunden Video, ein Foto. Ein Stativ brauchst du nicht.", Modifier.padding(top = 8.dp), style = Title)
-        LongShot.Kind.entries.forEach { k ->
+        listOf(LongShot.Kind.BURST, LongShot.Kind.LIGHTS, LongShot.Kind.SOFT, LongShot.Kind.EMPTY).forEach { k ->
             Column {
                 Text(k.title, style = Heading)
                 Text(k.hint, Modifier.padding(top = 2.dp))
             }
         }
-        Text("Halt das Handy möglichst still und lass Häuser, Steine oder Bäume mit drauf. Daran richte ich die Bilder aus.", style = Small)
+        Text("Halt das Handy möglichst still und lass Häuser, Steine oder Bäume mit drauf. Daran richte ich die Bilder aus. Nur bei Feuerwerk geht es auch ohne.", style = Small)
     }
     Column(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp)) {
         ActionButton("Video aufnehmen", Modifier.fillMaxWidth(), strong = true, onClick = onRecord)
@@ -95,7 +101,7 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
 
 /** [state]: was gerade läuft, null = fertig. */
 @Composable
-fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
+fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Was mit diesem Video geht. */ kinds: List<LongShot.Kind> = LongShot.Kind.entries.filter { !it.fire }, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         BackHead("Langzeit", onBack) { if (photo != null) QuietButton("Anderes Video", onClick = onOther) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
@@ -107,7 +113,7 @@ fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Hat es 
         }
         if (photo != null && kind != null) {
             Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
-            OptionRow { LongShot.Kind.entries.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
+            OptionRow { kinds.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
             Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und ansehen", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
         }
     }
@@ -135,6 +141,7 @@ internal fun LongRoute(
     var turn by remember { mutableIntStateOf(0) }
     var clip by remember { mutableStateOf<Clip?>(null) }
     var shot by remember { mutableStateOf<LongShot?>(null) }
+    var bursts by remember { mutableStateOf(emptyList<Burst>()) }
     var kind by remember { mutableStateOf<LongShot.Kind?>(null) }
     var state by remember { mutableStateOf<String?>("Ich lese das Video …") }
     val made = remember { mutableStateMapOf<LongShot.Kind, Bitmap>() }
@@ -148,6 +155,7 @@ internal fun LongRoute(
     fun use(uri: Uri?) {
         if (uri == null) return
         shot = null
+        bursts = emptyList()
         kind = null
         shown = null
         made.clear()
@@ -187,14 +195,18 @@ internal fun LongRoute(
                     small += b
                     state = "Ich lese das Video, ${percent((i + 1) / c.count)}"
                 }
-                shot = LongShot.of(small) { p ->
+                val laid = LongShot.of(small) { p ->
                     job.ensureActive()
                     state = "Ich lege die Bilder aufeinander, ${percent(p)}"
                 }
-                shot?.let { s -> kind = s.best }
+                val found = Fireworks.find(small, c.fps.toFloat())
+                shot = laid
+                // Vor einer Stadt blinkt auch mal etwas anderes: Lässt sich das Video normal verrechnen, muss es deutlich Feuerwerk sein
+                bursts = if (laid == null || Fireworks.sure(found)) found else emptyList()
+                kind = if (bursts.isNotEmpty() && (laid == null || laid.best == LongShot.Kind.LIGHTS)) LongShot.Kind.BURST else laid?.best
             } }
             clip = open
-            if (shot == null) {
+            if (kind == null) {
                 toast(context, "Die Bilder passen nicht aufeinander. Halt das Handy stiller und nimm etwas Festes mit ins Bild.")
                 from = null
             } else awaitCancellation()
@@ -210,7 +222,6 @@ internal fun LongRoute(
         made[kind]?.let { shown = it }
         turnstile.withLock {
             val c = clip ?: return@LaunchedEffect
-            val s = shot ?: return@LaunchedEffect
             val k = kind ?: return@LaunchedEffect
             made[k]?.let {
                 shown = it
@@ -221,16 +232,27 @@ internal fun LongRoute(
                 state = "Ich rechne es in voller Größe …"
                 withContext(Dispatchers.Default) {
                     val job = currentCoroutineContext()
-                    s.preview(k).bitmap().let { job.ensureActive(); shown = it }
                     var stack: LongShot.Stack? = null
+                    val s = if (k.fire) null else shot ?: return@withContext
+                    s?.preview(k)?.bitmap()?.let { job.ensureActive(); shown = it }
                     synchronized(c) {
                         // Ging es inzwischen zurück, ist das Video schon zu
                         job.ensureActive()
-                        c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
+                        if (s != null) c.each(FULL, all = k == LongShot.Kind.LIGHTS) { i, b ->
                             job.ensureActive()
                             val t = stack ?: s.Stack(k, b.width, b.height).also { stack = it }
                             t.add(i, b.pixels)
                             state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
+                        } else {
+                            val parts = if (k == LongShot.Kind.BURST) bursts.take(1) else bursts
+                            val sky = Fireworks.still(parts.map { p -> mutableListOf<RgbImage>().also { l -> c.span(p.from, p.to, SKY) { b -> job.ensureActive(); l += b } } }) { job.ensureActive() }
+                            var i = 0
+                            for (p in parts) c.span(p.from, p.to, FULL) { b ->
+                                job.ensureActive()
+                                val t = stack ?: sky.Stack(k, b.width, b.height).also { stack = it }
+                                t.add(i++, b.pixels)
+                                state = "Ich rechne es in voller Größe, ${percent(i / sky.count.toFloat())}"
+                            }
                         }
                     }
                     stack!!.image().bitmap().let { job.ensureActive(); made[k] = it; shown = it }
@@ -244,7 +266,8 @@ internal fun LongRoute(
     }
     if (from == null) LongStart(::start, ::choose, onBack)
     else LongScreen(
-        shown, kind, state, { again++; Unit }.takeIf { state == null && kind != null && made[kind] == null && clip != null }, { kind = it },
+        shown, kind, state, onRetry = { again++; Unit }.takeIf { state == null && kind != null && made[kind] == null && clip != null }, onKind = { kind = it },
+        kinds = LongShot.Kind.entries.filter { k -> if (k.fire) bursts.size > if (k == LongShot.Kind.SHOW) 1 else 0 else shot != null }.sortedBy { !it.fire },
         onSave = {
             val k = kind
             val b = made[k]
@@ -260,7 +283,7 @@ internal fun LongRoute(
                 }
             }
         },
-        onOther = { from = null; shot = null; kind = null; shown = null; made.clear() }, onBack = onBack,
+        onOther = { from = null; shot = null; bursts = emptyList(); kind = null; shown = null; made.clear() }, onBack = onBack,
     )
 }
 
@@ -268,5 +291,8 @@ internal fun percent(p: Float) = "${(100 * p).roundToInt().coerceAtMost(100)} %"
 
 /** So groß wird das fertige Foto höchstens; ein 4K-Video wird dafür etwas verkleinert, das nimmt gleich Rauschen mit weg. */
 internal const val FULL = 2880
+
+/** So groß werden die Bilder vom Feuerwerk ausgerichtet: Es sind bis zu 140, alle auf einmal im Speicher. */
+private const val SKY = 360
 
 internal fun RgbImage.bitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
