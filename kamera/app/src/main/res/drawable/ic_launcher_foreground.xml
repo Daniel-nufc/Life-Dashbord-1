@@ -1,8 +1,0 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Ein Auge von der Seite: Die Lider sind der Winkel, die Iris ist der Blick -->
-    <path android:strokeColor="#F5F3EE" android:strokeWidth="8.46" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M71.61,29.29 L34.98,54.00 L71.61,78.71" />
-    <path android:fillColor="#FFC233" android:pathData="M70.84,39.88 A30.08,30.08 0 0 1 70.84,68.12 A14.19,14.19 0 0 1 70.84,39.88Z" />
-</vector>

@@ -749,12 +749,14 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Die Suche an 119 frischen Alltagsszenen durchgesehen:** kaum klare Fehlgriffe (`rd084` unscharf, ein leerer Aufzug, eine kahle Wüste).
 
 ### 5.8: Neues App-Symbol
-- **Ein Auge von der Seite:** Die Lider sind der Winkel, die gelbe Iris ist der Blick, also Blick-Winkel. Papierweiß, Tinte und Gelb wie in der App, Gelb heißt auch dort „das hier zählt“. Das alte Symbol (neun Bildchen, Berg, Sonne) wurde in echter Größe zu Matsch, das neue ist mit 24 Punkten noch zu erkennen. Verworfen: Winkel mit Punkt darin (sah nach Illuminaten aus), zwei Passepartout-Winkel (QR-Code), gekippter Rahmen.
-- `ic_launcher_foreground.xml` und einfarbig `ic_launcher_monochrome.xml`; alles liegt im Kreis mit Radius 36, den jede Symbolform zeigt.
+- **Die Glaskugel:** Fotografen halten so eine Kugel vor die Kamera, und darin steht die Welt auf dem Kopf, also buchstäblich ein anderer Blickwinkel. Vor ihr liegen nur zwei Farbflächen, Nachtblau und Orange. In der Kugel sind sie vertauscht. Die Tischkante ist um 14 Grad gekippt.
+- **Nicht gezeichnet, sondern gerechnet:** `werkzeuge/logo.py` schickt mit Mitsuba echte Lichtstrahlen durchs Glas, auch der Lichtfleck auf dem Tisch und der Farbsaum am Rand kommen daher. Andere Farben: nur `WAND` und `TISCH` ändern und neu rechnen.
+- `mipmap-xxxhdpi/ic_launcher_foreground.webp` ist das Symbol, `drawable-nodpi/logo_gross.webp` dasselbe groß für den Startbildschirm (`ic_start.xml`), `ic_launcher_monochrome.xml` das Zeichen in Handyfarben. Geprüft von `ScreenshotTest.appSymbol`.
+- Verworfen: ein flaches Auge aus einem Winkel (Daniel: soll modern und echt aussehen, nicht nach KI), Kugel vor Sonnenuntergang (sah aus wie ein Stockfoto), Gelb auf Schwarz (Daniel: nicht nur irgendwie gelb), Blau mit Gelb (erinnert an IKEA), Orange mit Weiß (erinnert an einen Pokéball).
 - **Suche, geprüft, nichts geändert:** Braucht die Fassung „Näher“ auch die Schärfeprüfung aus 5.7? 107 Ausschnitte aus gewöhnlichen Szenen: Keiner zoomt in Unscharfes, die drei niedrigsten Werte (0,43 bis 0,49) sind fast ganze Fotos, die überall weich sind. „Beste Momente“ benutzt die Prüfung schon über `finds`.
 
 ## Stand
-Version 5.8: neues App-Symbol, sonst wie 5.7. Voller Testlauf läuft noch.
+Version 5.8: neues App-Symbol (Glaskugel), sonst wie 5.7. Voller Testlauf läuft noch.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
 Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.

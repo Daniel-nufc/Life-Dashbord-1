@@ -2,7 +2,10 @@ package app.blickwinkel
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -101,6 +104,23 @@ class ScreenshotTest {
     }
 
     /** Zeigt vom Foto genau das, was die Kamera bei Zoom und Blickrichtung zeigen würde. */
+    /** Das App-Symbol so, wie das Handy es zeigt: normal, in Handyfarben und auf dem Startbildschirm. */
+    @Test
+    fun appSymbol() {
+        val normal = rule.activity.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        val start = rule.activity.getDrawable(R.drawable.ic_start) as AdaptiveIconDrawable
+        val mono = normal.monochrome!!
+        fun draw(d: Drawable, paper: Int): Bitmap = Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888).also { d.setBounds(0, 0, 288, 288); Canvas(it).run { drawColor(paper); d.draw(this) } }
+        val sheets = listOf(draw(normal, Color.WHITE), draw(start, Color.BLACK), draw(mono, 0xFF1D3A5C.toInt()))
+        // Oben Blau, unten Orange – und in der Kugel genau andersherum
+        for (b in sheets.take(2)) {
+            fun warm(x: Int, y: Int) = b.getPixel(x, y).let { Color.red(it) > Color.blue(it) }
+            assertEquals(listOf(false, true, false, true), listOf(warm(144, 12), warm(160, 100), warm(130, 190), warm(60, 262)))
+        }
+        rule.setContent { androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Ink)) { sheets.forEach { Image(it.asImageBitmap(), null, Modifier.size(200.dp)) } } }
+        shot("appsymbol")
+    }
+
     private fun crop(f: Frame) = Bitmap.createBitmap(
         photo, (f.left * photo.width).toInt(), (f.top * photo.height).toInt(), (f.width * photo.width).toInt(), (f.height * photo.height).toInt(),
     )
