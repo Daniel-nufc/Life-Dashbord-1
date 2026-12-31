@@ -47,7 +47,7 @@ kanaele = []
 for c, brechung in enumerate((1.510, 1.520, 1.533)):
     s = szene(brechung)
     r = np.sort(np.stack([np.minimum(np.array(mi.render(s, seed=100 * c + i))[..., c], 3) for i in range(RUNDEN)]), 0)
-    kanaele.append(r[1:-2].mean(0))
+    kanaele.append(r[1:-1].mean(0))
 b = np.stack(kanaele, -1) * 1.4
 b = np.where(b > 0.8, 0.8 + 0.2 * np.tanh((b - 0.8) / 0.2), b)
 bild = Image.fromarray((np.clip(b, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8))
