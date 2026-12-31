@@ -200,6 +200,15 @@ class LongShot private constructor(private val small: List<RgbImage>, internal v
         return all
     }
 
+    /** Alle Bilder in derselben Lage, so viele wie vorher. Was nicht passte, liegt wie das letzte davor. */
+    internal fun aligned(): List<RgbImage> {
+        var last = drifts.first { it != null }!!
+        val lay = drifts.map { d -> (d ?: last).also { last = it } }
+        val out = arrayOfNulls<RgbImage>(small.size)
+        IntStream.range(0, small.size).parallel().forEach { out[it] = RgbImage(width, height, warp(small[it], lay[it])) }
+        return out.map { it!! }
+    }
+
     private fun warp(img: RgbImage, d: Drift): IntArray = IntArray(width * height).also { out ->
         for (y in 0 until height) for (x in 0 until width) {
             val u = (x + 0.5f) / width - 0.5f

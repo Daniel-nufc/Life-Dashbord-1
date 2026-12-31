@@ -346,13 +346,43 @@ internal object Ok {
 private val PLAIN = Grade(shadows = 0.35f, highlights = 0.4f, clarity = 0.15f)
 
 /**
+ * Leeres Schwarz im Foto: dunkel und ohne jede Zeichnung, wie der Himmel hinter einem Feuerwerk. [share]: wie viel davon da ist, 0 bis 1,
+ * [level]: so hell sind seine hellsten Stellen. Eine dunkle Straße ist nicht leer, dort lohnt sich das Aufhellen.
+ */
+internal class Empty(val share: Float, val level: Float)
+
+internal fun void(small: RgbImage): Empty {
+    val w = small.width
+    val h = small.height
+    if (w < 8 || h < 8) return Empty(0f, 0f)
+    val v = FloatArray(w * h) { i -> small.pixels[i].let { (0.30f * (it shr 16 and 255) + 0.59f * (it shr 8 and 255) + 0.11f * (it and 255)) / 255f } }
+    val empty = mutableListOf<Float>()
+    var all = 0
+    for (y in 2 until h - 2 step 2) for (x in 2 until w - 2 step 2) {
+        all++
+        if (v[y * w + x] > 0.20f) continue
+        var low = 1f
+        var high = 0f
+        for (dy in -2..2 step 2) for (dx in -2..2 step 2) v[(y + dy) * w + x + dx].let { low = min(low, it); high = max(high, it) }
+        if (high - low < 0.025f) empty += v[y * w + x]
+    }
+    if (empty.isEmpty()) return Empty(0f, 0f)
+    empty.sort()
+    return Empty(((empty.size / all.toFloat() - 0.25f) / 0.30f).coerceIn(0f, 1f), empty[empty.size * 9 / 10])
+}
+
+/** Weniger Blau in den Schatten, siehe [void]. */
+private fun Grade.calm(empty: Empty?) = if (empty == null || empty.share <= 0f) this else copy(shadowTint = shadowTint.copy(strength = shadowTint.strength * (1 - 0.6f * empty.share)))
+
+/**
  * Wendet einen Look auf ein Foto an. [small] ist eine kleine Fassung (etwa 256 px) des ganzen Fotos,
  * daraus entstehen die örtlichen Anpassungen; [apply] kann dann zeilenweise und parallel laufen.
  * [palette]: Farben eines anderen Fotos übernehmen, statt den Look zu benutzen. [mood]: siehe [Look.autoGrade].
  * [face]: siehe [FaceLight]. [side]: lange Seite, die das Foto in dieser Auflösung ohne Zuschnitt hätte. Danach richtet sich das Korn, damit es gespeichert so grob ist wie gezeigt.
  */
 class Developer(look: Look?, small: RgbImage, private val width: Int, private val height: Int, palette: Palette? = null, mood: Mood? = null, private val side: Int = max(width, height), private val face: FaceLight? = null) {
-    private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small, mood) else look.grade
+    private val empty = if (look == Look.AUTO && palette == null) void(small) else null
+    private val grade = if (palette != null || look == null) PLAIN else if (look == Look.AUTO) Look.autoGrade(small, mood).calm(empty) else look.grade
     private val sw = small.width
     private val sh = small.height
     private val map = LightMap(small)
@@ -421,6 +451,8 @@ class Developer(look: Look?, small: RgbImage, private val width: Int, private va
         var t = base.pow(gamma)
         val inv = 1 - t
         t += g.shadows * 1.7f * t * inv * inv * inv - g.highlights * 1.0f * t * t * t * inv
+        // Leerer Nachthimmel bleibt schwarz: Aufgehellt zeigt er nichts, er wird nur grau. Was heller ist als er, wird wie sonst heller
+        if (empty != null && empty.share > 0f) t += min(0f, base - t) * empty.share * (1 - ((base - empty.level) / 0.12f).coerceIn(0f, 1f))
         if (up <= 0f || face == null) return t
         val from = face.from.coerceIn(0.1f, 0.6f)
         return t + up * (if (base < from) base / from else ((1 - base) / (1 - from)).pow(1.4f))

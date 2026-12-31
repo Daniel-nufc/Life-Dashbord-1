@@ -103,15 +103,16 @@ fun LongStart(onRecord: () -> Unit, onPick: () -> Unit, onBack: () -> Unit) = Co
 @Composable
 fun LongScreen(photo: Bitmap?, kind: LongShot.Kind?, state: String?, /** Was mit diesem Video geht. */ kinds: List<LongShot.Kind> = LongShot.Kind.entries.filter { !it.fire }, /** Hat es nicht geklappt? Dann hier noch mal. */ onRetry: (() -> Unit)? = null, onKind: (LongShot.Kind) -> Unit, onSave: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) =
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
-        BackHead("Langzeit", onBack) { if (photo != null) QuietButton("Anderes Video", onClick = onOther) }
+        BackHead("Langzeit", onBack) { if (photo != null || kind != null) QuietButton("Anderes Video", onClick = onOther) }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), Alignment.Center) {
-            if (photo == null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (photo == null && onRetry != null) Text("Das hat nicht geklappt.", style = Heading)
+            else if (photo == null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 CircularProgressIndicator(color = Yellow)
                 Text(state.orEmpty(), style = Heading)
             }
             else Image(photo.asImageBitmap(), "Langzeitfoto", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
-        if (photo != null && kind != null) {
+        if (kind != null && (photo != null || onRetry != null)) {
             Text(state ?: kind.hint, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Small, color = if (state == null) Soft else Yellow)
             OptionRow { kinds.forEach { k -> Option(k.title, k == kind) { onKind(k) } } }
             Row(Modifier.fillMaxWidth().padding(12.dp)) { ActionButton(if (onRetry != null) "Noch mal versuchen" else "Speichern und ansehen", Modifier.fillMaxWidth(), strong = true, enabled = state == null, onClick = onRetry ?: onSave) }
@@ -199,11 +200,13 @@ internal fun LongRoute(
                     job.ensureActive()
                     state = "Ich lege die Bilder aufeinander, ${percent(p)}"
                 }
-                val found = Fireworks.find(small, c.fps.toFloat())
+                state = "Ich suche nach Raketen …"
+                val found = Fireworks.find(small, c.fps.toFloat(), laid)
+                job.ensureActive()
                 shot = laid
-                // Vor einer Stadt blinkt auch mal etwas anderes: Lässt sich das Video normal verrechnen, muss es deutlich Feuerwerk sein
-                bursts = if (laid == null || Fireworks.sure(found)) found else emptyList()
-                kind = if (bursts.isNotEmpty() && (laid == null || laid.best == LongShot.Kind.LIGHTS)) LongShot.Kind.BURST else laid?.best
+                // Vor einer Stadt blinkt auch mal etwas anderes: Lässt sich das Video normal verrechnen, muss es deutlich Feuerwerk sein, damit es zuerst kommt
+                bursts = if (laid == null || Fireworks.maybe(found)) found else emptyList()
+                kind = if (bursts.isNotEmpty() && (laid == null || laid.best == LongShot.Kind.LIGHTS && Fireworks.sure(found))) LongShot.Kind.BURST else laid?.best
             } }
             clip = open
             if (kind == null) {
@@ -244,8 +247,10 @@ internal fun LongRoute(
                             t.add(i, b.pixels)
                             state = "Ich rechne es in voller Größe, ${percent((i + 1) / c.count)}"
                         } else {
-                            val parts = if (k == LongShot.Kind.BURST) bursts.take(1) else bursts
+                            val parts = if (k == LongShot.Kind.BURST) bursts.take(1) else bursts.sortedBy { it.from }
+                            state = "Ich lege die Funken übereinander …"
                             val sky = Fireworks.still(parts.map { p -> mutableListOf<RgbImage>().also { l -> c.span(p.from, p.to, SKY) { b -> job.ensureActive(); l += b } } }) { job.ensureActive() }
+                            sky.preview(k).bitmap().let { job.ensureActive(); shown = it }
                             var i = 0
                             for (p in parts) c.span(p.from, p.to, FULL) { b ->
                                 job.ensureActive()
@@ -267,7 +272,7 @@ internal fun LongRoute(
     if (from == null) LongStart(::start, ::choose, onBack)
     else LongScreen(
         shown, kind, state, onRetry = { again++; Unit }.takeIf { state == null && kind != null && made[kind] == null && clip != null }, onKind = { kind = it },
-        kinds = LongShot.Kind.entries.filter { k -> if (k.fire) bursts.size > if (k == LongShot.Kind.SHOW) 1 else 0 else shot != null }.sortedBy { !it.fire },
+        kinds = LongShot.Kind.entries.filter { k -> if (k.fire) bursts.size > if (k == LongShot.Kind.SHOW) 1 else 0 else shot != null }.sortedBy { it.fire != (shot == null || Fireworks.sure(bursts)) },
         onSave = {
             val k = kind
             val b = made[k]

@@ -51,8 +51,20 @@ class LookTest {
             val img = scene(dim)
             val d = distance(img.pixels, develop(Look.AUTO, img))
             // 0.02 sieht man gerade so. An 117 echten Fotos lagen altes und neues Auto im Mittel bei 0.045
-            assertTrue(d > 0.04f, "Helligkeit $dim: $d")
+            // Ganz dunkle, glatte Flächen bleiben mit Absicht dunkel, siehe [void]
+            assertTrue(d > if (dim < 0.5f) 0.025f else 0.04f, "Helligkeit $dim: $d")
         }
+    }
+
+    @Test
+    fun `leerer Nachthimmel bleibt schwarz und die Stadt darunter wird heller`() {
+        val dice = kotlin.random.Random(5)
+        // Oben glatter Himmel, darunter dunkle Häuser mit Struktur
+        val night = RgbImage(w, h, IntArray(w * h) { i -> (if (i / w < 130) 12 + i % 2 else 50 + dice.nextInt(40)).let { 255 shl 24 or (it shl 16) or (it shl 8) or it } })
+        val px = develop(Look.AUTO, night)
+        fun light(p: IntArray, y: IntRange) = y.sumOf { r -> (20 until w - 20).sumOf { p[r * w + it] shr 8 and 255 } } / (y.count() * (w - 40f))
+        assertTrue(light(px, 40..90) < 16, "Himmel ${light(px, 40..90)}")
+        assertTrue(light(px, 150..185) > 1.15f * light(night.pixels, 150..185), "Stadt ${light(px, 150..185)}")
     }
 
     /** Einfarbige Flächen untereinander, je ein Drittel. */

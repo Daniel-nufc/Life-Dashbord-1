@@ -33,8 +33,8 @@ data class Detection(val motif: Motif, val score: Float, val box: Frame, val nam
 /** Modelldateien als direkter Puffer (auf dem Handy eingeblendet statt kopiert) – Namen wie im Ordner assets. */
 class ModelFiles(internal val read: (String) -> ByteBuffer)
 
-/** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. */
-internal class Impression(val taste: Float, internal val view: FloatArray) {
+/** Was das Geschmacks-Netz in einem Ausschnitt sieht: [taste] = Note, dazu der Eindruck als 512 Zahlen. [sparks]: Das ist ein Feuerwerk. */
+internal class Impression(val taste: Float, internal val view: FloatArray, val sparks: Boolean = false) {
     private val length = sqrt(view.fold(0f) { a, v -> a + v * v })
 
     /** Wie ähnlich zwei Ausschnitte wirken, 1 = gleich; zwei beliebige Fotos liegen um 0,6. */
@@ -91,6 +91,9 @@ class Models(private val files: ModelFiles, private val threads: Int = 4) : Auto
     private val positions = floats(files.read("beauty_pos.bin"))
     /** Für jeden Wert aus taste.onnx ein Gewicht, zuletzt der Versatz. */
     private val likes = floats(files.read("taste.bin"))
+
+    /** Woran taste.onnx ein Feuerwerk erkennt: zuerst dessen Vektor, dann 19 zum Vergleich, von der Laterne bis zur Spinne. Die Suche nach Dingen hält Raketen sonst für Spinnen und Brunnen. */
+    private val sparks = floats(files.read("sparks.bin"))
     /** Wie taste.onnx, aber weiter geübt an 8600 neuen Fotos: Wo ist das Motiv ganz, wo angeschnitten, was ist nur ein Stück vom Bild? */
     private val viewer = env.createSession(files.read("eye.onnx"), single)
 
@@ -482,7 +485,9 @@ class Models(private val files: ModelFiles, private val threads: Int = 4) : Auto
         val out = look(taster, img, frame)
         var sum = likes[out.size]
         for (i in out.indices) sum += likes[i] * out[i]
-        return Impression(sum, out)
+        val near = FloatArray(sparks.size / out.size) { k -> var t = 0f; for (i in out.indices) t += sparks[k * out.size + i] * out[i]; t }
+        val length = sqrt(out.fold(0f) { a, v -> a + v * v })
+        return Impression(sum, out, near[0] - near.drop(1).max() > SPARKS * length)
     }
 
     /**
@@ -551,6 +556,9 @@ class Models(private val files: ModelFiles, private val threads: Int = 4) : Auto
 
         /** So viele Zeichen kennt read.onnx, dazu „kein Zeichen“ und Leerzeichen. */
         private const val CHARACTERS = 838
+
+        /** So viel deutlicher als alles andere muss es nach Feuerwerk aussehen. An 35 Ausschnitten mit Feuerwerk und rund 190 anderen: 31 erkannt, kein Fehlalarm. */
+        private const val SPARKS = 0.018f
 
         /** Echte Schrift liegt meist über 0,77, Zäune und Fenster unter 0,7. */
         private const val LEGIBLE = 0.7f

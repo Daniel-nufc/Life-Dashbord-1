@@ -1655,7 +1655,7 @@ class ScreenshotTest {
                 val b = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)
                 val c = android.graphics.Canvas(b)
                 val dx = 4 * kotlin.math.sin(i * 0.8f)
-                if (bad) c.drawColor(if (i % 2 == 0) Color.YELLOW else Color.CYAN)
+                if (bad) c.drawColor(if (i % 2 == 0) Color.RED else Color.BLUE)
                 else c.drawBitmap(photo, null, android.graphics.RectF(-20 + dx, -20f, 320 + dx, 420f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 c.drawCircle(14f * i + dx, 250f, 7f, android.graphics.Paint().apply { color = Color.WHITE })
                 step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
@@ -1699,6 +1699,7 @@ class ScreenshotTest {
     @Test
     fun feuerwerk() {
         // Dunkler Himmel, zwei Raketen, dazwischen nichts: ausrichten geht da nicht
+        var broken = true
         val clip = object : Clip {
             override val count = 40
             override val fps = 12
@@ -1715,6 +1716,7 @@ class ScreenshotTest {
                 }
                 step(i.toFloat(), app.blickwinkel.composer.RgbImage(300, 400, IntArray(300 * 400).also { b.getPixels(it, 0, 300, 0, 0, 300, 400) }))
             }
+            override fun span(from: Int, to: Int, side: Int, step: (app.blickwinkel.composer.RgbImage) -> Unit) = if (broken) error("kaputt") else super.span(from, to, side, step)
             override fun close() {}
         }
         val said = mutableListOf<String>()
@@ -1722,6 +1724,15 @@ class ScreenshotTest {
         var kept: Bitmap? = null
         rule.setContent { BlickwinkelTheme { LongRoute({ _, _ -> clip }, { _, b -> kept = b; android.net.Uri.parse("content://fertig") }, { _, t -> said += t }, android.net.Uri.parse("content://film"), { done += it }) {} } }
         fun ready() = rule.await(60_000) { rule.onAllNodes(hasText("Speichern und ansehen") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        // Beim ersten Mal geht es schief: Dann muss es weitergehen, nicht ewig laden
+        rule.await(60_000) { rule.onAllNodesWithText("Noch mal versuchen").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Das hat nicht geklappt.").assertExists()
+        rule.onNodeWithText("Anderes Video").assertExists()
+        shot("84d_feuerwerk_fehler")
+        assertEquals(1, said.size)
+        said.clear()
+        broken = false
+        rule.onNodeWithText("Noch mal versuchen").performClick()
         ready()
         rule.onNodeWithText("Feuerwerk").assertExists()
         // Seidig und Ohne Leute gehen hier nicht, also stehen sie auch nicht da

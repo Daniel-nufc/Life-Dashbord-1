@@ -1,5 +1,6 @@
 package app.blickwinkel.composer
 
+import java.util.stream.Collectors
 import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.exp
@@ -28,16 +29,24 @@ object Fireworks {
     private const val LEAST = 0.002f
     private const val DARK = 0.35f
 
+    /** Auch bunt darf es im Ganzen nicht leuchten; gemessen am stärksten Farbkanal. */
+    private const val VIVID = 0.5f
+
+    /** So viele Stücke werden höchstens miteinander verglichen. */
+    private const val TRIES = 24
+
     /** So viel Dunkles mit Umriss gegen Helles darf es höchstens sein, siehe [shapes]. */
     private const val SHAPES = 0.88f
 
     /** So klein wird gesucht. */
     private const val SIDE = 320
 
-    /** [small]: Bilder in der Reihenfolge des Videos, [fps] davon je Sekunde. Das schönste Stück zuerst; leer = da leuchtet nichts auf. */
-    fun find(small: List<RgbImage>, fps: Float): List<Burst> {
-        if (small.size < 4) return emptyList()
-        val all = small.map { light(it, SIDE) }
+    /** [small]: Bilder in der Reihenfolge des Videos, [fps] davon je Sekunde. Das schönste Stück zuerst; leer = da leuchtet nichts auf.
+     * [laid]: dieselben Bilder ausgerichtet, falls das ging. Sonst zöge bei wandernder Hand jede Laterne eine Linie wie ein Funke. */
+    fun find(small: List<RgbImage>, fps: Float, laid: LongShot? = null): List<Burst> {
+        if (small.size < 4 || vivid(small) > VIVID) return emptyList()
+        val all = (laid?.aligned() ?: small).map { light(it, SIDE) }
+        val safe = laid?.safe ?: Frame.FULL
         val w = all[0].w
         val h = all[0].h
         val some = (0 until all.size step max(1, all.size / 40)).map { all[it].v }
@@ -55,6 +64,9 @@ object Fireworks {
         val lamps = spread(usual, w, h, 2)
         val haze = LongShot.Companion.Gray(w, h, usual).blurred(5f).v
 
+        // Am Rand fehlt durch das Ausrichten mal etwas, dort flackert es nur deshalb
+        val inside = BooleanArray(w * h) { (it % w + 0.5f) / w in safe.left..safe.right && (it / w + 0.5f) / h in safe.top..safe.bottom }
+
         class Piece(val burst: Burst, val sparks: BooleanArray, val count: Int)
         val pieces = SPANS.flatMap { s ->
             val n = (s * fps).roundToInt().coerceIn(3, all.size)
@@ -63,7 +75,7 @@ object Fireworks {
             val top = FloatArray(w * h)
             for (k in from until from + n) all[k].v.let { v -> for (i in top.indices) if (v[i] > top[i]) top[i] = v[i] }
             val wide = LongShot.Companion.Gray(w, h, top).blurred(5f).v
-            val sparks = BooleanArray(w * h) { top[it] - wide[it] > 0.07f && top[it] - lamps[it] > 0.08f }
+            val sparks = BooleanArray(w * h) { top[it] - wide[it] > 0.07f && top[it] - lamps[it] > 0.08f && inside[it] }
             val count = sparks.count { it }
             // Zugelaufen: breite helle Flecken statt Linien. Und Rauch, der nur den Himmel aufhellt
             var blob = 0
@@ -73,16 +85,17 @@ object Fireworks {
                 smoke += wide[i] - haze[i]
             }
             Piece(Burst(from, from + n - 1, (count - 1.5f * blob - 0.12f * max(0f, smoke)) / (w * h)), sparks, count)
-        }.toList().filter { it.count >= LEAST * w * h }.sortedByDescending { it.burst.worth }
+        }.collect(Collectors.toList()).filter { it.count >= LEAST * w * h }.sortedByDescending { it.burst.worth }
         if (pieces.isEmpty() || shapes(pieces[0].burst.let { all.subList(it.from, it.to + 1) }) > SHAPES) return emptyList()
 
         val out = mutableListOf(pieces[0])
         val ground = marks(pieces[0].burst.let { all.subList(it.from, it.to + 1) })
+        var tries = 0
         for (p in pieces) {
             if (p.burst.worth < max(SURE, 0.25f * pieces[0].burst.worth) || out.size == MOST) break
             // Noch eins nur, wenn es woanders knallt, sonst läuft es doch wieder zu
             if (out.all { o -> (p.burst.from > o.burst.to || p.burst.to < o.burst.from) && p.sparks.indices.count { p.sparks[it] && o.sparks[it] } < 0.2f * min(p.count, o.count) } &&
-                same(ground, marks(p.burst.let { all.subList(it.from, it.to + 1) }))) out += p
+                tries++ < TRIES && same(ground, marks(p.burst.let { all.subList(it.from, it.to + 1) }))) out += p
         }
         return out.map { it.burst }
     }
@@ -102,8 +115,19 @@ object Fireworks {
         return (dark / bright).toFloat()
     }
 
+    /** Wie kräftig es im Ganzen leuchtet, 0 bis 1, im üblichen Bild. */
+    private fun vivid(small: List<RgbImage>) = (0 until small.size step max(1, small.size / 9)).map { k ->
+        val px = small[k].pixels
+        var sum = 0L
+        for (i in px.indices step 7) sum += max(px[i] shr 16 and 255, max(px[i] shr 8 and 255, px[i] and 255))
+        sum / ((px.size + 6) / 7 * 255f)
+    }.sorted().let { it[it.size / 2] }
+
     /** Ob das wirklich Feuerwerk ist und nicht bloß irgendwo etwas blinkt. */
     fun sure(found: List<Burst>) = found.isNotEmpty() && found[0].worth >= SURE
+
+    /** Ob man es wenigstens anbieten sollte. */
+    fun maybe(found: List<Burst>) = found.isNotEmpty() && found[0].worth >= SURE / 2
 
     /** Was im unteren Drittel die ganze Zeit leuchtet: Fenster, Laternen, Lichter am Ufer. */
     private fun marks(part: List<LongShot.Companion.Gray>): FloatArray {
@@ -135,7 +159,12 @@ object Fireworks {
         val all = parts.flatten()
         // Ist genug Festes mit drauf, Häuser oder Lichter am Ufer, hält das am besten
         LongShot.of(all, onStep)?.takeIf { it.good.size >= 0.95f * all.size }?.let { return it }
-        return LongShot.laid(all, parts.flatMap { shake(it) })
+        // Sonst jedes Stück für sich; stehen unten Lichter, rücken die Stücke danach noch zueinander
+        val low = parts.map { p -> p.map { light(it, SIDE) }.let { g -> marks(g).let { LongShot.Companion.Gray(g[0].w, it.size / g[0].w, it) } } }
+        return LongShot.laid(all, parts.flatMapIndexed { k, p ->
+            val (dx, dy) = if (k == 0) 0f to 0f else step(low[0], low[k])
+            shake(p).map { Drift(x = it.x + dx / low[0].w, y = it.y + dy / low[0].w) }
+        })
     }
 
     /** Das Zittern je Bild. Was gleichmäßig wandert, bleibt: Das sind fallende Funken oder ein ruhiger Schwenk. */

@@ -33,7 +33,7 @@ Rahmen lässt sich auch selbst ziehen. **Alles läuft auf dem Handy, die App hat
 | Bibliothek (Kontaktbogen, Import, Bearbeitungen merken) | `app/…/Library.kt`, `LibraryScreen.kt` |
 | Doppelbelichtung | `composer/…/DoubleExposure.kt`, `app/…/DoubleScreen.kt` |
 | Goldenes Licht: Sonnenstand und Seite dazu | `composer/…/Sun.kt`, `app/…/LightScreen.kt` |
-| Langzeit aus einem Video | `composer/…/LongShot.kt`, `app/…/Clip.kt`, `LongScreen.kt` |
+| Langzeit aus einem Video | `composer/…/LongShot.kt`, Feuerwerk: `Fireworks.kt`; `app/…/Clip.kt`, `LongScreen.kt` |
 | Speichern und Teilen, das zu Ende läuft und nichts doppelt ablegt | `app/…/Errands.kt` (`Errands`, `Delivery`), `Library.isSaved` |
 | Beste Momente: Einzelbilder aus einem Video | `composer/…/Moments.kt`, `app/…/Moments.kt`, `Clip.kt` (`VideoScan`) |
 | Ausflüge: Tage mit vielen Fotos, daraus die besten verschiedenen | `composer/…/Outing.kt`, `app/…/Outings.kt`, `OutingsScreen.kt` |
@@ -335,6 +335,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `depth.onnx` | Depth Anything V2 **Small** (nur diese Größe ist Apache 2.0), huggingface.co/onnx-community/depth-anything-v2-small; nur MatMul auf 8 Bit (`quantize_dynamic`, QUInt8), denn `ConvInteger` kann die Laufzeit 1.22 nicht | Apache 2.0 |
 | `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
 | `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
+| `sparks.bin` | 20 Vektoren aus dem Textteil von TinyCLIP-ViT-8M-16-Text-3M (Microsoft): Woran `taste.onnx` ein Feuerwerk erkennt, siehe 5.9 | MIT |
 | `eye.onnx` | „das Auge“: wie `taste.onnx`, von uns weiter gelernt, mit eingebautem Vergleich gegen 10.311 benotete Muster (14,8 MB), siehe 4.5 | MIT (TinyCLIP), Muster eigen |
 | `fit.onnx` | wie `place.onnx`, weiter gelernt für den Feinschliff, siehe 4.2 | eigen |
 | `place.onnx` | kleine Netze (zusammen 0,6 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
@@ -755,8 +756,20 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - Verworfen: ein flaches Auge aus einem Winkel (Daniel: soll modern und echt aussehen, nicht nach KI), Kugel vor Sonnenuntergang (sah aus wie ein Stockfoto), Gelb auf Schwarz (Daniel: nicht nur irgendwie gelb), Blau mit Gelb (erinnert an IKEA), Orange mit Weiß (erinnert an einen Pokéball).
 - **Suche, geprüft, nichts geändert:** Braucht die Fassung „Näher“ auch die Schärfeprüfung aus 5.7? 107 Ausschnitte aus gewöhnlichen Szenen: Keiner zoomt in Unscharfes, die drei niedrigsten Werte (0,43 bis 0,49) sind fast ganze Fotos, die überall weich sind. „Beste Momente“ benutzt die Prüfung schon über `finds`.
 
+### 5.9: Feuerwerk (Silvester 2026)
+- **Kamera → Werkzeuge → „Langzeit“ kann Feuerwerk.** Aus einem Video von zehn Sekunden sucht `Fireworks.find` das Stück (0,5 bis 1,5 Sekunden), in dem die Funken die schönsten Linien ziehen, und legt nur das übereinander. „Mehrere Raketen“ nimmt bis zu drei Stücke, wenn sie an verschiedenen Stellen am Himmel sind. Breite weiße Flecken und Rauch zählen dagegen.
+- **Ohne Stativ und ohne Haus im Bild:** Am schwarzen Himmel ist nichts Festes, woran sich die Bilder ausrichten ließen. Dann wird das Zittern der Hand an den Funken selbst geschätzt (`shake`): Was gleichmäßig wandert, sind fallende Funken und bleibt, was zuckt, ist die Hand und geht raus.
+- **Gemessen an 16 Ausschnitten aus echten Feuerwerk-Videos** (archive.org, frei lizenziert, nicht im Repo): Die alte „Langzeit“ lehnte 11 davon ganz ab, jetzt gibt es 16 von 16 Mal ein Bild. Künstlich zugefügtes Zittern: Der Fehler sinkt auf rund die Hälfte (23,0 → 12,9, 14,4 → 7,6, 30,7 → 23,6, 10,8 → 5,9, 19,4 → 7,9).
+- **Gegenprobe an 20 Nachtvideos ohne Feuerwerk:** Zuerst kam bei 13 trotzdem „Feuerwerk“ zuerst. Mit `shapes` (dunkle Umrisse sprechen für Straße und Häuser) und dem Suchen auf ausgerichteten Bildern sind es 7: Autofahrten durch die Scheibe, wo vorher gar kein Bild ging, und zwei Reels mit Leuchtreklame und Schnitten. „Lichtspuren“ steht dann daneben.
+- **Verworfen:** Hochpass je Farbe (Rot wurde Türkis), den Dunst dämpfen (graue Flecken).
+- **Schwach:** schnelle Schwenks mitten im Stück, Fontänen am Boden mit Leuten daneben.
+- **„Auto“ lässt den Nachthimmel schwarz** (`void` in `Look.kt`): Leeres, glattes Schwarz wurde beim Aufhellen grau (Helligkeit 13 → 38 von 255, jetzt 20). Aufgehellt wird weiter, was heller ist als der Himmel, also die Stadt darunter. Ein erster Versuch nahm das Aufhellen im ganzen Bild zurück; das machte dunkle Städte schlechter und flog raus.
+- **Feuerwerk heißt jetzt Feuerwerk:** In 7 neuen Szenen mit Feuerwerk (PD12M) saßen die Ausschnitte, aber die Namen waren „Spinne“, „Brunnen“, „Laterne“ oder fehlten. Neue Wörter für OWL-ViT halfen nur halb. Jetzt vergleicht `taste.onnx` den fertigen Ausschnitt mit `sparks.bin` (ein Vektor für Feuerwerk, 19 zum Vergleich, aus dem Textteil von TinyCLIP): 31 von 35 Ausschnitten erkannt, kein Fehlalarm bei rund 190 anderen. Die Ausschnitte selbst ändern sich nicht.
+- **Gegengeprüft** von einem zweiten Agenten, zehn Funde, alle behoben oder bewusst gelassen: endloser Ladekreis nach einem Fehler, wandernde Laternen als „Funken“, Videos mit fehlenden Bildern.
+- **Nicht auf dem Handy geprüft:** Feuerwerk-Videos vom S25 und wie lange es dort rechnet.
+
 ## Stand
-Version 5.8: neues App-Symbol (Glaskugel), sonst wie 5.7. Alle 548 Tests grün.
+Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
 Version 5.6: weicher Hintergrund bei Porträts, siehe oben. Alle 536 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Unschärfe braucht und wie die Haarkanten bei echten Selfies aussehen.
 Version 5.5: Auto-Zoom gegengeprüft, Gesichter im Dunkeln, siehe oben. Alle 527 Tests grün. Die Posen benutzt Daniel schon auf dem Handy, der Auto-Zoom ist dort noch nicht bestätigt.

@@ -18,18 +18,24 @@ class FireworksTest {
     private class Rocket(val at: Int, val x: Float, val y: Float, val rays: Int = 24)
 
     /** Nachthimmel mit Raketen; die Hand zittert um [shake] Punkte. [flash]: Bilder, in denen alles weiß ist. */
-    private fun film(count: Int, rockets: List<Rocket>, shake: Float = 0f, flash: IntRange = IntRange.EMPTY, lamps: Boolean = false): List<RgbImage> {
+    private fun film(count: Int, rockets: List<Rocket>, shake: Float = 0f, flash: IntRange = IntRange.EMPTY, lamps: Boolean = false, wander: Float = 0f): List<RgbImage> {
         val hand = Random(3)
+        // Unregelmäßig wie echte Häuser, sonst passt es auch um ein Fenster verschoben
+        val town = LongShot.Companion.Gray(w + 40, h - 110, Random(8).let { r -> val block = FloatArray(60 * 40) { 10f + r.nextInt(30) }; FloatArray((w + 40) * (h - 110)) { i -> block[i / (w + 40) / 8 * 60 + i % (w + 40) / 11] } })
+        val posts = Random(9).let { r -> List(16) { 20f * it + 14 * r.nextFloat() to 195f + 30 * r.nextFloat() } }
         return (0 until count).map { n ->
-            val dx = shake * (2 * hand.nextFloat() - 1)
-            val dy = shake * (2 * hand.nextFloat() - 1)
+            val dx = shake * (2 * hand.nextFloat() - 1) + wander * sin(n * 0.25f)
+            val dy = shake * (2 * hand.nextFloat() - 1) + wander * sin(n * 0.37f)
             val v = FloatArray(w * h) { 8f }
             fun dot(x: Float, y: Float, light: Float) {
                 for (b in (y - 3).toInt()..(y + 4).toInt()) for (a in (x - 3).toInt()..(x + 4).toInt()) {
                     if (a in 0 until w && b in 0 until h) v[b * w + a] = max(v[b * w + a], light * (1 - hypot(a - x, b - y) / 2.4f))
                 }
             }
-            if (lamps) for (k in 0 until 40) dot(8f * k + dx, 210f + 9 * sin(k * 1.7f) + dy, 210f)
+            if (lamps && wander > 0f) for ((x, y) in posts) dot(x + dx, y + dy, 210f)
+            else if (lamps) for (k in 0 until 40) dot(8f * k + dx, 210f + 9 * sin(k * 1.7f) + dy, 210f)
+            // Häuser mit Fassade, woran sich die Bilder ausrichten lassen
+            if (wander > 0f) for (y in 150 until h) for (x in 0 until w) v[y * w + x] = max(v[y * w + x], town.at(x + 20 - dx, y - 130 - dy))
             for (r in rockets) if (n - r.at in 0..13) for (k in 0 until r.rays) {
                 val d = 4.5f * (n - r.at)
                 // Jeder Funke zieht schon im einzelnen Bild einen kurzen Strich
@@ -57,6 +63,17 @@ class FireworksTest {
         val day = List(20) { n -> RgbImage(w, h, IntArray(w * h) { i -> (if ((i % w + 7 * n) % 40 < 3) 255 else 150).let { 255 shl 24 or (it shl 16) or (it shl 8) or it } }) }
         assertEquals(emptyList(), Fireworks.find(day, 12f))
         assertEquals(emptyList(), Fireworks.find(film(3, listOf(Rocket(0, 100f, 100f))), 12f), "zu kurz")
+    }
+
+    @Test
+    fun `wandert die Hand, werden Laternen nicht zu Funken`() {
+        val film = film(40, emptyList(), lamps = true, wander = 8f)
+        assertTrue(Fireworks.sure(Fireworks.find(film, 12f)), "ohne Ausrichten sieht es so aus")
+        val laid = LongShot.of(film)!!
+        assertTrue(!Fireworks.sure(Fireworks.find(film, 12f, laid)))
+        // Eine echte Rakete darüber wird trotzdem gefunden
+        val real = film(40, listOf(Rocket(12, 160f, 90f)), lamps = true, wander = 8f)
+        assertTrue(Fireworks.sure(Fireworks.find(real, 12f, LongShot.of(real))))
     }
 
     @Test

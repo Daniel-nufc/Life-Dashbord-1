@@ -336,10 +336,12 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         val marks = models.beauty(img, finalists.map { format.crop(it.frame) })
         val best = finalists.mapIndexed { i, c ->
             val beauty = marks[i]
+            // Vor einem Feuerwerk darf jemand stehen, sonst ist es selbst das Motiv
+            val sparks = c.impression!!.sparks && c.subject?.motif != Motif.PERSON
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
-                c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
+                if (sparks) Motif.LIGHT else c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), if (sparks) "Feuerwerk" else c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
             ) to c.subject
         }.filter { good(it.first) }.sortedByDescending { liked(it.first) }.let { preferLife(it, ::liked) }
 

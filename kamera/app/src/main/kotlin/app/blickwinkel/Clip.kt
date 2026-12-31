@@ -92,7 +92,8 @@ class VideoClip(context: Context, uri: Uri, fluent: Boolean = false) : Clip {
     }
 
     override fun span(from: Int, to: Int, side: Int, step: (RgbImage) -> Unit) =
-        read((picked[from]..picked[to] step (fps * every / 30f).roundToInt().coerceAtLeast(1)).toList(), side) { _, b -> step(b) }
+        // Fehlt gleich das erste, gibt es noch keins davor, das einspringen könnte
+        read((picked[from]..picked[to] step (fps * every / 30f).roundToInt().coerceAtLeast(1)).mapIndexed { k, i -> if (k == 0) holes[i] ?: i else i }, side) { _, b -> step(b) }
 
     /** Holt die Bilder [picked] der Reihe nach; [step] bekommt, das wievielte es ist. */
     private fun read(picked: List<Int>, side: Int, step: (Int, RgbImage) -> Unit) {
