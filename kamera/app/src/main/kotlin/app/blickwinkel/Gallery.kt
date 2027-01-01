@@ -45,11 +45,12 @@ data class Album(val name: String, val count: Int, val size: Long)
 
 enum class Pile(val title: String) { PHOTOS("Fotos"), SCREENSHOTS("Screenshots"), VIDEOS("Videos") }
 
-enum class Order(val title: String, val hint: String) {
-    BIG("Größte zuerst", "Macht am schnellsten Platz"),
-    RANDOM("Gemischt", "Jedes Mal neu durcheinander"),
-    NEW("Neueste zuerst", "Von heute nach früher"),
-    OLD("Älteste zuerst", "Von früher nach heute"),
+/** [short]: für den Knopf, drei davon stehen nebeneinander. */
+enum class Order(val title: String, val short: String, val hint: String) {
+    BIG("Größte zuerst", "Größte", "Macht am schnellsten Platz"),
+    RANDOM("Gemischt", "Gemischt", "Jedes Mal neu durcheinander"),
+    NEW("Neueste zuerst", "Neueste", "Von heute nach früher"),
+    OLD("Älteste zuerst", "Älteste", "Von früher nach heute"),
 }
 
 /**

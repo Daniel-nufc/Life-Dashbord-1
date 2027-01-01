@@ -68,6 +68,8 @@ android {
                 it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
                 // Ein gemeinfreies Foto (CC0, aus PD12M), damit die Tests überall laufen; -Pphoto=… nimmt ein anderes
                 it.systemProperty("photo", providers.gradleProperty("photo").getOrElse(file("src/test/probe/probe.jpg").path))
+                // Alle Bildschirm-Tests mit anderer Breite und Schriftgröße: -Pschirm=w384dp-h832dp:1.3
+                providers.gradleProperty("schirm").orNull?.let { s -> it.systemProperty("schirm", s); it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots_" + s.replace(":", "_")).get().asFile.absolutePath) }
                 it.dependsOn(copyRobolectricJars)
                 it.systemProperty("robolectric.offline", "true")
                 it.systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)

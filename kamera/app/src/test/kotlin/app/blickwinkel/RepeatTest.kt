@@ -116,6 +116,9 @@ class FakeGallery : ContentProvider() {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
 class RepeatTest {
+    @get:Rule(order = -1)
+    val screen = ScreenRule()
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -615,6 +618,7 @@ class RepeatTest {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
         File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.layoutCheck(name)
     }
 
     @Test
@@ -622,14 +626,14 @@ class RepeatTest {
         for (i in 1L..3L) add(i, turned(i * 90f), quality = 40 + 15 * i.toInt())
         open()
         wait("noch 3")
-        rule.onNodeWithText("Größte zuerst").performClick()
+        rule.onNodeWithText("Größte").performClick()
         wait("In welcher Reihenfolge?")
         val v = rule.activity.window.decorView
         rule.onNodeWithText("Neueste zuerst").performClick()
-        wait("Neueste zuerst")
+        wait("Neueste")
         wait("12. Oktober 2025")
         again()
-        wait("Neueste zuerst")
+        wait("Neueste")
         assertEquals(Order.NEW, Gallery.order(rule.activity))
         val all = (1..60).map { Media(Uri.parse("content://m/$it"), "$it", if (it % 2 == 0) PhotoStore.FOLDER else "DCIM/", it.toLong(), it.toLong(), false) }
         assertFalse(Gallery.sort(all, Order.RANDOM) == Gallery.sort(all, Order.RANDOM))

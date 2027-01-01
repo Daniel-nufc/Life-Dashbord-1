@@ -79,6 +79,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
 class ScreenshotTest {
+    @get:Rule(order = -1)
+    val screen = ScreenRule()
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -101,6 +104,7 @@ class ScreenshotTest {
         val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(android.graphics.Canvas(bmp)) }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.layoutCheck(name)
     }
 
     /** Zeigt vom Foto genau das, was die Kamera bei Zoom und Blickrichtung zeigen würde. */
@@ -1469,7 +1473,7 @@ class ScreenshotTest {
         assertEquals(Wish.DETAIL, ui.wish)
         shot("23b_wonach")
         rule.onNodeWithText("Fertig").tap()
-        rule.onNodeWithText("Details suchen").assertExists()
+        rule.onNodeWithText("Details").assertExists()
         tools.tap()
         rule.onNodeWithContentDescription("Linien").tap()
         rule.onNodeWithText("Goldene Spirale").tap()
@@ -1597,7 +1601,7 @@ class ScreenshotTest {
         var moves = 0
         var living = 0
         var short = 0
-        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1 von 3", onMoves = { moves++ }, onLiving = { living++ }, onShort = { short++ }, find = looks[1], finds = 142) }
+        rule.show { LibraryScreen(list, { looks[shots.indexOf(it)] }, picked, { picked = it }, busy, { opened = it }, {}, { done += it to picked!! }, {}, {}, {}, {}, missions = "1/3", onMoves = { moves++ }, onLiving = { living++ }, onShort = { short++ }, find = looks[1], finds = 142) }
         shot("22_bibliothek")
         fun video(way: String) { rule.onNodeWithText("Aus Videos").performClick(); rule.onNodeWithText(way).performClick() }
         rule.onNodeWithText("Aus Videos").performClick()
@@ -1997,7 +2001,7 @@ class ScreenshotTest {
         rule.show {
             val d = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
-                LibraryScreen(List(2) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1 von 3")
+                LibraryScreen(List(2) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { null }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1/3")
             }
         }
         for (word in listOf("Ausflüge", "Aus Videos", "Aufträge")) {
@@ -2013,6 +2017,16 @@ class ScreenshotTest {
     fun wegeSindGanzZuLesen() {
         waysFit(1.5f)
         shot("93_wege_384")
+    }
+
+    /** Der Fund kommt auf dem Handy in voller Größe herein: Die Kachel darf davon nicht länger werden. */
+    @Test
+    fun kachelnBleibenFlach() {
+        val big = Bitmap.createScaledBitmap(photo, 900, 1600, true)
+        rule.show { LibraryScreen(List(2) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { big }, null, {}, null, {}, {}, {}, {}, {}, {}, {}, missions = "1/3", find = big, finds = 214) }
+        shot("93_wege_fund")
+        val tile = rule.onNodeWithText("214 Funde").fetchSemanticsNode().boundsInRoot
+        assertTrue("$tile", tile.height < 130 * 3)
     }
 
     @Test

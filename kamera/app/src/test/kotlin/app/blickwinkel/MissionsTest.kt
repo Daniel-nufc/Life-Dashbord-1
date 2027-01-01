@@ -265,6 +265,6 @@ class MissionsTest {
     fun `die Zeile unter Fotos`() {
         val all = listOf("hund", "turm", "uhr").map { Mission.byId(it)!! }
         fun text(n: Int) = missionText(MissionWeek(1, all, all.take(n).associate { it.id to Tick(null) }, n))
-        assertEquals(listOf("3 offen", "1 von 3", "2 von 3", "3 von 3"), (0..3).map(::text))
+        assertEquals(listOf("3 offen", "1/3", "2/3", "3/3"), (0..3).map(::text))
     }
 }

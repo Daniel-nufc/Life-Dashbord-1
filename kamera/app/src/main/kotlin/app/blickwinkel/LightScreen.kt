@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -131,7 +131,7 @@ private fun dayName(today: LocalDate, i: Int) = when (i) {
 @Composable
 private fun Span(s: LightSpan, city: City, noon: Instant, top: Double) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), Arrangement.spacedBy(12.dp)) {
     Box(Modifier.padding(top = 4.dp).size(10.dp).background(colorOf(s.light), FrameCorner))
-    Text("${clock(s.from, city.zone)}–${clock(s.to, city.zone)}", Modifier.width(92.dp), style = Label)
+    Text("${clock(s.from, city.zone)}–${clock(s.to, city.zone)}", Modifier.widthIn(min = 92.dp), style = Label, maxLines = 1, softWrap = false)
     Column(Modifier.weight(1f)) {
         Text(
             when (s.light) {

@@ -107,7 +107,7 @@ fun PosesScreen(
                 ) {
                     image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     if (t.id in done) Icon(Icons.Rounded.Check, null, tint = Green, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).background(Ink.copy(alpha = 0.62f), Corner).padding(3.dp).size(16.dp))
-                    if (!t.own) Text(t.title, Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.62f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!t.own) Text(t.title, Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.62f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (group == null) {

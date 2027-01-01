@@ -49,6 +49,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
 class PoseTest {
+    @get:Rule(order = -1)
+    val screen = ScreenRule()
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -70,6 +73,7 @@ class PoseTest {
         val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(android.graphics.Canvas(bmp)) }
         File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.layoutCheck(name)
     }
 
     @Test

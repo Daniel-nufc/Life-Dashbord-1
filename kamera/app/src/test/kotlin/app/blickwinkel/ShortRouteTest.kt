@@ -47,6 +47,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
 class ShortRouteTest {
+    @get:Rule(order = -1)
+    val screen = ScreenRule()
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -58,6 +61,7 @@ class ShortRouteTest {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(Canvas(b)) }
         File(System.getProperty("screenshots.dir")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.layoutCheck(name)
     }
 
     /** Ein Schwenk über das Testfoto, leicht aus der Hand. [part]: wo im Foto. */

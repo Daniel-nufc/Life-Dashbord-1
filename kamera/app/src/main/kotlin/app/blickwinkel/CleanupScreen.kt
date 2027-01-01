@@ -214,8 +214,8 @@ private fun ColumnScope.SortBody(
             return Waiting(ui, actions)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alle Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
-            WordButton(Icons.Rounded.SwapVert, ui.order.title, modifier = Modifier.weight(1f, fill = false), menu = true, onClick = onOrder)
+            if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
+            WordButton(Icons.Rounded.SwapVert, ui.order.short, modifier = Modifier.weight(1f, fill = false), menu = true, onClick = onOrder)
             // Wischen ist gründlich, das Raster schnell
             if (!ui.grid) WordButton(Icons.Rounded.GridView, "Raster") { actions.grid(true) } else WordButton(Icons.Rounded.Swipe, "Wischen") { actions.grid(false) }
         }

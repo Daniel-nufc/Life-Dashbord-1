@@ -38,6 +38,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w360dp-h780dp-xxhdpi")
 class CleanupTest {
+    @get:Rule(order = -1)
+    val screen = ScreenRule()
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -118,11 +121,11 @@ class CleanupTest {
         rule.onNodeWithContentDescription("Wischkarte").assertExists()
         ui = ui.copy(access = Gallery.Access.ALL, copies = 4)
         shot("44_kopien")
-        rule.onNodeWithText("Größte zuerst").performClick()
+        rule.onNodeWithText("Größte").performClick()
         shot("45_reihenfolge")
         rule.onNodeWithText("Gemischt").performClick()
         assertEquals(Order.RANDOM, order)
-        rule.onNodeWithText("Alle Alben").performClick()
+        rule.onNodeWithText("Alben").performClick()
         rule.onNodeWithText("WhatsApp Images").performClick()
         assertEquals("WhatsApp Images", picked)
     }
@@ -133,6 +136,7 @@ class CleanupTest {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.layoutCheck(name)
     }
 
     @Test

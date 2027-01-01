@@ -99,8 +99,10 @@ private fun FlatWay(title: String, text: String?, mark: DrawScope.() -> Unit, mo
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Canvas(Modifier.size(22.dp), mark)
-    Text(title, style = Label, fontSize = 16.sp, maxLines = 1)
-    if (text != null) Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+    Tight(1.2f) {
+        Text(title, style = Label, fontSize = 16.sp, maxLines = 1)
+        if (text != null) Text(text, Modifier.weight(1f), style = Small, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+    }
 }
 
 /** Was sich hier entdecken lässt: groß, was am häufigsten zu einem Beitrag führt. */
@@ -110,7 +112,8 @@ private fun Ways(find: Bitmap?, finds: Int, missions: String, onTreasures: () ->
         // Mit Funden zeigt die Kachel gleich den von heute, sonst das Zeichen der App, denn genau das passiert dort
         if (find == null) Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
         else Row(Modifier.weight(1f).fillMaxHeight().clip(Corner).background(Panel).clickable(role = Role.Button, onClick = onTreasures), verticalAlignment = Alignment.CenterVertically) {
-            Image(find.asImageBitmap(), null, Modifier.width(66.dp).fillMaxHeight(), contentScale = ContentScale.Crop)
+            // Das Bild füllt nur, was da ist: Zählte es mit, wäre die Kachel so hoch, wie das Foto Bildpunkte hat
+            Box(Modifier.width(66.dp).fillMaxHeight()) { Image(find.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
             Column(Modifier.padding(10.dp)) {
                 Text("Schätze", style = Label, fontSize = 16.sp)
                 Text("Dein Fund heute", Modifier.padding(top = 4.dp), style = Small, color = Yellow)

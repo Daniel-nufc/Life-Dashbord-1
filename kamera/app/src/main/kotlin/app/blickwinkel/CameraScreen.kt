@@ -512,7 +512,7 @@ fun DrawScope.searchMark(part: Float) {
 }
 
 /** Steht unter dem Knopf, damit man sieht, dass nicht nach allem gesucht wird. */
-private val Wish.short get() = when (this) { Wish.ALL -> "Suchen"; Wish.LIFE -> "Leben suchen"; Wish.DETAIL -> "Details suchen"; Wish.WIDE -> "Weite suchen" }
+private val Wish.short get() = when (this) { Wish.ALL -> "Suchen"; Wish.LIFE -> "Leben"; Wish.DETAIL -> "Details"; Wish.WIDE -> "Weite" }
 
 fun timerText(seconds: Int) = if (seconds == 0) "Aus" else "$seconds Sekunden"
 
@@ -532,7 +532,7 @@ private fun ToolSheet(ui: CameraUi, actions: CameraActions, modifier: Modifier, 
     Row {
         val w = Modifier.weight(1f)
         BigTool(Icons.Rounded.PanoramaHorizontal, "Rundumblick", if (ui.tour == null) "Ganzer Raum" else "Läuft", ui.tour != null, w) { leave(actions.tour) }
-        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Feuerwerk, Lichter", false, w) { leave(actions.long) }
+        BigTool(Icons.Rounded.MotionPhotosOn, "Langzeit", "Feuerwerk", false, w) { leave(actions.long) }
         BigTool(Icons.AutoMirrored.Rounded.DirectionsRun, "Bewegung", "Sprung, Wurf", false, w) { leave(actions.moves) }
         BigTool(Icons.AutoMirrored.Rounded.DirectionsWalk, "Shooting", "Mit Ansage", false, w) { leave(actions.motion) }
     }
@@ -567,8 +567,11 @@ private fun BigTool(icon: ImageVector, title: String, state: String, on: Boolean
     modifier.clip(Corner).clickable(onClickLabel = title, onClick = onClick).semantics { contentDescription = title; stateDescription = state }.padding(vertical = 9.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Icon(icon, null, tint = if (on) Yellow else Paper, modifier = Modifier.size(26.dp))
-    Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(state, style = Small, color = if (on) Yellow else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Vier nebeneinander: Hier bleibt die Schrift normal groß, sonst stünde nur das halbe Wort da
+    Tight {
+        Text(title, Modifier.padding(top = 5.dp), style = Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(state, style = Small, color = if (on) Yellow else Soft, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
 }
 
 /** Was der Rundumblick bisher gefunden hat. */
