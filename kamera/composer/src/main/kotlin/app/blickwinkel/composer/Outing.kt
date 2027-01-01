@@ -1,5 +1,6 @@
 package app.blickwinkel.composer
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -53,6 +54,8 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
         internal const val GLANCED = 900
         internal const val NEARER = 200
         private const val SPARE = 10
+        /** So viele Nachbarn links und rechts können noch zur selben Serie gehören. */
+        private const val BESIDE = 3
         /** Mehr verschiedene Stellen werden nicht benotet, damit es auch bei einer Woche Urlaub schnell geht. */
         const val CLOSER = 160
         /** Verschiedene Fotos ähneln sich zu rund 0,6. Was darüber liegt, kostet. */
@@ -66,8 +69,8 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
             val sharp = FloatArray(times.size)
             val looks = year?.glance(times.size)
             var n = 0
-            val sights = times.indices.map { i ->
-                if (looks != null && i !in looks) return@map null
+            val sights = times.indices.mapTo(mutableListOf()) { i ->
+                if (looks != null && i !in looks) return@mapTo null
                 step((if (year == null) 0.3f else 0.6f) * n++ / (looks?.size ?: times.size))
                 load(i)?.let { sharp[i] = sharpness(it); Sight.of(it) }
             }
@@ -81,14 +84,31 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
             }.map { (h, w) -> Highlight(h.index, w.worth - (if (w.paper) PAPER else 0f) + if (h.twins.any { year?.loved(it) == true }) LOVED else 0f, h.twins) to w }
             // Zettel gehören in keinen Beitrag, solange es etwas anderes gibt
             val months = seen.map { year?.month(it.first.index) ?: 0 }
-            val order = choose(seen.map { it.first.worth }, { a, b -> seen[a].second.near(seen[b].second) }, MOST + SPARE, crowd = if (year == null) null else months::get)
+            val order = choose(seen.map { it.first.worth }, { a, b -> seen[a].second.near(seen[b].second) }, MOST + SPARE, crowd = if (year == null) null else months::get).let { o ->
+                // Im Jahr steht auch mal ein schwaches aus einem stillen Monat vor einem guten: Die schwachen ans Ende
+                if (year == null) o else bar(o.map { seen[it].first.worth }.sortedDescending()).let { b -> o.sortedBy { seen[it].first.worth < b } }
+            }
             val first = enough(order.map { seen[it].first.worth })
             // Alles fast gleich: Dann wenigstens die schärfsten davon zur Wahl, sonst käme kein Beitrag zustande
             if (order.size == 1) seen[order[0]].first.let { h ->
                 val more = (seen.flatMap { it.first.twins } - h.index).sortedByDescending { sharp[it] }.take(MOST - 1)
                 return Highlights(listOf(Highlight(h.index, h.worth, listOf(h.index))) + more.map { Highlight(it, 0f, listOf(it)) }, 1)
             }
-            return Highlights(inOrder(order.take(first).map { seen[it].first }) + order.drop(first).map { seen[it].first }, first)
+            val out = order.map { seen[it].first }.let { all ->
+                if (looks == null) return@let all
+                // Aus vollen Monaten wurde nur jedes soundsovielte angesehen. Liegt daneben ein schärferes oder eins mit offenen Augen?
+                for (i in all.flatMap { h -> h.index - BESIDE..h.index + BESIDE }.toSortedSet()) {
+                    if (i in times.indices && sights[i] == null && all.any { abs(it.index - i) <= BESIDE && abs(times[it.index] - times[i]) <= SLOW_MS }) load(i)?.let { sharp[i] = sharpness(it); sights[i] = Sight.of(it) }
+                }
+                val now = groups(times, sights)
+                val taken = all.mapTo(HashSet()) { it.index }
+                all.map { h ->
+                    val twins = now.first { h.index in it }.filter { it == h.index || it !in taken }
+                    taken += twins
+                    Highlight(if (year!!.loved(h.index)) h.index else twins.maxBy { sharp[it] }, h.worth, twins)
+                }
+            }
+            return Highlights(inOrder(out.take(first)) + out.drop(first), first)
         }
 
         /** Jeder Monat bekommt gleich viele Plätze; was ein ruhiger übrig lässt, teilen sich die anderen. [must] kommt zuerst dran, dann verteilt [some] den Rest. */
@@ -131,9 +151,13 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
             return out
         }
 
+        /** Darunter fällt ein Foto gegen die besten deutlich ab. */
+        private fun bar(worth: List<Float>) = worth.take(LEAST).average() - DROP
+
         /** Wie viele gleich angekreuzt sind: keine, die gegen die besten deutlich abfallen. */
         internal fun enough(worth: List<Float>): Int {
-            val bar = worth.take(LEAST).ifEmpty { return 0 }.average() - DROP
+            if (worth.isEmpty()) return 0
+            val bar = bar(worth)
             return worth.take(MOST).indexOfFirst { it < bar }.let { if (it < 0) min(MOST, worth.size) else max(it, min(LEAST, worth.size)) }
         }
 

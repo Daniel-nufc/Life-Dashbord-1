@@ -37,7 +37,8 @@ import kotlinx.coroutines.withContext
 
 /** Ein Tag oder mehrere hintereinander, an denen viel fotografiert wurde, oder ein ganzes [year]. [photos] der Reihe nach. */
 class Outing(val photos: List<Media>, val year: Int? = null) {
-    val key get() = "${photos.first().uri} ${photos.last().uri} ${photos.size}"
+    /** Beim Jahr zählen die Favoriten mit: Neue Herzen, neue Auswahl. */
+    val key by lazy { "${photos.first().uri} ${photos.last().uri} ${photos.size}" + if (year == null) "" else photos.filter { it.favorite }.map { it.uri }.hashCode() }
     /** Ein paar Bilder für die Liste, über den Ausflug verteilt. */
     val cover get() = (if (year == null) 4 else 6).let { n -> List(n) { photos[(it * 2 + 1) * photos.size / (2 * n)] }.distinct() }
 }
@@ -68,17 +69,19 @@ object Outings {
     private const val PLENTY = 30
     private const val MONTHS = 3
 
-    /**
-     * Nur echte Kamerafotos: Bilder aus Chats und Downloads haben oft eine fremde oder gar keine Aufnahmezeit.
-     * Rund um den Jahreswechsel steht das Jahr obenan, sonst stehen die Jahre hinter den Ausflügen.
-     */
+    /** Nur echte Kamerafotos: Bilder aus Chats und Downloads haben oft eine fremde oder gar keine Aufnahmezeit. */
+    private fun own(photos: List<Media>) = photos.filter { !it.video && !it.raw && it.dated && (it.folder.startsWith("DCIM") || it.own && Library.isOriginal(it.name)) }.sortedBy { it.time }
+
+    /** Nur die Ausflüge, ohne ganze Jahre. */
+    fun trips(photos: List<Media>): List<Outing> = own(photos).let { own -> outings(own.map { it.time }).map { Outing(own.slice(it)) }.reversed() }
+
+    /** Ausflüge und Jahre. Rund um den Jahreswechsel steht das Jahr obenan, sonst stehen die Jahre hinter den Ausflügen. */
     fun of(photos: List<Media>, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): List<Outing> {
-        val own = photos.filter { !it.video && !it.raw && it.dated && (it.folder.startsWith("DCIM") || it.own && Library.isOriginal(it.name)) }.sortedBy { it.time }
-        val years = own.groupBy { day(it.time, zone).year }.filter { (y, some) ->
+        val years = own(photos).groupBy { day(it.time, zone).year }.filter { (y, some) ->
             (y < today.year || y == today.year && today.monthValue == 12) && some.size >= PLENTY && some.distinctBy { day(it.time, zone).monthValue }.size >= MONTHS
         }.map { (y, some) -> Outing(some, y) }.sortedByDescending { it.year }
         val top = years.take(1).filter { it.year == fresh(today) }
-        return top + outings(own.map { it.time }).map { Outing(own.slice(it)) }.reversed() + (years - top.toSet())
+        return top + trips(photos) + (years - top.toSet())
     }
 
     /** Das Jahr, das gerade zu Ende geht oder ging, von Dezember bis Februar. */

@@ -678,17 +678,17 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
     /**
      * Ein kurzer Blick, wie gut die Aussichten für [treasure] stehen; ein Vorschaubild mit 512 Punkten genügt. Der Geschmack sieht sich neun
      * Ausschnitte an, die Schönheit die besten zwei davon. Die Note taugt vor allem für die Reihenfolge, sicher aussortieren lässt sich
-     * damit wenig: Unter [WORTH_DIGGING] steckt fast nie etwas, dann null. Auch in einem Arbeitsblatt steckt kein Schatz.
+     * damit wenig: Unter [WORTH_DIGGING] steckt fast nie etwas, dann null. Ein Zettel kommt ganz hinten dran: Vielleicht ist es doch die Tafel vor einem schönen Café.
      */
     fun glance(img: RgbImage): Float? {
-        if (models.impressions(img, listOf(Frame.FULL))[0].paper) return null
         val all = windows(img).flatMap { w -> GLANCES.map(w::part) }
         val taste = models.taste(img, all)
         // Der Geschmack ist billig. Gefällt ihm nirgends etwas, muss die langsame Gestaltungs-KI gar nicht erst hinsehen
         val top = all.indices.sortedByDescending { taste[it] }.take(2).filter { taste[it] >= BLAND }
         if (top.isEmpty()) return null
         val beauty = models.beauty(img, top.map(all::get))
-        return top.indices.maxOf { mark(beauty[it], taste[top[it]]) }.takeIf { it >= WORTH_DIGGING }
+        val worth = top.indices.maxOf { mark(beauty[it], taste[top[it]]) }
+        return if (worth < WORTH_DIGGING) null else if (models.impressions(img, listOf(Frame.FULL))[0].paper) WORTH_DIGGING else worth
     }
 
     /** Quer aufgenommene Fotos werden in drei hohen Fenstern abgesucht. */

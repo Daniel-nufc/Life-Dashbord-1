@@ -175,7 +175,7 @@ internal fun TreasuresRoute(
         liked = memory.liked
         hidden = memory.hidden
         floor = memory.floor
-        trips = withContext(Dispatchers.Default) { Outings.of(every).map { it.photos.first().time..it.photos.last().time } }
+        trips = withContext(Dispatchers.Default) { Outings.trips(every).map { it.photos.first().time..it.photos.last().time } }
         // Eigene Aufnahmen hat die App schon beim Fotografieren zugeschnitten. Gemischt, damit nicht erst hundertmal derselbe Tag kommt
         photos = all.filter { !it.own }.shuffled()
     }

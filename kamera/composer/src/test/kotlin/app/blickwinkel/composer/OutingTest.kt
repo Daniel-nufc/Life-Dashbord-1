@@ -101,8 +101,26 @@ class OutingTest {
         val c = Composer(m)
         assertTrue(c.whole(sheet).paper)
         assertTrue(!c.whole(sky).paper)
-        assertEquals(null, c.glance(sheet))
+        assertTrue((c.glance(sheet) ?: 0f) <= 0.5f, "höchstens ganz hinten")
         assertEquals(0, await { Highlights.find(c, listOf(0L, hour), { if (it == 0) sky else sheet }) }.all.first().index)
+    }
+
+    /** 1000 Fotos, immer zwei gleiche hintereinander, das zweite scharf: Angesehen wird nicht jedes, genommen trotzdem das scharfe. */
+    @Test
+    fun `auch im vollen Jahr kommt das schaerfere aus einer Serie`() = loadModels().use { m ->
+        fun scene(k: Int, sharp: Boolean) = RgbImage(96, 128, IntArray(96 * 128) { i ->
+            val x = i % 96; val y = i / 96; val s = 10 + k * 3
+            val on = ((x / s + y / s) % 2).let { if (sharp) it * 1f else 0.1f + 0.8f * it }
+            val v = (50 + 160 * on).toInt()
+            0xFF shl 24 or ((v * (k % 3 + 1) / 3) shl 16) or ((v * (k % 2 + 1) / 2) shl 8) or v / 2
+        })
+        val times = List(1000) { it / 2 * 600_000L + it % 2 * 1000 }
+        var loads = 0
+        val year = Highlights.Year({ it / 84 + 1 }) { false }
+        val h = await { Highlights.find(Composer(m), times, { loads++; scene(it / 2 % 6, it % 2 == 1) }, year) }
+        assertTrue(h.all.isNotEmpty() && h.all.all { it.index % 2 == 1 && it.index in it.twins }, "${h.all.map { it.index }}")
+        assertEquals(h.all.size, h.all.map { it.index }.toSet().size)
+        assertTrue(loads <= Highlights.GLANCED + Highlights.NEARER + 120, "$loads")
     }
 
     private fun <T> await(work: suspend () -> T): T {

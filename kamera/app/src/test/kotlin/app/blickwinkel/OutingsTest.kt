@@ -45,6 +45,9 @@ class OutingsTest {
         assertEquals("das Feuerwerk um Mitternacht gehört noch dazu", year + party, now[0].photos)
         assertEquals(6, now[0].cover.size)
         assertEquals("Dein 2026", now[0].title)
+        assertTrue("„Schätze“ kennt nur Ausflüge", Outings.trips(year + few + party).none { it.year != null })
+        fun hearted(n: Int) = Outing(year.mapIndexed { i, m -> m.copy(favorite = i < n) }, 2026).key
+        assertTrue("neue Herzen, neue Auswahl", hearted(1) != hearted(2))
         assertEquals("im Sommer hinter den Ausflügen", 2026, years(LocalDate.of(2027, 7, 1)).last())
         assertEquals(null, years(LocalDate.of(2027, 7, 1)).first())
         assertEquals("im Dezember schon das laufende", 2026, years(LocalDate.of(2026, 12, 10)).first())

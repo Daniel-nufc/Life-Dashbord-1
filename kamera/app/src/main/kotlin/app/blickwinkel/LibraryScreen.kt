@@ -105,7 +105,7 @@ private fun FlatWay(title: String, text: String?, mark: DrawScope.() -> Unit, mo
 
 /** Was sich hier entdecken lässt: groß, was am häufigsten zu einem Beitrag führt. */
 @Composable
-private fun Ways(year: Int?, find: Bitmap?, finds: Int, missions: String, onTreasures: () -> Unit, onOutings: () -> Unit, onMissions: () -> Unit, onVideo: () -> Unit) = Column(Modifier.fillMaxWidth()) {
+private fun Ways(find: Bitmap?, finds: Int, missions: String, onTreasures: () -> Unit, onOutings: () -> Unit, onMissions: () -> Unit, onVideo: () -> Unit) = Column(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
         // Mit Funden zeigt die Kachel gleich den von heute, sonst das Zeichen der App, denn genau das passiert dort
         if (find == null) Way("Schätze suchen", "Starke Ausschnitte in alten Fotos", { searchMark(1f) }, onTreasures)
@@ -117,7 +117,7 @@ private fun Ways(year: Int?, find: Bitmap?, finds: Int, missions: String, onTrea
                 Text(if (finds == 1) "1 Fund" else "$finds Funde", style = Small, color = Soft)
             }
         }
-        Way("Ausflüge", year?.let { "Dein $it oder ein Tag als Beitrag" } ?: "Aus einem Tag wird ein Beitrag", { stackMark() }, onOutings)
+        Way("Ausflüge", "Ein Tag oder dein Jahr als Beitrag", { stackMark() }, onOutings)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
         FlatWay("Aus Videos", null, { filmMark() }, Modifier.weight(1f), onVideo)
@@ -267,7 +267,7 @@ fun LibraryScreen(
             }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
-        val ways = @Composable { Ways(Outings.fresh(), find, finds, missions, onTreasures, onOutings, onMissions) { video = true } }
+        val ways = @Composable { Ways(find, finds, missions, onTreasures, onOutings, onMissions) { video = true } }
         if (shots != null && shots.isEmpty()) {
             ways()
             Notice(
