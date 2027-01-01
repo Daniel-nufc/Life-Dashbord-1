@@ -678,9 +678,10 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
     /**
      * Ein kurzer Blick, wie gut die Aussichten für [treasure] stehen; ein Vorschaubild mit 512 Punkten genügt. Der Geschmack sieht sich neun
      * Ausschnitte an, die Schönheit die besten zwei davon. Die Note taugt vor allem für die Reihenfolge, sicher aussortieren lässt sich
-     * damit wenig: Unter [WORTH_DIGGING] steckt fast nie etwas, dann null.
+     * damit wenig: Unter [WORTH_DIGGING] steckt fast nie etwas, dann null. Auch in einem Arbeitsblatt steckt kein Schatz.
      */
     fun glance(img: RgbImage): Float? {
+        if (models.impressions(img, listOf(Frame.FULL))[0].paper) return null
         val all = windows(img).flatMap { w -> GLANCES.map(w::part) }
         val taste = models.taste(img, all)
         // Der Geschmack ist billig. Gefällt ihm nirgends etwas, muss die langsame Gestaltungs-KI gar nicht erst hinsehen
@@ -715,6 +716,9 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
 
     /** Das ganze Bild im Überblick: wie schön, und wie es wirkt. */
     class Whole internal constructor(val worth: Float, private val impression: Impression) {
+        /** Ein Zettel, eine Tafel oder ein Bildschirm. */
+        val paper get() = impression.paper
+
         fun like(o: Whole) = impression.like(o.impression) > TWIN
 
         /** 1 = wirkt gleich, zwei beliebige Fotos liegen um 0,6. */

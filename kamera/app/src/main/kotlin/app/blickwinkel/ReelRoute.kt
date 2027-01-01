@@ -141,15 +141,16 @@ private enum class Pace(val title: String, val hold: Float = 0f, val fade: Float
 
 /**
  * Ein Video aus mehreren Fotos, jedes mit seiner Bearbeitung und dem Ausschnitt, der hochkant am besten passt.
- * [reveal]: Es sind Schätze, das Video zeigt erst das ganze alte Foto und dann, was darin steckt.
+ * [words]: was dabei steht, abschaltbar. [reveal]: Es sind Schätze, das Video zeigt erst das ganze alte Foto und dann, was darin steckt.
  */
 @Composable
-internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, reveal: Boolean = false, tools: SeriesTools = SeriesTools(), onBack: () -> Unit) {
+internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame, reveal: Boolean = false, tools: SeriesTools = SeriesTools(), words: ShowWords? = null, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val edits = remember { shots.map { shared(context, it.uri).copy(stamp = false) } }
     val work = rememberFilmWork(shots.indices.map { shots[it].uri to edits[it].encode() })
     var pace by remember { mutableStateOf(if (reveal) Pace.REVEAL else Pace.CALM) }
+    var written by remember { mutableStateOf(words != null) }
     /** null = jedes behält seinen. */
     var look by remember { mutableStateOf<Look?>(null) }
     var looks by remember { mutableStateOf<List<Pair<Look, Float>>?>(null) }
@@ -195,14 +196,18 @@ internal fun ShowRoute(shots: List<Shot>, fit: suspend (Bitmap, Float) -> Frame,
             withContext(Dispatchers.Default) { ReelMaker(whole.within(if (shots.size > 5) 2000 else 2600), done.within(DONE), crop) }
         }
     }
-    val film = remember(photos, parts, pace) { if (pace == Pace.REVEAL) parts?.let(::RevealFilm) else photos?.let { ShowFilm(it, pace.hold, pace.fade) } }
+    val film = remember(photos, parts, pace, written) {
+        if (pace == Pace.REVEAL) parts?.let(::RevealFilm) else photos?.let { ShowFilm(it, pace.hold, pace.fade, words.takeIf { written }, if (written) CaptionFont.BOLD.face(context) else null) }
+    }
+    val key = Triple(pace, look, written)
     FilmScreen(
         "Video aus ${shots.size} Fotos", film, 0.5f, if (film == null) "Ich lege die Fotos zurecht, ${minOf(ready + 1, shots.size)} von ${shots.size}" else "${film.seconds.roundToInt()} Sekunden, hochkant für Story oder Reel", work.part,
-        onSave = { film?.let { work.save(pace to look, it) } }, onShare = { film?.let { work.share(scope, pace to look, it, null) } }, onInstagram = { film?.let { work.share(scope, pace to look, it, "com.instagram.android") } }, onBack = onBack,
+        onSave = { film?.let { work.save(key, it) } }, onShare = { film?.let { work.share(scope, key, it, null) } }, onInstagram = { film?.let { work.share(scope, key, it, "com.instagram.android") } }, onBack = onBack,
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 Pace.entries.filter { it != Pace.REVEAL || reveal }.forEach { p -> Option(p.title, pace == p) { if (work.part == null) pace = p } }
+                if (words != null) Option("Mit Monaten", written) { if (work.part == null) written = !written }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Option("Wie jetzt", look == null) { if (work.part == null) look = null }

@@ -35,11 +35,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/** Ein Tag oder mehrere hintereinander, an denen viel fotografiert wurde. [photos] der Reihe nach. */
-class Outing(val photos: List<Media>) {
+/** Ein Tag oder mehrere hintereinander, an denen viel fotografiert wurde, oder ein ganzes [year]. [photos] der Reihe nach. */
+class Outing(val photos: List<Media>, val year: Int? = null) {
     val key get() = "${photos.first().uri} ${photos.last().uri} ${photos.size}"
-    /** Vier Bilder für die Liste, über den Ausflug verteilt. */
-    val cover get() = (0 until 4).map { photos[(it * 2 + 1) * photos.size / 8] }.distinct()
+    /** Ein paar Bilder für die Liste, über den Ausflug verteilt. */
+    val cover get() = (if (year == null) 4 else 6).let { n -> List(n) { photos[(it * 2 + 1) * photos.size / (2 * n)] }.distinct() }
 }
 
 /** Was die Auswahl ergab, dazu was davon angetippt ist. Bleibt, solange die App läuft: Nach dem Beitrag landet man wieder hier. */
@@ -64,22 +64,39 @@ class OutingPicks(found: List<Pair<Media, Highlight>>, suggested: Int) {
 }
 
 object Outings {
-    /** Nur echte Kamerafotos: Bilder aus Chats und Downloads haben oft eine fremde oder gar keine Aufnahmezeit. */
-    fun of(photos: List<Media>): List<Outing> {
+    /** So viele Fotos aus so vielen Monaten braucht ein Jahresrückblick. */
+    private const val PLENTY = 30
+    private const val MONTHS = 3
+
+    /**
+     * Nur echte Kamerafotos: Bilder aus Chats und Downloads haben oft eine fremde oder gar keine Aufnahmezeit.
+     * Rund um den Jahreswechsel steht das Jahr obenan, sonst stehen die Jahre hinter den Ausflügen.
+     */
+    fun of(photos: List<Media>, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): List<Outing> {
         val own = photos.filter { !it.video && !it.raw && it.dated && (it.folder.startsWith("DCIM") || it.own && Library.isOriginal(it.name)) }.sortedBy { it.time }
-        return outings(own.map { it.time }).map { Outing(own.slice(it)) }.reversed()
+        val years = own.groupBy { day(it.time, zone).year }.filter { (y, some) ->
+            (y < today.year || y == today.year && today.monthValue == 12) && some.size >= PLENTY && some.distinctBy { day(it.time, zone).monthValue }.size >= MONTHS
+        }.map { (y, some) -> Outing(some, y) }.sortedByDescending { it.year }
+        val top = years.take(1).filter { it.year == fresh(today) }
+        return top + outings(own.map { it.time }).map { Outing(own.slice(it)) }.reversed() + (years - top.toSet())
     }
+
+    /** Das Jahr, das gerade zu Ende geht oder ging, von Dezember bis Februar. */
+    fun fresh(today: LocalDate = LocalDate.now()): Int? = when (today.monthValue) { 12 -> today.year; 1, 2 -> today.year - 1; else -> null }
+
+    /** Wer nach Mitternacht noch feiert, ist am selben Tag: Das Feuerwerk um halb eins gehört zum alten Jahr. */
+    internal fun day(t: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(t).atZone(zone).minusHours(4).toLocalDate()
+
+    internal fun month(t: Long) = day(t).format(DateTimeFormatter.ofPattern("LLLL", Locale.GERMANY))
 
     internal val picks = mutableStateMapOf<String, OutingPicks>()
 }
 
 /** „Samstag, 14. Juni“, „12. bis 15. Juli“, „30. Juli bis 2. August“; bei älteren mit Jahr. */
 internal fun outingText(from: Long, to: Long, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String {
-    // Wer nach Mitternacht noch feiert, ist am selben Ausflug
-    fun day(t: Long) = Instant.ofEpochMilli(t).atZone(zone).minusHours(4).toLocalDate()
     fun LocalDate.text(p: String) = format(DateTimeFormatter.ofPattern(p, Locale.GERMANY))
-    val a = day(from)
-    val b = day(to)
+    val a = Outings.day(from, zone)
+    val b = Outings.day(to, zone)
     val year = if (b.year == today.year) "" else " yyyy"
     return when {
         a == b -> if (a == today) "Heute" else if (a == today.minusDays(1)) "Gestern" else a.text("EEEE, d. MMMM$year")
@@ -89,12 +106,14 @@ internal fun outingText(from: Long, to: Long, today: LocalDate = LocalDate.now()
     }
 }
 
+internal val Outing.title get() = if (year != null) "Dein $year" else outingText(photos.first().time, photos.last().time)
+
 /** Was mit der Auswahl passiert. */
 enum class OutingUse { POST, FILM }
 
 /** [choose]: die besten Fotos eines Ausflugs, siehe [CameraEngine.highlights]. */
 @Composable
-internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair<List<Pair<Media, Highlight>>, Int>, fit: suspend (Bitmap, Float) -> Frame, onBack: () -> Unit) {
+internal fun OutingsRoute(choose: suspend (Outing, (Float) -> Unit) -> Pair<List<Pair<Media, Highlight>>, Int>, fit: suspend (Bitmap, Float) -> Frame, onBack: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var access by remember { mutableStateOf(Gallery.access(context)) }
@@ -109,7 +128,7 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
     making?.let { (what, all) ->
         return when (what) {
             OutingUse.POST -> PostRoute(all, fit) { making = null }
-            OutingUse.FILM -> ShowRoute(all, fit) { making = null }
+            OutingUse.FILM -> ShowRoute(all, fit, words = open?.year?.let { y -> remember(all) { ShowWords("$y", all.map { Outings.month(it.time) }) } }) { making = null }
         }
     }
     val list = rememberLazyListState()
@@ -128,7 +147,7 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
         if (trip.key in Outings.picks) return@LaunchedEffect
         progress = 0f
         try {
-            val (all, n) = choose(trip.photos) { progress = it }
+            val (all, n) = choose(trip) { progress = it }
             ensureActive()
             if (all.isEmpty()) {
                 Errands.toast(context, "Diese Fotos lassen sich nicht öffnen. Vielleicht sind sie schon gelöscht.")
@@ -146,7 +165,7 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
     }
     val picks = Outings.picks[trip.key]
     OutingScreen(
-        outingText(trip.photos.first().time, trip.photos.last().time), trip.photos.size, progress, picks, busy, { m -> thumbnail(context, m) }, { picks?.toggle(it) },
+        trip.title, trip.photos.size, progress, picks, busy, { m -> thumbnail(context, m) }, { picks?.toggle(it) },
         onUse = { what ->
             if (busy != null || picks == null) return@OutingScreen
             busy = "Holt die Fotos"
@@ -156,7 +175,8 @@ internal fun OutingsRoute(choose: suspend (List<Media>, (Float) -> Unit) -> Pair
                 val gone = picks.order.filter { now[it.uri] == Gallery.Where.NOWHERE || now[it.uri] == Gallery.Where.TRASH }
                 picks.drop(gone)
                 if (gone.isNotEmpty()) Errands.toast(context, if (gone.size == 1) "Ein Foto gibt es nicht mehr." else "${gone.size} Fotos gibt es nicht mehr.")
-                val some = picks.order
+                // Ein Jahr erzählt das Video von vorn bis hinten
+                val some = picks.order.let { o -> if (what == OutingUse.FILM && trip.year != null) o.sortedBy { it.time } else o }
                 if (some.size < 2) return@run null
                 val shots = some.mapIndexed { i, m ->
                     busy = "Holt ${i + 1} von ${some.size}"

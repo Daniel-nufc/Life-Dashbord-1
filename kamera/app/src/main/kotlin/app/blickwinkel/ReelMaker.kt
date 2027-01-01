@@ -2,8 +2,12 @@ package app.blickwinkel
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
@@ -12,8 +16,12 @@ import app.blickwinkel.composer.Layers
 import app.blickwinkel.composer.Reel
 import app.blickwinkel.composer.Relief
 import app.blickwinkel.composer.Show
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Schrift im Video: vorn „Mein [title]“, dann zu jedem Foto ein Wort. */
+class ShowWords(val title: String, each: List<String>) { val each = each.map { it.uppercase(Locale.GERMANY) } }
 
 /** Bilder für ein Video: das ganze Foto ohne Filter und der fertige Ausschnitt. */
 class ReelMaker(private val whole: Bitmap, private val done: Bitmap, crop: Frame) : Film() {
@@ -102,23 +110,62 @@ class RevealFilm(private val parts: List<ReelMaker>) : Film() {
 }
 
 /** Mehrere fertige Fotos hintereinander, siehe [Show]. Alle sind schon hochkant 9:16 zugeschnitten. */
-class ShowFilm(private val photos: List<Bitmap>, hold: Float, fade: Float = Show.FADE) : Film() {
+class ShowFilm(private val photos: List<Bitmap>, hold: Float, fade: Float = Show.FADE, private val words: ShowWords? = null, face: Typeface? = null) : Film() {
     private val show = Show(photos.size, hold, fade)
-    override val seconds get() = show.seconds
+    /** Ein Vorgeschmack unter dem Titel: ein paar Bilder kurz hintereinander, aber nicht so schnell, dass es flackert. */
+    private val taste = if (words == null) emptyList() else min(5, photos.size).let { n -> List(n) { (it * 2 + 1) * photos.size / (2 * n) } }
+    private val start = taste.size * BLINK
+    override val seconds get() = start + show.seconds
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; color = Color.WHITE }
+    /** Damit die Schrift auch auf Schnee zu lesen ist. */
+    private val shade = Paint().apply { shader = LinearGradient(0f, HEIGHT * 0.45f, 0f, HEIGHT * 0.8f, 0, Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP) }
 
     @Synchronized
     override fun draw(c: Canvas, t: Float) {
         c.drawColor(Ink.toArgb())
-        for (l in show.at(t)) {
-            paint.alpha = (255 * l.alpha).roundToInt()
-            val w = WIDTH * l.zoom / 2
-            val h = HEIGHT * l.zoom / 2
-            c.drawBitmap(photos[l.index], null, RectF(WIDTH / 2f - w, HEIGHT / 2f - h, WIDTH / 2f + w, HEIGHT / 2f + h), paint)
+        if (words == null) return layers(c, t)
+        if (t < start) {
+            photo(c, taste[(t / BLINK).toInt().coerceIn(taste.indices)], 1f, 1f)
+            c.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), shade)
+            write(c, "MEIN", 1000f, 150f, 1f)
+            write(c, words.title, BASE, 430f, 1f)
+            return
+        }
+        layers(c, t - start)
+        c.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), shade)
+        val now = show.at(t - start).last()
+        val text = words.each[now.index]
+        val before = words.each.getOrNull(now.index - 1)
+        // Der alte Monat geht erst, dann kommt der neue: Nie stehen zwei Wörter übereinander
+        if (before == null || before == text) write(c, text, BASE, MONTH, 1f)
+        else {
+            write(c, before, BASE, MONTH, 1 - 2 * now.alpha)
+            write(c, text, BASE, MONTH, 2 * now.alpha - 1)
         }
     }
 
+    private fun layers(c: Canvas, t: Float) = show.at(t).forEach { photo(c, it.index, it.alpha, it.zoom) }
+
+    private fun photo(c: Canvas, i: Int, alpha: Float, zoom: Float) {
+        paint.alpha = (255 * alpha).roundToInt()
+        val w = WIDTH * zoom / 2
+        val h = HEIGHT * zoom / 2
+        c.drawBitmap(photos[i], null, RectF(WIDTH / 2f - w, HEIGHT / 2f - h, WIDTH / 2f + w, HEIGHT / 2f + h), paint)
+    }
+
+    private fun write(c: Canvas, text: String, y: Float, size: Float, alpha: Float) {
+        if (alpha <= 0f) return
+        pen.textSize = size
+        pen.alpha = (255 * alpha).roundToInt()
+        c.drawText(text, 72f, y, pen)
+    }
+
     companion object {
+        private const val BLINK = 0.4f
+        /** Darunter liegen bei Instagram Name und Knöpfe. */
+        private const val BASE = 1440f
+        private const val MONTH = 170f
         /** So breit müssen die Fotos sein, damit sie auch ganz herangefahren scharf sind. */
         val PHOTO_WIDTH = (WIDTH * (1 + Show.MOVE)).roundToInt()
     }

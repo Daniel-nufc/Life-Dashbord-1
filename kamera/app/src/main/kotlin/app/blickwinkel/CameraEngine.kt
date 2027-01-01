@@ -1797,10 +1797,12 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
         try { PhotoStore.load(context, uri, 512) } catch (e: Exception) { null }
     }
 
-    /** Die besten Fotos eines Ausflugs, die zusammen etwas hermachen, und wie viele davon gleich vorgeschlagen werden. Aus einer Serie das Bild mit offenen Augen. */
-    suspend fun highlights(photos: List<Media>, step: (Float) -> Unit): Pair<List<Pair<Media, Highlight>>, Int> = withContext(Dispatchers.Default) {
+    /** Die besten Fotos eines Ausflugs, die zusammen etwas hermachen, und wie viele davon gleich vorgeschlagen werden. Aus einer Serie das Bild mit offenen Augen. Aus einem Jahr möglichst etwas aus jedem Monat. */
+    suspend fun highlights(trip: Outing, step: (Float) -> Unit): Pair<List<Pair<Media, Highlight>>, Int> = withContext(Dispatchers.Default) {
         val composer = checkNotNull(ai()) { "Die KI fehlt" }
-        val found = Highlights.find(composer, photos.map { it.time }, { i -> small(photos[i].uri)?.let { b -> PhotoStore.rgb(with(Gallery) { b.soft() }) } }) { p ->
+        val photos = trip.photos
+        val year = trip.year?.let { photos.map { Outings.day(it.time).monthValue }.let { m -> Highlights.Year(m::get) { i -> photos[i].favorite } } }
+        val found = Highlights.find(composer, photos.map { it.time }, { i -> small(photos[i].uri)?.let { b -> PhotoStore.rgb(with(Gallery) { b.soft() }) } }, year) { p ->
             ensureActive()
             step(0.85f * p)
         }
@@ -1809,7 +1811,7 @@ class CameraEngine(private val context: Context, private val scope: CoroutineSco
             step(0.85f + 0.15f * i / found.all.size)
             // Von einer langen Reihe genügen die Bilder rund um das schärfste
             val near = h.twins.sortedBy { abs(it - h.index) }.take(5)
-            val at = if (near.size < 2) h.index else near[best(near.map { photos[it] })]
+            val at = if (near.size < 2 || year != null && photos[h.index].favorite) h.index else near[best(near.map { photos[it] })]
             photos[at] to h
         } to found.suggested
     }

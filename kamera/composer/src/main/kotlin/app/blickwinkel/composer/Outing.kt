@@ -39,8 +39,19 @@ class Highlight(val index: Int, val worth: Float, val twins: List<Int>)
  * [suggested] davon gehören gleich hinein, der Rest wäre die nächste Wahl. Das stärkste steht vorn, danach geht es der Reihe nach.
  */
 class Highlights(val all: List<Highlight>, val suggested: Int) {
+    /** Statt eines Ausflugs ein ganzes Jahr. [month]: aus welchem Monat ein Foto ist, [loved]: als Favorit markiert. */
+    class Year(val month: (Int) -> Int, val loved: (Int) -> Boolean) {
+        /** Tausende Fotos alle anzusehen dauert zu lange: aus jedem Monat gleich viele, über ihn verteilt, und immer die Favoriten. */
+        internal fun glance(count: Int): Set<Int>? = if (count <= GLANCED) null else fair((0 until count).toList(), GLANCED, { month(it) }, { loved(it) }) { all, most -> List(most) { all[it * all.size / most] } }.toHashSet()
+
+        /** Ebenso für das genaue Hinsehen. */
+        internal fun closer(groups: List<List<Int>>) = fair(groups, NEARER, { month(it[0]) }, { g -> g.any(loved) }, ::spread)
+    }
+
     companion object {
         const val MOST = 10
+        internal const val GLANCED = 900
+        internal const val NEARER = 200
         private const val SPARE = 10
         /** Mehr verschiedene Stellen werden nicht benotet, damit es auch bei einer Woche Urlaub schnell geht. */
         const val CLOSER = 160
@@ -51,27 +62,47 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
         private const val LEAST = 3
 
         /** [load] liefert ein Vorschaubild, null = nicht lesbar; [step] meldet den Fortschritt 0..1 und darf mit einer Ausnahme abbrechen. */
-        suspend fun find(composer: Composer, times: List<Long>, load: suspend (Int) -> RgbImage?, step: (Float) -> Unit = {}): Highlights {
+        suspend fun find(composer: Composer, times: List<Long>, load: suspend (Int) -> RgbImage?, year: Year? = null, step: (Float) -> Unit = {}): Highlights {
             val sharp = FloatArray(times.size)
+            val looks = year?.glance(times.size)
+            var n = 0
             val sights = times.indices.map { i ->
-                step(0.3f * i / times.size)
+                if (looks != null && i !in looks) return@map null
+                step((if (year == null) 0.3f else 0.6f) * n++ / (looks?.size ?: times.size))
                 load(i)?.let { sharp[i] = sharpness(it); Sight.of(it) }
             }
             val groups = groups(times, sights)
-            val some = spread(groups, CLOSER)
-            val seen = some.mapIndexedNotNull { n, g ->
-                step(0.3f + 0.7f * n / some.size)
-                val best = g.maxBy { sharp[it] }
+            val some = year?.closer(groups) ?: spread(groups, CLOSER)
+            val from = if (year == null) 0.3f else 0.6f
+            val seen = some.mapIndexedNotNull { k, g ->
+                step(from + (1 - from) * k / some.size)
+                val best = g.maxBy { sharp[it] + if (year?.loved(it) == true) 1e6f else 0f }
                 load(best)?.let { Highlight(best, 0f, g) to composer.whole(it) }
-            }.map { (h, w) -> Highlight(h.index, w.worth, h.twins) to w }
-            val order = choose(seen.map { it.second.worth }, { a, b -> seen[a].second.near(seen[b].second) }, MOST + SPARE)
-            val n = enough(order.map { seen[it].second.worth })
+            }.map { (h, w) -> Highlight(h.index, w.worth - (if (w.paper) PAPER else 0f) + if (h.twins.any { year?.loved(it) == true }) LOVED else 0f, h.twins) to w }
+            // Zettel gehören in keinen Beitrag, solange es etwas anderes gibt
+            val months = seen.map { year?.month(it.first.index) ?: 0 }
+            val order = choose(seen.map { it.first.worth }, { a, b -> seen[a].second.near(seen[b].second) }, MOST + SPARE, crowd = if (year == null) null else months::get)
+            val first = enough(order.map { seen[it].first.worth })
             // Alles fast gleich: Dann wenigstens die schärfsten davon zur Wahl, sonst käme kein Beitrag zustande
             if (order.size == 1) seen[order[0]].first.let { h ->
                 val more = (seen.flatMap { it.first.twins } - h.index).sortedByDescending { sharp[it] }.take(MOST - 1)
                 return Highlights(listOf(Highlight(h.index, h.worth, listOf(h.index))) + more.map { Highlight(it, 0f, listOf(it)) }, 1)
             }
-            return Highlights(inOrder(order.take(n).map { seen[it].first }) + order.drop(n).map { seen[it].first }, n)
+            return Highlights(inOrder(order.take(first).map { seen[it].first }) + order.drop(first).map { seen[it].first }, first)
+        }
+
+        /** Jeder Monat bekommt gleich viele Plätze; was ein ruhiger übrig lässt, teilen sich die anderen. [must] kommt zuerst dran, dann verteilt [some] den Rest. */
+        internal fun <T> fair(all: List<T>, most: Int, month: (T) -> Int, must: (T) -> Boolean, some: (List<T>, Int) -> List<T>): List<T> {
+            if (all.size <= most) return all
+            val months = all.groupBy(month).values.sortedBy { it.size }
+            var left = most
+            val out = months.flatMapIndexed { k, m ->
+                val n = min(m.size, left / (months.size - k))
+                left -= n
+                val (first, rest) = m.partition(must)
+                if (first.size >= n) some(first, n) else first + some(rest, n - first.size)
+            }.toHashSet()
+            return all.filter { it in out }
         }
 
         /** Jede Serie eine Gruppe, einzelne Fotos für sich. */
@@ -85,14 +116,14 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
         internal fun spread(groups: List<List<Int>>, most: Int): List<List<Int>> =
             if (groups.size <= most) groups else (0 until most).map { k -> groups.subList(k * groups.size / most, (k + 1) * groups.size / most).maxBy { it.size } }
 
-        /** Der Reihe nach das jeweils beste, Ähnliches wird immer unwichtiger. [near]: 1 = wirkt gleich. */
-        internal fun choose(worth: List<Float>, near: (Int, Int) -> Float, most: Int, weight: Float = VARIETY): List<Int> {
+        /** Der Reihe nach das jeweils beste, Ähnliches wird immer unwichtiger. [near]: 1 = wirkt gleich. [crowd]: aus welchem Monat; jedes weitere aus demselben muss besser sein. */
+        internal fun choose(worth: List<Float>, near: (Int, Int) -> Float, most: Int, weight: Float = VARIETY, crowd: ((Int) -> Int)? = null): List<Int> {
             val out = mutableListOf<Int>()
             val left = worth.indices.toMutableList()
             val close = FloatArray(worth.size)
             while (out.size < most) {
                 left.removeAll { close[it] > SAME }
-                val next = left.maxByOrNull { worth[it] - weight * max(0f, close[it] - APART) } ?: break
+                val next = left.maxByOrNull { worth[it] - weight * max(0f, close[it] - APART) - if (crowd == null) 0f else CROWD * out.count { o -> crowd(o) == crowd(it) } } ?: break
                 out += next
                 left -= next
                 for (i in left) close[i] = max(close[i], near(i, next))
@@ -112,5 +143,11 @@ class Highlights(val all: List<Highlight>, val suggested: Int) {
         }
 
         internal const val VARIETY = 0.8f
+        /** So viel schlechter steht ein Zettel da. */
+        private const val PAPER = 0.5f
+        /** In der Galerie als Favorit markiert. */
+        private const val LOVED = 0.1f
+        /** So viel besser muss das zweite aus einem Monat sein als das erste aus einem anderen. */
+        internal const val CROWD = 0.1f
     }
 }

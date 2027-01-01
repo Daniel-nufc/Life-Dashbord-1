@@ -35,6 +35,24 @@ class OutingsTest {
     }
 
     @Test
+    fun `ein Jahr mit genug Fotos wird zum Rueckblick und steht um Silvester oben`() {
+        val year = (1..12).flatMap { m -> List(3) { photo(1000 * m + it, at(2026, m, 5 + 7 * it, 12)) } }
+        val few = List(40) { photo(90_000 + it, at(2025, 7, 1 + it % 20, 12, it)) }
+        val party = List(12) { photo(80_000 + it, at(2027, 1, 1, 0, it)) }
+        fun years(today: LocalDate) = Outings.of(year + few + party, today, berlin).map { it.year }
+        val now = Outings.of(year + few + party, LocalDate.of(2027, 1, 1), berlin)
+        assertEquals("2025 hat nur einen Monat, 2027 ist noch nicht vorbei", listOf(2026, null), now.map { it.year }.distinct())
+        assertEquals("das Feuerwerk um Mitternacht gehört noch dazu", year + party, now[0].photos)
+        assertEquals(6, now[0].cover.size)
+        assertEquals("Dein 2026", now[0].title)
+        assertEquals("im Sommer hinter den Ausflügen", 2026, years(LocalDate.of(2027, 7, 1)).last())
+        assertEquals(null, years(LocalDate.of(2027, 7, 1)).first())
+        assertEquals("im Dezember schon das laufende", 2026, years(LocalDate.of(2026, 12, 10)).first())
+        assertTrue(years(LocalDate.of(2026, 11, 10)).none { it == 2026 })
+        assertEquals("Dezember", Outings.month(at(2026, 12, 31, 23)))
+    }
+
+    @Test
     fun `kopierte Fotos bekommen ihre Aufnahmezeit aus dem Dateinamen`() {
         for (n in listOf("20260614_103005.jpg", "IMG_20260614_103005.jpg", "20260614_103005(0).jpg")) assertEquals(n, at(2026, 6, 14, 10, 30) + 5000, Gallery.namedTime(n, berlin))
         assertEquals("Pixel-Handys schreiben Weltzeit", at(2026, 6, 14, 10, 30) + 5000 + 7_200_000, Gallery.namedTime("PXL_20260614_103005123.jpg", berlin))

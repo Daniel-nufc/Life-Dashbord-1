@@ -228,6 +228,22 @@ class TogetherTest {
         assertEquals(1, saved)
     }
 
+    @Test
+    fun videoAusEinemJahr() {
+        val pages = raw().map { b -> PhotoStore.cutOut(b, (Film.WIDTH / Film.HEIGHT.toFloat()).let { r -> (b.width / b.height.toFloat()).let { own -> Frame((1 - r / own) / 2, 0f, r / own, 1f) } }, ShowFilm.PHOTO_WIDTH) }
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val film = ShowFilm(pages, 2f, words = ShowWords("2026", listOf("Februar", "September", "September")), face = CaptionFont.BOLD.face(context))
+        assertEquals("drei Bilder zu 0,4 Sekunden vorweg", 6.4f + 1.2f, film.seconds, 0.01f)
+        val sheet = Bitmap.createBitmap(6 * 216, 384, Bitmap.Config.ARGB_8888)
+        listOf(0f, 0.5f, 2.5f, 3.4f, 4.5f, 7.5f).forEachIndexed { i, t ->
+            val page = Bitmap.createBitmap(Film.WIDTH, Film.HEIGHT, Bitmap.Config.ARGB_8888)
+            film.draw(Canvas(page), t)
+            Canvas(sheet).drawBitmap(page, null, RectF(216f * i, 0f, 216f * (i + 1), 384f), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        rule.show { Image(sheet.asImageBitmap(), null) }
+        shot("92_video_jahr")
+    }
+
     /** Himmel oben, die drei Pferde als Motiv. */
     private fun layers() = 60.let { w ->
         fun horse(x: Int, y: Int) = y in 50..72 && (x in 7..18 || x in 28..38 || x in 45..53)

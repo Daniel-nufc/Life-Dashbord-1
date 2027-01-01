@@ -58,6 +58,53 @@ class OutingTest {
         assertTrue(h.all.all { it.twins == listOf(it.index) })
     }
 
+    @Test
+    fun `ein Jahr verteilt sich ueber die Monate`() {
+        // Im August war Urlaub: Dessen Fotos sind alle etwas besser, aber nicht viel
+        val months = List(20) { if (it < 10) 8 else it - 9 }
+        val worth = List(20) { if (it < 10) 1f - it * 0.001f else 0.9f }
+        assertEquals((0..9).toList(), Highlights.choose(worth, { _, _ -> 0f }, 10).sorted())
+        assertTrue(Highlights.choose(worth, { _, _ -> 0f }, 10, crowd = months::get).map(months::get).toSet().size >= 8)
+    }
+
+    @Test
+    fun `aus einem vollen Jahr kommt jeder Monat dran und jeder Favorit`() {
+        // 5000 im Juli, je 20 in den anderen
+        val months = List(5220) { if (it < 120) 1 + it / 20 else if (it < 5120) 7 else 8 + (it - 5120) / 20 }
+        val year = Highlights.Year(months::get) { it == 777 || it == 3 }
+        val seen = year.glance(months.size)!!
+        assertEquals(Highlights.GLANCED, seen.size)
+        assertTrue((0 until 120).all { it in seen } && (5120 until 5220).all { it in seen } && 777 in seen)
+        val july = seen.filter { it in 120 until 5120 }.sorted()
+        assertTrue(july.first() < 300 && july.last() > 4900)
+        assertEquals(null, year.glance(200))
+        val closer = year.closer(seen.sorted().map { listOf(it) })
+        assertEquals(Highlights.NEARER, closer.size)
+        assertEquals((1..12).toSet(), closer.map { months[it[0]] }.toSet())
+        assertTrue(listOf(777) in closer && listOf(3) in closer)
+    }
+
+    /** Ein beschriebenes Blatt auf dem Tisch ist kein Motiv, ein Sonnenuntergang schon. */
+    @Test
+    fun `ein Zettel kommt nicht in den Beitrag`() = loadModels().use { m ->
+        val w = 384
+        val sheet = RgbImage(w, 512, IntArray(w * 512) { i ->
+            val x = i % w; val y = i / w
+            val ink = x in 50..330 && y in 40..470 && y % 18 < 5 && (x * 7 + y / 18 * 31) % 23 > 5 && x % 41 > 6
+            if (x < 24 || x > 360 || y < 16 || y > 496) 0xFF7A5A3C.toInt() else if (ink) 0xFF303030.toInt() else 0xFFF4F2EC.toInt()
+        })
+        val sky = RgbImage(w, 512, IntArray(w * 512) { i ->
+            val x = i % w; val y = i / w
+            val sun = (x - 190) * (x - 190) + (y - 300) * (y - 300) < 900
+            if (y > 340) 0xFF241C28.toInt() else if (sun) 0xFFFFE9B0.toInt() else 0xFF000000.toInt() or ((110 + y / 3) shl 16) or ((60 + y / 4) shl 8) or (120 - y / 6)
+        })
+        val c = Composer(m)
+        assertTrue(c.whole(sheet).paper)
+        assertTrue(!c.whole(sky).paper)
+        assertEquals(null, c.glance(sheet))
+        assertEquals(0, await { Highlights.find(c, listOf(0L, hour), { if (it == 0) sky else sheet }) }.all.first().index)
+    }
+
     private fun <T> await(work: suspend () -> T): T {
         var out: Result<T>? = null
         work.startCoroutine(Continuation(EmptyCoroutineContext) { out = it })

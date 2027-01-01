@@ -424,6 +424,7 @@ class ScreenshotTest {
         var picks by mutableStateOf<OutingPicks?>(null)
         var busy by mutableStateOf<String?>(null)
         val done = mutableListOf<String>()
+        val year = Outing(List(1903) { i -> Media(android.net.Uri.parse("content://jahr/$i"), "$i.jpg", "DCIM/Camera/", 1, 1_767_300_000_000L + i * 16_000_000L, false) }, 2026)
         rule.show {
             val o = open
             if (o == null) OutingsScreen(access, list, androidx.compose.foundation.lazy.rememberLazyListState(), ::thumb, { open = it }, { done += "erlauben" }, {}, {})
@@ -435,6 +436,9 @@ class ScreenshotTest {
         rule.onNodeWithText("Noch kein Ausflug").assertExists()
         list = trips
         shot("78_ausfluege")
+        list = listOf(year) + trips
+        rule.onNodeWithText("1.903 Fotos").assertExists()
+        shot("78_ausfluege_jahr")
         rule.onNodeWithText("86 Fotos").performClick()
         rule.onNodeWithText("Ich suche die besten aus 86 Fotos, 42 %").assertExists()
         picks = OutingPicks(List(9) { trips[0].photos[it * 9] to app.blickwinkel.composer.Highlight(it * 9, 0.9f - it * 0.02f, listOf(it * 9)) }, 6)
