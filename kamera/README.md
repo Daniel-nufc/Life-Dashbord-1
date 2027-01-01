@@ -336,6 +336,7 @@ Daniel fand die 30 Strichmännchen „absolut quatschig“ und hat kaum Fotos vo
 | `taste.onnx` | TinyCLIP-ViT-8M-16 (Microsoft), nur der Bildteil, auf 8 Bit verkleinert (9,5 MB); macht aus einem Ausschnitt 512 Zahlen | MIT |
 | `taste.bin` | der gelernte Geschmack: 512 Gewichte und ein Versatz, **selbst gelernt** (siehe „2.4: eigener Geschmack“) | eigen |
 | `sparks.bin` | 20 Vektoren aus dem Textteil von TinyCLIP-ViT-8M-16-Text-3M (Microsoft): Woran `taste.onnx` ein Feuerwerk erkennt, siehe 5.9 | MIT |
+| `paper.bin` | 36 Vektoren aus demselben Textteil: Woran `taste.onnx` Zettel, Kassenzettel, Tafeln und Bildschirme erkennt, siehe 6.1 | MIT |
 | `eye.onnx` | „das Auge“: wie `taste.onnx`, von uns weiter gelernt, mit eingebautem Vergleich gegen 10.311 benotete Muster (14,8 MB), siehe 4.5 | MIT (TinyCLIP), Muster eigen |
 | `fit.onnx` | wie `place.onnx`, weiter gelernt für den Feinschliff, siehe 4.2 | eigen |
 | `place.onnx` | kleine Netze (zusammen 0,6 MB), **selbst gelernt**: benoten einen Ausschnitt danach, was OWL-ViT im ganzen Bild sieht (`sense`), siehe 4.1 | eigen |
@@ -779,7 +780,17 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Gegengeprüft** von einem zweiten Agenten, acht Funde, sieben behoben: Ausrichtung bei wandernder Hand, ein Test, der das gar nicht prüfte, fehlende Sekunden, doppelte Rechnerei, unstimmige Texte. Gelassen: Bei Feuerwerk ohne festen Halt bleiben rund 60 MB mehr im Speicher.
 - **Suche, angesehen, nichts geändert:** 41 weitere neue Szenen (Winter, Nacht, Tiere). Fast alle Ausschnitte sitzen; schwach sind ein Baumstamm, ein Zaun und ein rechts angeschnittenes Haus, ein Opossum heißt „Hase“.
 
+### 6.1: Dein Jahr (1.1.2027)
+- **Fotos → „Ausflüge“ → „Dein 2026“:** die besten zehn Fotos des Jahres als Karussell oder Video. Ein Jahr gibt es ab 30 Kamerafotos aus mindestens drei Monaten (`Outings.of`), das laufende erst im Dezember. Von Dezember bis Februar steht es obenan, sonst hinter den Ausflügen. Fotos bis vier Uhr früh zählen zum Tag davor, das Feuerwerk an Neujahr also noch zum alten Jahr.
+- **Auswahl (`Highlights.Year`):** Angesehen werden höchstens 900 Vorschaubilder, genau bewertet 200, jeder Monat bekommt gleich viele Plätze, Favoriten aus der Galerie sind immer dabei und zählen 0,1 mehr. Jedes weitere Foto aus demselben Monat muss 0,1 besser sein.
+- **Video:** der Reihe nach, vorn „MEIN 2026“ über ein paar kurzen Bildern, danach steht der Monat auf jedem Foto. „Mit Monaten“ schaltet die Schrift ab. Sie steht so hoch, dass Instagrams Name und Knöpfe sie nicht verdecken.
+- **Zettel bleiben draußen:** Arbeitsblätter, Hefte, Kassenzettel, Tafeln und Bildschirme erkennt `taste.onnx` jetzt an `paper.bin` (nur Vergleich mit Worten, nicht geübt). Sie werden in Ausflügen und im Jahr nicht mehr angekreuzt und bei „Schätze“ übersprungen.
+- **Gemessen:** 63 von 64 selbst gebauten Zetteln auf Tischen erkannt, von 896 gewöhnlichen Fotos keins verwechselt. Bei 180 Archivbildern (PD12M, Commons) trifft es Briefe, Formulare, Kassenzettel und beschriebene Tafeln; Menschen vor einer Tafel meist nicht, so soll es sein. **Echte Arbeitsblätter vom Handy waren nicht dabei.**
+- **Gegenprobe an 270 heiklen Fotos** (Schilder, Graffiti, Läden, Cafés, Plaketten, Wände): fünf gelten als Zettel, darunter drei, die welche sind. Falsch sind zwei Kreidetafeln vor Cafés; die fehlen dann bei „Schätze“.
+- **Zwei zusammengestellte Jahre** mit je rund 790 Fotos, ungleich auf die Monate verteilt, mit Serien, Zetteln und Favoriten: 10 und 9 verschiedene Monate unter den zehn Fotos, mit der Auswahl für Ausflüge nur 5 und 8. Die Bilder wirken gleich gut. Rechenzeit auf zwei Kernen hier 40 Sekunden; auf dem Handy nicht gemessen.
+
 ## Stand
+Version 6.1: Dein Jahr, Zettel bleiben draußen, siehe oben. Alle TESTS Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Suche bei Tausenden Fotos dauert.
 Version 6.0: Lichtschrift, siehe oben. Alle 559 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: eine echte Wunderkerze und wie lange es rechnet.
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
