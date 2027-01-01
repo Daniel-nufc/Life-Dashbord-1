@@ -791,7 +791,7 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Gegengeprüft** von einem zweiten Agenten, sechs Funde, alle behoben. Der wichtigste: „Schätze“ hätte ganze Jahre als Ausflug gezeigt, womöglich mit Absturz (`Outings.trips` liefert nur Ausflüge). Außerdem sucht die App in vollen Jahren jetzt neben den gewählten Fotos nach dem schärferen und dem mit offenen Augen, und neue Favoriten führen zu einer neuen Auswahl.
 
 ## Stand
-Version 6.1: Dein Jahr, Zettel bleiben draußen, siehe oben. Alle TESTS Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Suche bei Tausenden Fotos dauert.
+Version 6.1: Dein Jahr, Zettel bleiben draußen, siehe oben. Alle 565 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Suche bei Tausenden Fotos dauert.
 Version 6.0: Lichtschrift, siehe oben. Alle 559 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: eine echte Wunderkerze und wie lange es rechnet.
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.
 Version 5.7: Licht aufs Gesicht, keine unscharfen Funde mehr, siehe oben. Alle 547 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie Selfies im Gegenlicht mit „Auto“ wirken.
