@@ -475,6 +475,22 @@ class Models(private val files: ModelFiles, private val threads: Int = 4) : Auto
      */
     fun eyeTwice(img: RgbImage, frames: List<Frame>): FloatArray = eye(img, frames).let { a -> eye(img, frames, true).let { b -> FloatArray(a.size) { (a[it] + b[it]) / 2 } } }
 
+    /**
+     * Noch ruhiger als [eyeTwice]: dazu einmal etwas weiter und einmal etwas enger, beides richtig herum und gespiegelt. Ein guter Ausschnitt bleibt gut, wenn er ein wenig wackelt.
+     * [first] sind die Noten aus [eye], die es schon gibt. Gemessen an 1985 Szenen, siehe README 6.2.
+     */
+    fun eyeSteady(img: RgbImage, frames: List<Frame>, first: FloatArray): FloatArray {
+        val near = frames.flatMap { f -> NUDGES.map(f::scaled) }
+        val turned = eye(img, frames + near, mirrored = true)
+        val plain = eye(img, near)
+        val n = NUDGES.size
+        return FloatArray(frames.size) { i ->
+            var sum = first[i] + turned[i]
+            for (k in i * n until (i + 1) * n) sum += NUDGE * (plain[k] + turned[frames.size + k])
+            sum / (2 + 2 * n * NUDGE)
+        }
+    }
+
     /** Ein Ausschnitt durch eines der beiden CLIP-Netze: [taster] gibt 512 Werte (Länge 1), [viewer] die fertige Note. */
     private fun look(net: OrtSession, img: RgbImage, frame: Frame, mirrored: Boolean = false): FloatArray {
         val size = TASTE_W * TASTE_H
@@ -566,6 +582,10 @@ class Models(private val files: ModelFiles, private val threads: Int = 4) : Auto
         private const val SPARKS = 0.018f
 
         private const val NOTES = 4
+
+        /** [eyeSteady]: so viel weiter und enger, und wie viel jeder dieser Blicke zählt. */
+        private val NUDGES = listOf(1.05f, 0.95f)
+        private const val NUDGE = 0.5f
 
         /** So viel deutlicher als alles andere muss es nach Zettel aussehen: 63 von 64 erkannt, von rund 900 gewöhnlichen Fotos keins verwechselt. */
         private const val PAPER = 0.015f

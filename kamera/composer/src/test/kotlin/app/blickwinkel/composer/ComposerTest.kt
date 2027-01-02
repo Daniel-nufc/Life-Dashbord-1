@@ -103,6 +103,17 @@ class ComposerTest {
     private fun Frame.contains(b: Frame) = b.left >= left && b.right <= right && b.top >= top && b.bottom <= bottom
 
     /** Einfarbige Szene mit Klassenkarte: [cls] bekommt die Lage (0..1) und liefert die Klasse. */
+    @Test
+    fun `wer nur im Fernseher zu sehen ist, zählt nicht als Mensch`() {
+        val img = RgbImage(300, 400, IntArray(300 * 400) { 0xFF609060.toInt() })
+        fun people(vararg spots: Detection) = Scene.analyse(
+            img, FloatArray(Models.SALIENCY_SIZE * Models.SALIENCY_SIZE), IntArray(Models.SEGMENT_SIZE * Models.SEGMENT_SIZE), listOf(Detection(Motif.PERSON, 0.9f, Frame(0.3f, 0.3f, 0.2f, 0.3f))), spots.toList(),
+        ).people.size
+        assertEquals(0, people(Detection(Motif.OBJECT, 0.9f, Frame(0.2f, 0.25f, 0.5f, 0.4f), SCREEN, 0f)))
+        assertEquals(1, people(Detection(Motif.OBJECT, 0.9f, Frame(0.6f, 0.6f, 0.3f, 0.3f), SCREEN, 0f)))
+        assertEquals(1, people())
+    }
+
     private fun scene(vararg found: Detection, cls: (Float, Float) -> Int): Scene {
         val n = Models.SEGMENT_SIZE
         val img = RgbImage(90, 120, IntArray(90 * 120) { 0xFF708090.toInt() })

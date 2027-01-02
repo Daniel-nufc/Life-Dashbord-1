@@ -213,12 +213,13 @@ private fun ColumnScope.SortBody(
             SeriesBody(ui.series, picture, actions.small, actions.series)
             return Waiting(ui, actions)
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Nur der Albumname darf kürzer werden, die festen Wörter müssen ganz zu lesen sein
+        Tight { Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.albums.size > 1) WordButton(Icons.Rounded.PhotoAlbum, ui.album ?: "Alben", ui.album != null, Modifier.weight(1f, fill = false), true, onAlbums)
-            WordButton(Icons.Rounded.SwapVert, ui.order.short, modifier = Modifier.weight(1f, fill = false), menu = true, onClick = onOrder)
+            WordButton(Icons.Rounded.SwapVert, ui.order.short, menu = true, onClick = onOrder)
             // Wischen ist gründlich, das Raster schnell
             if (!ui.grid) WordButton(Icons.Rounded.GridView, "Raster") { actions.grid(true) } else WordButton(Icons.Rounded.Swipe, "Wischen") { actions.grid(false) }
-        }
+        } }
         if (ui.access == Gallery.Access.SOME) Text(
             "Nur ein Teil deiner Galerie ist freigegeben. Tippe hier für alle.",
             Modifier.clickable { onFew(false) }.padding(horizontal = 20.dp, vertical = 6.dp), color = Yellow, style = Label, textAlign = TextAlign.Center,

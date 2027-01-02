@@ -219,11 +219,20 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         // Ein zerschnittenes Wort: lieber so verschieben, dass man es lesen kann, sonst gar nicht
         if (torn(format.crop(c.frame), scene.writing) >= TEAR) {
             val f = readable(c.frame, scene.writing, format)
-            if (torn(format.crop(f), scene.writing) >= TEAR || crowned(f, scene, format) != null || shown.any { it.frame.overlap(f) > SAME_PLACE }) return null
-            c = Candidate(f, null, rate(format.crop(f), scene, null), c.impression)
+            // Ein langes Banner passt nur in ein weites Bild, und das ist kein Fernblick mehr
+            if (f.width > FAR_WIDEST || torn(format.crop(f), scene.writing) >= TEAR || crowned(f, scene, format) != null || shown.any { it.frame.overlap(f) > SAME_PLACE }) return null
+            c = candidates(listOf(f)).first()
+            if (c.taste < FILLER) return null
+            beauty = models.beauty(img, listOf(format.crop(f))).first()
         }
-        val s = Suggestion(c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, scene.motifOf(c.frame), scene.exposureFor(c.frame), beauty = beauty, taste = c.taste, far = true)
-        return finished(img, s, scene.subjects.firstOrNull { inside(c.frame, it.box) > 0.8f && it.box.area > 0.08f * c.frame.area }, format)
+        val cut = format.crop(c.frame)
+        val subject = scene.subjects.firstOrNull { inside(cut, it.box) > 0.8f && it.box.area > 0.08f * cut.area }
+        val sparks = c.impression!!.sparks && subject?.motif != Motif.PERSON
+        val s = Suggestion(
+            c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule, if (sparks) Motif.LIGHT else subject?.motif ?: scene.motifOf(cut), scene.exposureFor(cut),
+            subject?.cutOff ?: false, beauty, subject?.motif == Motif.PERSON && scene.backlit(subject.box), if (sparks) "Feuerwerk" else subject?.name, taste = c.taste, far = true,
+        )
+        return finished(img, scene, s, subject, format)
     }
 
     /** Sucht bei wenig Licht im aufgehellten Bild, siehe [RgbImage.lit]. Wie hell das Foto werden soll, entscheidet trotzdem das echte. */
@@ -290,7 +299,7 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         fun fits(f: Frame) = wish.fits(f, zoom)
         val chosen = mutableListOf<Candidate>()
         val sure = mutableListOf<Candidate>()
-        fun look(some: List<Candidate>) = some.filter { it.eye == null }.let { new -> models.eye(img, new.map { format.crop(it.frame) }).forEachIndexed { i, mark -> new[i].eye = mark } }
+        fun look(some: List<Candidate>) = some.filter { it.eye == null }.groupBy { format.crop(it.frame) }.entries.toList().let { new -> models.eye(img, new.map { it.key }).forEachIndexed { i, mark -> new[i].value.forEach { it.eye = mark } } }
         // Vorrunde: Die Regeln lassen mehr Ausschnitte durch, als am Ende Platz haben, das Auge wählt davon aus. Es ist viel schneller als die Gestaltungs-KI.
         fun pick(groups: List<Pair<List<Candidate>, Int>>, maxOverlap: Float) {
             val heats = groups.map { (all, n) -> distinct(all.sortedByDescending { it.rule }, if (brief) n else n * HEAT, HEAT_OVERLAP) }
@@ -327,8 +336,12 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         val last = if (brief) BRIEF_FINALISTS else FINALISTS
         val order = (varied.take(last / 2) + ranked).distinct().take(last)
         val finalists = order.map(field::get)
-        // Wer es bis hierher schafft, wird noch einmal gespiegelt angesehen
-        if (!brief) models.eye(img, finalists.map { format.crop(it.frame) }, mirrored = true).forEachIndexed { i, mark -> finalists[i].eye = (finalists[i].eye!! + mark) / 2 }
+        // Wer es bis hierher schafft, wird noch mehrmals angesehen: gespiegelt, etwas weiter, etwas enger
+        val worth = FloatArray(finalists.size) { before[order[it]] }
+        if (!brief) models.eyeSteady(img, finalists.map { format.crop(it.frame) }, FloatArray(finalists.size) { finalists[it].eye!! }).forEachIndexed { i, mark ->
+            worth[i] += RANK_EYE * (mark - finalists[i].eye!!)
+            finalists[i].eye = mark
+        }
         finalists.filter { it.impression == null }.let { some -> models.impressions(img, some.map { format.crop(it.frame) }).forEachIndexed { i, s -> some[i].impression = s } }
         // Steht etwas Schönes da, zählt ein gefälliger Ausschnitt vom Drumherum weniger. Nur für [Suggestion.score]: In der Endrunde machte so ein Abzug die Wahl schlechter
         val star = scene.subjects.firstOrNull()?.takeIf { it.name != null && wish == Wish.ALL }
@@ -341,9 +354,9 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
             Suggestion(
                 c.frame, BEAUTY_WEIGHT * (beauty + soft(c.frame)) + TASTE_WEIGHT * c.taste + RULE_WEIGHT * c.rule - missed(c.subject),
                 if (sparks) Motif.LIGHT else c.subject?.motif ?: scene.motifOf(c.frame), scene.exposureFor(c.frame), c.subject?.cutOff ?: false, beauty,
-                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), if (sparks) "Feuerwerk" else c.subject?.name, taste = c.taste, rank = before[order[i]] + RANK_BEAUTY * beauty,
+                c.subject?.motif == Motif.PERSON && scene.backlit(c.subject.box), if (sparks) "Feuerwerk" else c.subject?.name, taste = c.taste, rank = worth[i] + RANK_BEAUTY * beauty,
             ) to c.subject
-        }.filter { good(it.first) }.sortedByDescending { liked(it.first) }.let { preferLife(it, ::liked) }
+        }.filter { good(it.first) }.sortedByDescending { liked(it.first) }.let { preferLife(it, format, ::liked) }
 
         // Weitere Vorschläge sollen wirklich etwas anderes zeigen, nicht dasselbe mit anderem Abstand
         val views = finalists.associate { it.frame to it.impression }
@@ -366,7 +379,7 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
             val whole = (up ?: next).let { n ->
                 if (out.isEmpty() || torn(format.crop(n.first.frame), scene.writing) < TEAR) return@let n
                 val f = readable(n.first.frame, scene.writing, format)
-                n.copy(first = n.first.copy(frame = f)).takeIf { torn(format.crop(f), scene.writing) < TEAR && crowned(f, scene, format) == null && out.none { o -> same(o, it) } }
+                n.copy(first = n.first.copy(frame = f)).takeIf { fits(f) && torn(format.crop(f), scene.writing) < TEAR && crowned(f, scene, format) == null && out.none { o -> same(o, it) } }
             } ?: continue
             out += whole
             rough += b
@@ -389,19 +402,22 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         }
         return out.mapIndexed { i, (s, subject) ->
             // Der Vorschlag selbst vor dem Feinschliff ist nichts Neues
-            if (brief) return@mapIndexed finished(img, s, subject, format)
+            if (brief) return@mapIndexed finished(img, scene, s, subject, format)
             fun other(size: ClosedFloatingPointRange<Float>) = best.firstOrNull { b ->
                 val f = b.first.frame
                 val c = format.crop(f)
                 b !== rough[i] && f.width / s.frame.width in size && f.nested(s.frame) > WITHIN && fits(f) && crowned(f, scene, format) == null && torn(c, scene.writing) < TEAR && halved(c, scene.people) < TEAR
-            }?.let { (o, about) -> finished(img, o, about, format) }
-            finished(img, s, subject, format).copy(closer = other(0f..CLOSER_BY), wider = other(WIDER_BY..100f))
+            }?.let { (o, about) -> finished(img, scene, o, about, format) }
+            finished(img, scene, s, subject, format).copy(closer = other(0f..CLOSER_BY), wider = other(WIDER_BY..100f))
         }
     }
 
-    private fun finished(img: RgbImage, s: Suggestion, subject: Subject?, format: Format): Suggestion {
+    /** Was vom fertigen Rahmen abhängt: Der Feinschliff kann den Abendhimmel noch herein- oder hinausgeschoben haben. */
+    private fun finished(img: RgbImage, scene: Scene, s: Suggestion, subject: Subject?, format: Format): Suggestion {
         val f = s.frame
         return s.copy(
+            exposure = scene.exposureFor(format.crop(f)),
+            motif = if (subject == null && s.name == null) scene.motifOf(format.crop(f)) else s.motif,
             lines = Lines.guiding(Lines.find(img.resample(f, 192, 256))),
             heart = subject?.box?.let { ((it.centerX - f.left) / f.width).coerceIn(0f, 1f) to ((it.centerY - f.top) / f.height).coerceIn(0f, 1f) },
             framed = framed(format.crop(f), subject?.view) > 0.5f,
@@ -414,9 +430,9 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
      * Dann lieber das Lebendige. Ist es im weiten Bild aber schon gut zu sehen, etwa ein Paar im Nebel unter Palmen,
      * bleibt es dabei: Die Stimmung drumherum macht das Foto.
      */
-    private fun preferLife(all: List<Pair<Suggestion, Subject?>>, liked: (Suggestion) -> Float): List<Pair<Suggestion, Subject?>> {
+    private fun preferLife(all: List<Pair<Suggestion, Subject?>>, format: Format, liked: (Suggestion) -> Float): List<Pair<Suggestion, Subject?>> {
         val top = all.firstOrNull()?.takeIf { nothing(it.second) } ?: return all
-        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && liked(s) > liked(top.first) - if (seen(top.first.frame, subject.box)) TIE_SEEN else TIE } ?: return all
+        val life = all.firstOrNull { (s, subject) -> (s.motif in CLOSER && s.motif != Motif.VEHICLE || s.name in FLYING) && subject != null && s.beauty > LIFE_BEAUTY && subject.strength > 0.35f && liked(s) > liked(top.first) - if (seen(format.crop(top.first.frame), subject.box)) TIE_SEEN else TIE } ?: return all
         return listOf(life) + (all - life)
     }
 
@@ -1136,6 +1152,8 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
 
         /** Wer sich mehr mit einem schon gezeigten Vorschlag deckt, sieht aus wie dasselbe Foto. */
         const val FAR_OVERLAP = 0.28f
+        /** Weiter als das ist es kein Fernblick mehr. Der weiteste im Raster, vom Feinschliff noch aufgezogen, passt gerade hinein. */
+        const val FAR_WIDEST = 0.52f
         const val FAR_FINALISTS = 4
 
         /** So viele Lagen, eine weniger als probiert werden, siehe [fit]. */
@@ -1535,7 +1553,7 @@ class Scene(
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] < 0.14f) 1f else 0f }),
                 HeatMap(W, H, clutter), HeatMap(W, H, FloatArray(n) { i -> if (cls[i] in GROUND) 1f else 0f }), HeatMap(W, H, blocked(cls, calm)), HeatMap(W, H, warm), HeatMap(W, H, l),
                 HeatMap(W, H, FloatArray(n) { i -> if (l[i] > 0.97f) 1f else 0f }),
-                findHorizon(l, u, v), subjects, Lines.find(img), detections.filter { it.motif == Motif.PERSON && it.name != SCREEN && it.score > 0.5f }.map { it.box },
+                findHorizon(l, u, v), subjects, Lines.find(img), detections.filter { d -> d.motif == Motif.PERSON && d.score > 0.5f && spots.none { it.name == SCREEN && covered(d.box, it.box) > 0.8f } }.map { it.box },
             )
         }
 

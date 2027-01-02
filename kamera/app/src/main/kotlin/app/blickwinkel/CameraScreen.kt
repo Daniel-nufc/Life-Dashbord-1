@@ -289,7 +289,7 @@ private val Wish.hint get() = when (this) {
 }
 
 fun hintText(hint: Hint, tour: Boolean = false, wish: Wish = Wish.ALL) = when (hint) {
-    Hint.POINT -> "Tippe „Suchen“ oder zieh selbst"
+    Hint.POINT -> "Tippe „${wish.short}“ oder zieh selbst"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
     Hint.WIDER -> "Kurz still, ich schaue weiter …"

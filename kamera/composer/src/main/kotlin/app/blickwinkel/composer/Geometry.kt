@@ -27,6 +27,14 @@ data class Frame(val left: Float, val top: Float, val width: Float, val height: 
         return inter / (area + o.area - inter)
     }
 
+    /** Derselbe Ausschnitt [k]-mal so groß, im selben Seitenverhältnis. Am Bildrand rutscht er nach innen, größer als das Bild wird er nicht. */
+    fun scaled(k: Float): Frame {
+        val s = minOf(k, 1f / width, 1f / height)
+        val w = width * s
+        val h = height * s
+        return Frame((centerX - w / 2).coerceIn(0f, maxOf(0f, 1f - w)), (centerY - h / 2).coerceIn(0f, maxOf(0f, 1f - h)), w, h)
+    }
+
     /** Wie viel vom kleineren der beiden Ausschnitte im anderen steckt (0..1): 1 = dieselbe Stelle, nur anderer Abstand. */
     fun nested(o: Frame): Float {
         val w = minOf(right, o.right) - maxOf(left, o.left)

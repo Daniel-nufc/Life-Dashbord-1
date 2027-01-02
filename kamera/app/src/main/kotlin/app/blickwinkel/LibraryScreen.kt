@@ -274,7 +274,11 @@ fun LibraryScreen(
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
         // Nach dem Auswählen kommen die Kacheln oben zurück. Die Liste bliebe sonst an „Heute“ hängen, und sie wären weg
         val grid = rememberLazyGridState()
-        LaunchedEffect(picked == null) { if (picked == null && grid.firstVisibleItemIndex <= 1 && grid.firstVisibleItemScrollOffset == 0) grid.scrollToItem(0) }
+        var chose by remember { mutableStateOf(false) }
+        LaunchedEffect(picked == null) {
+            if (picked != null) chose = true
+            else if (chose) { chose = false; if (grid.firstVisibleItemIndex <= 1) grid.scrollToItem(0) }
+        }
         val ways = @Composable { Ways(find, finds, missions, onTreasures, onOutings, onMissions) { video = true } }
         if (shots != null && shots.isEmpty()) {
             ways()
