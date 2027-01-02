@@ -80,6 +80,9 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 
 - **6.2, verworfen – ein zehnmal so großes Auge:** CLIP ViT-B/32 mit 256 Punkten (datacomp, Apache 2.0), weiter geübt an 17.000 neuen Fotos (PD12M: ganzes Bild gegen Stück, Motiv ganz gegen angeschnitten) und allen Noten. An 422 Szenen, die es nie gesehen hatte, half es zusammen mit dem jetzigen Auge etwas (je nach Art +0,02 bis +0,03 Noten). In der ganzen Suche an 180 neuen gewöhnlichen Szenen, zwei blinde Bewerter (einig 0,79), blieb davon nichts: erster Vorschlag 20 besser, 22 schlechter, 138 gleich. Dafür wäre die App 95 MB größer. Auch einzeln geprüft: DINOv2-S, CLIP B/16.
 - **6.2 – das Auge sieht die letzten zwölf auch gespiegelt, etwas weiter und etwas enger:** an 524 Szenen in der echten Endwertung, Kreuzprobe, 64-mal besser und 45-mal schlechter, +0,025 ± 0,012 Noten. Die Blindprobe an 180 neuen Szenen kann so kleine Unterschiede nicht zeigen: 12 besser, 11 schlechter, 157 gleich.
+- **6.2 – Abzug für halb abgeschnittene Leute im Feinschliff:** zwei blinde Bewerter (einig 0,9). An 91 bekannten Szenen mit Leuten 8 besser, 4 schlechter, 79 gleich; zur Bestätigung an 135 neuen Fotos mit Leuten (PD12M) 22 besser, 11 schlechter, 102 gleich, im Schnitt der geänderten +0,26 ± 0,16 Noten.
+- **6.2, winzige Motive im weiten Bild** (Open Images, 142 Fotos): erster Vorschlag trifft 97-mal statt 94-mal, kein Treffer ging verloren.
+- **6.2, Gegenprobe alt gegen neu an weiteren 120 neuen Szenen** (ohne den Abzug für halbe Leute): erster Vorschlag 6 besser, 8 schlechter, 106 gleich; Fernblick 4 besser, 3 schlechter.
 - **6.2, verworfen – Abzug für Langweiliges:** Bei 80 Begriffen nachgesehen, ob das Auge sie zu gut bewertet (Autorad, Wand, Asphalt, Decke, Schild …). Die Abweichungen liegen fast alle unter 0,2 Noten. Autoräder bekommen von den Bewertern sogar gute Noten.
 - **Stand der Dinge:** Im Schnitt hat der erste Vorschlag 3,6 bis 3,7 von 5, das Beste im Vorrat knapp 4. Mehr Noten (4.9), ein größeres Netz und andere Gewichte bewegen das nicht mehr sichtbar.
 - **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
@@ -807,10 +810,11 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Fernblick:** wird nicht mehr fast so breit wie das ganze Bild, um ein langes Banner lesbar zu halten (`FAR_WIDEST`), wird nach so einem Schritt neu benotet und kennt den Namen seines Motivs. Dadurch sucht die Kamera am Ziel nicht unnötig ein zweites Mal.
 - **Leute im Fernseher** zählen nicht mehr als echte Menschen. Vorher konnte der Rahmen hochrutschen, um den Kopf des Nachrichtensprechers zu retten.
 - Kleineres: „Lieber das Lebendige“ beachtet das gewählte Format, „Details“ bleibt beim Retten eines Wortes eng, gleiche Ausschnitte sieht das Auge nur einmal an.
-- **Vermutung für später, nicht gemessen:** Der gelernte Feinschliff kennt keinen Abzug für halbe Leute aus der eigenen Gruppe (`halved` gibt es nur in `polishPlain`).
+- **Halbe Leute am Rand:** Seit dem gelernten Feinschliff (4.2) kostete eine halb abgeschnittene Person nichts mehr, wenn sie zur eigenen Gruppe gehörte. Jetzt gibt es dafür wieder einen Abzug (`FIT_HALVED`), das ist die deutlichste Verbesserung in 6.2.
+- **Testbild für den Selbsttest** ist jetzt ein rotes Häuschen statt eines blassen Strandflecks. Der alte Fleck lag zu knapp zwischen nah und weit (`PROBED`).
 
 ## Stand
-Version 6.2: Layout aufgeräumt, stiller Fehler in der Suche behoben, siehe oben. Alle TESTZAHL Tests grün. Auf dem Handy noch nicht geprüft.
+Version 6.2: Layout aufgeräumt, stiller Fehler in der Suche behoben, siehe oben. Alle 569 Tests grün. Auf dem Handy noch nicht geprüft.
 Version 6.1: Dein Jahr, Zettel bleiben draußen, siehe oben. Alle 565 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Suche bei Tausenden Fotos dauert.
 Version 6.0: Lichtschrift, siehe oben. Alle 559 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: eine echte Wunderkerze und wie lange es rechnet.
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.

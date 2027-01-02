@@ -572,7 +572,8 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
                 (abs(a.centerX - f.centerX) + abs(a.centerY - f.centerY)) / a.width, half,
             )
         }
-        fun sum(i: Int, weights: FloatArray): Float = weights.indices.fold(0f) { s, k -> s + weights[k] * traits[i][k] }
+        // Halbe Leute am Rand sieht der gelernte Teil nicht: Eine Gruppe ist für ihn ein einziges Motiv
+        fun sum(i: Int, weights: FloatArray): Float = weights.indices.fold(-FIT_HALVED * halved(cuts[i], scene.people)) { s, k -> s + weights[k] * traits[i][k] }
         // Das Auge braucht am längsten, es sieht nur die besten
         val top = all.indices.sortedByDescending { sum(it, FIT_FIRST) }.take(FIT_TASTED)
         val eye = models.eyeTwice(img, top.map(cuts::get))
@@ -1250,6 +1251,8 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
         val FIT_FIRST = floatArrayOf(0.169f, 0.254f, 0.067f, -0.506f, 0.550f, 0.370f, -1.812f, -0.399f)
         val FIT_LAST = floatArrayOf(0.067f, 0.178f, 0.107f, -0.463f, 1.135f, 0.430f, -1.804f, -0.556f)
         const val FIT_EYE = 0.893f
+        /** Abzug für halbe Leute am Rand, von Hand gesetzt: an 226 Szenen mit Leuten 30-mal besser, 15-mal schlechter, siehe README 6.2. */
+        const val FIT_HALVED = 0.6f
         const val RANK_EYE = 12.3f
         const val RANK_PLACE = 1.45f
         const val RANK_CROP = 1.04f
