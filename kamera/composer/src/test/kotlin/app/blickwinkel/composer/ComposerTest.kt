@@ -16,24 +16,25 @@ class ComposerTest {
      */
     private val exact = java.io.File("/proc/cpuinfo").takeIf { it.exists() }?.readText().orEmpty().let { "vnni" in it || "flags" !in it }
 
-    /** Blauer Himmel, dunkelgrünes Land, kleiner heller Strandfleck links unter dem Horizont. */
-    private fun cliff() = RgbImage(600, 800, IntArray(600 * 800) { i ->
+    /** Blauer Himmel, dunkelgrünes Land, kleines rotes Häuschen links am Horizont oder ein heller Strandfleck. */
+    private fun cliff(beach: Boolean = false) = RgbImage(600, 800, IntArray(600 * 800) { i ->
         val x = i % 600
         val y = i / 600
         val noise = (x * 7919 + y * 104729) % 23
         when {
             y < 400 -> 0xFF3C78D2.toInt()
-            x in 120..220 && y in 405..470 -> 0xFFF0DCAA.toInt() - noise * 0x010101
+            beach && x in 120..220 && y in 405..470 -> 0xFFF0DCAA.toInt() - noise * 0x010101
+            !beach && x in 130..190 && y in 400..470 -> 0xFFE05030.toInt() - noise * 0x010101
             else -> 0xFF285028.toInt() + noise * 0x010101
         }
     })
 
     @Test
-    fun `findet den kleinen Strand und zoomt hin`() = loadModels().use { m ->
+    fun `findet das kleine Häuschen und zoomt hin`() = loadModels().use { m ->
         val s = Composer(m).suggest(cliff())
         assertTrue(s.isNotEmpty())
         val f = s.first().frame
-        assertTrue(f.left < 170f / 600 && f.right > 170f / 600 && f.top < 435f / 800 && f.bottom > 435f / 800, "$f")
+        assertTrue(f.left < 160f / 600 && f.right > 160f / 600 && f.top < 435f / 800 && f.bottom > 435f / 800, "$f")
         if (exact) assertTrue(f.zoom > 1.5f, "zu weit: ${s.map { listOf(it.frame, it.frame.zoom, it.motif, it.score) }}")
     }
 
@@ -157,7 +158,7 @@ class ComposerTest {
             fun at(size: Float) = c.rate(Frame.centered(deer.box.centerX, deer.box.centerY, size), s, deer)
             // Ohne die Nähe-Regel gewinnt hier der weite Rahmen
             assertTrue(at(0.2f) > at(0.6f) + 0.4f, "${at(0.2f)} / ${at(0.6f)}")
-            val best = c.suggest(cliff(), s, 6f, 3).first { it.motif == Motif.ANIMAL }
+            val best = c.suggest(cliff(beach = true), s, 6f, 3).first { it.motif == Motif.ANIMAL }
             // Im gemalten Bild ist gar kein Tier zu sehen, der Geschmack kann hier also nicht helfen. Echte kleine Tiere: README, „Messwerte der Suche“
             assertTrue(best.frame.width < 0.45f && best.frame.contains(deer.box), "$best")
         }

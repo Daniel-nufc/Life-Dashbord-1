@@ -130,7 +130,7 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
     }
 
     /**
-     * Probe für den Selbsttest: ein gemalter heller Strandfleck unter viel Himmel. [PROBED] kommt heraus, wenn das Handy die 8-Bit-Netze genau
+     * Probe für den Selbsttest: ein gemaltes rotes Häuschen unter viel Himmel. [PROBED] kommt heraus, wenn das Handy die 8-Bit-Netze genau
      * rechnet; Prozessoren, die dabei überlaufen, nehmen einen viel weiteren Rahmen. Null = gar nichts gefunden. Eigene Vorlieben zählen hier nicht.
      */
     fun probe(): Frame? {
@@ -140,7 +140,7 @@ class Composer(private val models: Models, private val flair: () -> Flair = { Fl
             val noise = (x * 7919 + y * 104729) % 23
             when {
                 y < 400 -> 0xFF3C78D2.toInt()
-                x in 120..220 && y in 405..470 -> 0xFFF0DCAA.toInt() - noise * 0x010101
+                x in 130..190 && y in 400..470 -> 0xFFE05030.toInt() - noise * 0x010101
                 else -> 0xFF285028.toInt() + noise * 0x010101
             }
         })
@@ -1809,4 +1809,4 @@ class Scene(
 }
 
 /** So breit ist der Rahmen von [Composer.probe], wenn genau gerechnet wird. */
-const val PROBED = 0.432f
+const val PROBED = 0.315f

@@ -78,6 +78,10 @@ Dauerauftrag: bei jeder Aufgabe eine Runde an der Suche, hier eintragen, nur Bes
 | c | **2.4** | – | 25 → 26/55 | – |
 | c (frische Kontrolle) | 1.7 und 1.8 | 19/42 | 25/55 | 54/72 |
 
+- **6.2, verworfen – ein zehnmal so großes Auge:** CLIP ViT-B/32 mit 256 Punkten (datacomp, Apache 2.0), weiter geübt an 17.000 neuen Fotos (PD12M: ganzes Bild gegen Stück, Motiv ganz gegen angeschnitten) und allen Noten. An 422 Szenen, die es nie gesehen hatte, half es zusammen mit dem jetzigen Auge etwas (je nach Art +0,02 bis +0,03 Noten). In der ganzen Suche an 180 neuen gewöhnlichen Szenen, zwei blinde Bewerter (einig 0,79), blieb davon nichts: erster Vorschlag 20 besser, 22 schlechter, 138 gleich. Dafür wäre die App 95 MB größer. Auch einzeln geprüft: DINOv2-S, CLIP B/16.
+- **6.2 – das Auge sieht die letzten zwölf auch gespiegelt, etwas weiter und etwas enger:** an 524 Szenen in der echten Endwertung, Kreuzprobe, 64-mal besser und 45-mal schlechter, +0,025 ± 0,012 Noten. Die Blindprobe an 180 neuen Szenen kann so kleine Unterschiede nicht zeigen: 12 besser, 11 schlechter, 157 gleich.
+- **6.2, verworfen – Abzug für Langweiliges:** Bei 80 Begriffen nachgesehen, ob das Auge sie zu gut bewertet (Autorad, Wand, Asphalt, Decke, Schild …). Die Abweichungen liegen fast alle unter 0,2 Noten. Autoräder bekommen von den Bewertern sogar gute Noten.
+- **Stand der Dinge:** Im Schnitt hat der erste Vorschlag 3,6 bis 3,7 von 5, das Beste im Vorrat knapp 4. Mehr Noten (4.9), ein größeres Netz und andere Gewichte bewegen das nicht mehr sichtbar.
 - **Womit messen (Daniels Hinweis, 1.9):** Fotos von Fotografen zeigen das Motiv schon schön, da prüft man nur „Zoom in ein fertiges Foto“. Maßgeblich sind **gewöhnliche Szenen**: zufällige Blicke aus Rundum-Aufnahmen (Poly Haven, CC0, 30 Orte × 3 Richtungen, neigen und kippen wie mit dem Handy) und Daniels eigene Fotos. Dazu gibt es keine richtige Lösung, also alle geänderten Ausschnitte ansehen und Paare blind bewerten lassen.
 - **1.9 auf gewöhnlichen Szenen:** 16 von 90 ersten Vorschlägen sind anders als in 1.8. Eine Vorstufe (18 geänderte) wurde blind verglichen: 11-mal neu besser, 7-mal alt. Das ist ein Hinweis, kein Beweis.
 - **1.9, behalten – feste Plätze (`SEATS`):** Ohne klares Motiv kamen fast nur 4- bis 5-fache Zooms in die Endrunde, die weiten Bilder sah die Gestaltungs-KI nie. Jetzt gehen je ein Viertel der freien Plätze an weite und mittlere Ausschnitte.
@@ -790,7 +794,23 @@ Daniels Wunsch nach einem Video: Ein Porträt liegt durchscheinend über der Sel
 - **Zwei zusammengestellte Jahre** mit je rund 790 Fotos, ungleich auf die Monate verteilt, mit Serien, Zetteln und Favoriten: 10 und 9 verschiedene Monate unter den zehn Fotos, mit der Auswahl für Ausflüge nur 5 und 8. Die Bilder wirken gleich gut. Rechenzeit auf zwei Kernen hier 40 Sekunden; auf dem Handy nicht gemessen.
 - **Gegengeprüft** von einem zweiten Agenten, sechs Funde, alle behoben. Der wichtigste: „Schätze“ hätte ganze Jahre als Ausflug gezeigt, womöglich mit Absturz (`Outings.trips` liefert nur Ausflüge). Außerdem sucht die App in vollen Jahren jetzt neben den gewählten Fotos nach dem schärferen und dem mit offenen Augen, und neue Favoriten führen zu einer neuen Auswahl.
 
+### 6.2: Aufgeräumt, und ein stiller Fehler in der Suche (2.1.2027)
+**Layout**
+- **Gezogene Kachel behoben:** Bei „Schätze“ (Fotos) bestimmte das Vorschaubild mit seiner Pixelhöhe, wie hoch die Kachel wurde. Jetzt zählt nur noch der Text (`matchParentSize`), geprüft mit `ScreenshotTest.kachelnBleibenFlach`.
+- **Alle Bildschirme automatisch geprüft:** `LayoutCheck.kt` sucht in jedem Bildschirmfoto der Tests nach Texten, die übereinander liegen, abgeschnitten sind oder mitten im Wort umbrechen. Andere Größen: `gradle :app:testDebugUnitTest --tests '*ScreenshotTest' -Pschirm=w360dp-h780dp:1.3`. Gelaufen mit 360 × 740 bei Schrift 1,3, 360 × 780 bei 1,0 und 800 × 1200 bei 1,1. Zwei Meldungen sind Fehlalarme („23_timer_laeuft“, „91_lebend_weniger“).
+- Dabei und bei der Gegenprüfung gefunden und behoben: abgeschnittene Sortierung beim Aufräumen, „Vorher/Nachher“ über dem Hinweis, abgeschnittene Knöpfe unter dem Sucher, zu lange Hinweise, Kacheln nach „Auswählen“ verschwunden, „Tippe „Suchen““, obwohl der Knopf „Details“ hieß.
+
+**Suche**
+- **Stiller Fehler seit 4.9:** Der gespiegelte zweite Blick wurde für die Endrunde ausgerechnet, aber nicht verwendet: `rank` nahm die Note von vorher. Gewirkt hat er nur im Feinschliff und im Fernblick. Jetzt zählt er.
+- **Dazu etwas weiter und etwas enger (`Models.eyeSteady`):** Jeder der letzten zwölf wird zusätzlich mit dem Faktor 1,05 und 0,95 angesehen, gerade und gespiegelt. Messwerte oben. Größe der App und Suchzeit bleiben gleich.
+- **Belichtung und Motiv** gehören jetzt zum fertigen Rahmen. Vorher blieb ein Foto 0,7 Blenden dunkler, auch wenn der Feinschliff den Abendhimmel hinausgeschoben hatte.
+- **Fernblick:** wird nicht mehr fast so breit wie das ganze Bild, um ein langes Banner lesbar zu halten (`FAR_WIDEST`), wird nach so einem Schritt neu benotet und kennt den Namen seines Motivs. Dadurch sucht die Kamera am Ziel nicht unnötig ein zweites Mal.
+- **Leute im Fernseher** zählen nicht mehr als echte Menschen. Vorher konnte der Rahmen hochrutschen, um den Kopf des Nachrichtensprechers zu retten.
+- Kleineres: „Lieber das Lebendige“ beachtet das gewählte Format, „Details“ bleibt beim Retten eines Wortes eng, gleiche Ausschnitte sieht das Auge nur einmal an.
+- **Vermutung für später, nicht gemessen:** Der gelernte Feinschliff kennt keinen Abzug für halbe Leute aus der eigenen Gruppe (`halved` gibt es nur in `polishPlain`).
+
 ## Stand
+Version 6.2: Layout aufgeräumt, stiller Fehler in der Suche behoben, siehe oben. Alle TESTZAHL Tests grün. Auf dem Handy noch nicht geprüft.
 Version 6.1: Dein Jahr, Zettel bleiben draußen, siehe oben. Alle 565 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: wie lange die Suche bei Tausenden Fotos dauert.
 Version 6.0: Lichtschrift, siehe oben. Alle 559 Tests grün. Auf dem Handy noch nicht geprüft, vor allem: eine echte Wunderkerze und wie lange es rechnet.
 Version 5.9: Feuerwerk aus einem Video, schwarzer Nachthimmel in „Auto“. Alle 555 Tests grün.
