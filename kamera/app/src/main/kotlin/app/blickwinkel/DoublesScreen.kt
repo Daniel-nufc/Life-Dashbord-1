@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,7 +106,7 @@ fun ColumnScope.SeriesBody(ui: SeriesUi, picture: @Composable (Media) -> Bitmap?
     }
     Text(
         listOf("${now.size} fast gleiche", SimpleDateFormat("d. MMMM yyyy", Locale.GERMANY).format(Date(now.first().time)), if (all.size == 1) "letzte Serie" else "noch ${all.size} Serien").joinToString("  ·  "),
-        Modifier.align(Alignment.CenterHorizontally), style = Label, color = Soft, maxLines = 1,
+        Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp), style = Label, color = Soft, maxLines = 2, textAlign = TextAlign.Center,
     )
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
         ActionButton("Zurück", enabled = ui.canUndo, onClick = actions.undo)

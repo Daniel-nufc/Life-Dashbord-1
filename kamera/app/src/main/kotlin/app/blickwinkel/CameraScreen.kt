@@ -289,7 +289,7 @@ private val Wish.hint get() = when (this) {
 }
 
 fun hintText(hint: Hint, tour: Boolean = false, wish: Wish = Wish.ALL) = when (hint) {
-    Hint.POINT -> "Tippe „Suchen“ oder zieh einen Rahmen"
+    Hint.POINT -> "Tippe „Suchen“ oder zieh selbst"
     Hint.HOLD_STILL -> if (tour) "Kurz still halten" else "Motiv anpeilen und kurz still halten"
     Hint.SEARCHING -> "Ich suche deinen Ausschnitt …"
     Hint.WIDER -> "Kurz still, ich schaue weiter …"
@@ -300,7 +300,7 @@ fun hintText(hint: Hint, tour: Boolean = false, wish: Wish = Wish.ALL) = when (h
     Hint.ALMOST -> "Fast. Punkt in den Kreis"
     Hint.ZOOMING -> "Sitzt. Ich zoome ran …"
     Hint.STRAIGHTEN -> "Fast. Dreh das Handy noch gerade"
-    Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich langsam weiter" else if (wish == Wish.LIFE) "Noch niemand da. Dreh dich langsam weiter" else "Hier geht mehr. Dreh dich langsam weiter"
+    Hint.LOOK_AROUND -> if (tour) "Gemerkt. Dreh dich weiter" else if (wish == Wish.LIFE) "Niemand da. Dreh dich weiter" else "Hier geht mehr. Dreh dich weiter"
     Hint.TAKEN -> "Das hast du schon. Dreh dich weiter"
     Hint.READY -> "Perfekt. Abdrücken!"
 }
@@ -433,10 +433,13 @@ private fun Viewfinder(ui: CameraUi, actions: CameraActions, camera: @Composable
             if (ui.capturing) null else ui.view.hint, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "hint",
         ) { hint ->
             val color = if (hint == null || hint == Hint.READY) Green else if (hint == Hint.POINT || hint == Hint.HOLD_STILL) Paper else Yellow
-            Text(
-                hint?.let { hintText(it, ui.tour != null, ui.wish) } ?: if (ui.gathering) "Halt still, ich sammle Licht …" else "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                style = Heading, color = color, textAlign = TextAlign.Center,
-            )
+            // Bräche der Satz um, würde das Sucherbild darüber jedes Mal kleiner
+            Tight(1.1f) {
+                Text(
+                    hint?.let { hintText(it, ui.tour != null, ui.wish) } ?: if (ui.gathering) "Halt still, ich sammle Licht …" else "Foto ist im Kasten …", Modifier.semantics { liveRegion = LiveRegionMode.Polite }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    style = Heading, color = color, textAlign = TextAlign.Center,
+                )
+            }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), Alignment.Center) {

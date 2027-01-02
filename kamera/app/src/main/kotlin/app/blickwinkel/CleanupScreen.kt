@@ -293,11 +293,13 @@ private fun ColumnScope.GridBody(all: List<Media>, busy: Boolean, actions: SortA
             ) {
                 image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer { alpha = if (on) 0.4f else 1f }, contentScale = ContentScale.Crop) }
                 if (on) Canvas(Modifier.fillMaxSize()) { crossOut(1f, 5.dp) }
-                (if (m.favorite) "Favorit" else known?.let { if (it) "Schon behalten" else "Schon aussortiert" })?.let { word -> Text(word, Modifier.align(Alignment.TopStart).background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 2.dp), style = Small, color = Yellow, maxLines = 1) }
-                Text(
-                    listOfNotNull(sizeText(m.size), clock(m).takeIf { m.video }).joinToString("  ·  "),
-                    Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1,
-                )
+                (if (m.favorite) "Favorit" else known?.let { if (it) "Behalten" else "Aussortiert" })?.let { word -> Text(word, Modifier.align(Alignment.TopStart).background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 2.dp), style = Small, color = Yellow, maxLines = 1) }
+                Tight {
+                    Text(
+                        listOfNotNull(sizeText(m.size), clock(m).takeIf { m.video }).joinToString(" · "),
+                        Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 4.dp), style = Small, color = Paper, maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -568,8 +570,10 @@ internal fun Compare(before: Bitmap, after: Bitmap, split: Float, onSplit: (Floa
         val tag = Modifier.padding(10.dp).background(Ink.copy(alpha = 0.72f), Corner).padding(horizontal = 12.dp, vertical = 5.dp)
         // Ruht der Strich am Rand, sagt das Wort daneben, was er tut
         if (split == 0f) Text("Vorher", Modifier.align(Alignment.CenterStart).padding(start = 8.dp).then(tag), color = Paper, style = Label)
-        if (split > 0.25f) Text("Vorher", Modifier.align(Alignment.BottomStart).then(tag), color = Paper, style = Label)
-        if (split > 0f && split < 0.75f) Text("Nachher", Modifier.align(Alignment.BottomEnd).then(tag), color = Yellow, style = Label)
+        // Oben, denn unten steht im Editor der Hinweis. Auf einem schmalen Bild hätten beide Wörter nebeneinander keinen Platz
+        val slim = s * after.width.toFloat() < 230.dp
+        if (split > (if (slim) 0.5f else 0.25f)) Text("Vorher", Modifier.align(Alignment.TopStart).then(tag), color = Paper, style = Label)
+        if (split > 0f && split < 0.75f && !(slim && split > 0.5f)) Text("Nachher", Modifier.align(Alignment.TopEnd).then(tag), color = Yellow, style = Label)
     }
 }
 

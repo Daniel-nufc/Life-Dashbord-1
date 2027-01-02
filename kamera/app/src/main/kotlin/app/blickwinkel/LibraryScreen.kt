@@ -26,12 +26,14 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -270,6 +272,9 @@ fun LibraryScreen(
             }
         }
         val days = remember(shots) { shots.orEmpty().groupBy { dayText(it.time) } }
+        // Nach dem Auswählen kommen die Kacheln oben zurück. Die Liste bliebe sonst an „Heute“ hängen, und sie wären weg
+        val grid = rememberLazyGridState()
+        LaunchedEffect(picked == null) { if (picked == null && grid.firstVisibleItemIndex <= 1 && grid.firstVisibleItemScrollOffset == 0) grid.scrollToItem(0) }
         val ways = @Composable { Ways(find, finds, missions, onTreasures, onOutings, onMissions) { video = true } }
         if (shots != null && shots.isEmpty()) {
             ways()
@@ -281,7 +286,7 @@ fun LibraryScreen(
             }
         }
         else LazyVerticalGrid(
-            GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
+            GridCells.Adaptive(108.dp), Modifier.weight(1f).fillMaxWidth(), grid, verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             // Rollt mit weg: So gehört der ganze Schirm den Fotos
             if (picked == null) item("wege", { GridItemSpan(maxLineSpan) }) { ways() }

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -2027,6 +2028,19 @@ class ScreenshotTest {
         shot("93_wege_fund")
         val tile = rule.onNodeWithText("214 Funde").fetchSemanticsNode().boundsInRoot
         assertTrue("$tile", tile.height < 130 * 3)
+    }
+
+    /** Im Auswahlmodus sind die Kacheln weg; danach stehen sie wieder oben, ohne dass man ziehen muss. */
+    @Test
+    fun kachelnKommenNachDemAuswaehlenZurueck() {
+        var picked by mutableStateOf<List<Shot>?>(null)
+        rule.show { LibraryScreen(List(60) { Shot(android.net.Uri.parse("content://x/$it"), 0L, false) }, { null }, picked, { picked = it }, null, {}, {}, {}, {}, {}, {}, {}) }
+        rule.onNodeWithText("Ausflüge").assertIsDisplayed()
+        rule.onNodeWithText("Auswählen").performClick()
+        rule.onNodeWithText("Ausflüge").assertDoesNotExist()
+        rule.onNodeWithText("Abbrechen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Ausflüge").assertIsDisplayed()
     }
 
     @Test
